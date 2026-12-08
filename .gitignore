@@ -1,0 +1,29 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# deps
+node_modules
+
+# data
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+
+# build output
+dist
+dist-ssr
+build
+coverage
+
+# logs
+notifications.log
+*.log
+
+# editor / OS
+.DS_Store
+Thumbs.db
+.idea
+.vscode
