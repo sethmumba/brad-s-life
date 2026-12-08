@@ -60,3 +60,15 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **`scripts/notify.d.mts`** — strict `tsc` cannot infer types from a `.mjs`
   module; a small declaration keeps the test import type-safe without `any`.
 
+## Step 1.1
+
+- **`three` + `@types/three`** — the renderer, required by `CLAUDE.md` §4.
+- **`renderer.setAnimationLoop`** — the one loop that also works later for WebXR
+  and avoids a hand-rolled `requestAnimationFrame` chain.
+- **Pixel ratio capped at 2** — keeps 60 fps on high-DPI laptops (§5 budget).
+- **Page background `#101010`** — a dark fallback makes a broken canvas obvious;
+  the real sky is drawn by the scene.
+- **Verified with headless Chrome screenshots** — no browser automation
+  dependency; a one-off `?probe` colour proved the canvas draws.
+
+

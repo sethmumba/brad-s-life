@@ -131,3 +131,31 @@ flags the pre-existing docs and that stub; Prettier is not run over them until
 
 **Next:** Phase 1 — Step 1.1, blank Three.js scene in `/client`.
 
+---
+
+## Step 1.1 — Blank Three.js scene
+
+**Done:**
+
+- `three@0.187` + `@types/three` installed.
+- `client/src/main.ts` — WebGL renderer (pixel ratio capped at 2), `Scene` with
+  `0x87b8d8` sky background, `PerspectiveCamera` (60° fov, 0.1–200), resize
+  handler that updates aspect + size, and `renderer.setAnimationLoop`.
+- `client/index.html` — page background switched from sky blue to `#101010`, so a
+  failed canvas is visibly wrong instead of blending into a fake sky.
+
+**Verify:**
+- `npm run dev` → serves `200`; page loads Three from Vite's dep cache.
+- Headless Chrome screenshot of the page is sky blue `rgb(135,184,216)`
+  (`0x87b8d8`) across the frame. A temporary `?probe` magenta background shot
+  returned `rgb(255,0,255)`, proving the canvas — not the page background —
+  paints. Probe removed afterwards.
+- `npm run build` clean (only Vite's >500 kB chunk-size note, expected with
+  Three), `npm run lint` no issues, `npm test` 12 passed.
+
+**Known issues:** the 525 kB client chunk triggers Vite's size warning; that is
+just Three.js and is fine for now. No stats overlay or light yet (Steps 1.2/1.3).
+
+**Next:** Step 1.2 — ground plane, hemisphere + directional light, matching fog.
+
+
