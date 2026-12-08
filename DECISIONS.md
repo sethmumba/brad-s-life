@@ -36,3 +36,16 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   build step or `tsx` dependency.
 - **`vite.config.ts` sets `root: 'client'`** — keeps `index.html` and the
   client entry inside `/client` while npm scripts stay at the repo root.
+
+## Step 0.3
+
+- **`@types/node`** — `server/config.ts` reads `process.env`; TypeScript strict
+  mode needs Node's ambient types.
+- **Env passed as a parameter, not read directly** — `loadConfig(env)` can be
+  unit-tested with a plain object and never imports anything Node-only.
+- **Defaults live in the loader, not in callers** — one place matches
+  `CLAUDE.md` §7.
+- **`--env-file-if-exists=.env`** (Node 24 native) — no `dotenv` dependency; a
+  missing `.env` still runs so CI and fresh clones work.
+- **Error messages name the variable, never the value** — a bad key must never
+  reach logs, keeping rule 2.

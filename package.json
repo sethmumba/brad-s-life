@@ -9,10 +9,12 @@
     "test": "vitest run",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "sim:headless": "node sim/headless.ts"
+    "sim:headless": "node sim/headless.ts",
+    "config:check": "node --env-file-if-exists=.env scripts/check-config.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.11",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.2.0",
     "globals": "^17.15.0",

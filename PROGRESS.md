@@ -68,3 +68,36 @@ flags the pre-existing docs and that stub; Prettier is not run over them until
 `format` is invoked.
 
 **Next:** Step 0.3 — `.env.example` plus a `/server` config loader.
+
+---
+
+## Step 0.3 — Environment file
+
+**Done:**
+
+- `.env.example` — every key from `CLAUDE.md` §7, secrets blank, non-secret
+  defaults filled in.
+- `server/config.ts` — `loadConfig(env = process.env)` returns a typed `Config`.
+  Required: `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`. Everything else has the
+  documented default. Fails with `ConfigError` naming the variable (never its
+  value). Validates the URL, non-negative integers, and `true`/`false` booleans;
+  strips trailing slashes from the base URL. Takes the env object as a parameter
+  so it stays headless and testable.
+- `tests/config.test.ts` — 7 tests: defaults, overrides, missing var, blank var,
+  bad URL, bad numbers, bad boolean.
+- `scripts/check-config.mjs` + `npm run config:check` — prints the loaded
+  non-secret settings and `<set>`/`<empty>` for the key, never the key. Uses
+  `node --env-file-if-exists=.env` so it also runs without a `.env`.
+- Added `@types/node` and `"node"` to `tsconfig` `types` (`process.env` typing).
+
+**Verify:**
+- `npm test` → 2 files, 8 tests passed.
+- `npm run build` → `tsc --noEmit` clean, Vite build ok.
+- `npm run lint` → no issues.
+- `npm run config:check` → `config ok`, key shown as `<set>`.
+- `git check-ignore -v .env` → ignored by `.gitignore:2`; nothing secret is
+  tracked.
+
+**Known issues:** `scripts/notify.mjs` still the print/log stub (Step 0.4).
+
+**Next:** Step 0.4 — real `scripts/notify.mjs` with nodemailer.
