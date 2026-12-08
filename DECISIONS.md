@@ -49,3 +49,14 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   missing `.env` still runs so CI and fresh clones work.
 - **Error messages name the variable, never the value** — a bad key must never
   reach logs, keeping rule 2.
+
+## Step 0.4
+
+- **`nodemailer`** — required by `instruction.md` Step 0.4 for the notifier.
+- **`@types/nodemailer`** — TypeScript types for the above.
+- **`process.loadEnvFile` instead of `dotenv`** — Node 24 native, no dependency.
+- **SMTP failure falls back to `notifications.log`** — the protocol step 6 of
+  `CLAUDE.md` §8 must never be the thing that stops the build.
+- **`scripts/notify.d.mts`** — strict `tsc` cannot infer types from a `.mjs`
+  module; a small declaration keeps the test import type-safe without `any`.
+

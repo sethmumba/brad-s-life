@@ -101,3 +101,33 @@ flags the pre-existing docs and that stub; Prettier is not run over them until
 **Known issues:** `scripts/notify.mjs` still the print/log stub (Step 0.4).
 
 **Next:** Step 0.4 — real `scripts/notify.mjs` with nodemailer.
+
+---
+
+## Step 0.4 — Notification script
+
+**Done:**
+
+- `scripts/notify.mjs` — takes the message from argv, loads `.env` itself via
+  `process.loadEnvFile` (so no flag needed). If `SMTP_HOST` and `NOTIFY_TO` are
+  both set it sends via `nodemailer`; otherwise it prints the line and appends to
+  `notifications.log` and exits 0.
+- If SMTP send throws, it logs the error message and falls back to the log file
+  — the build protocol never breaks on email trouble. Credentials are never
+  printed.
+- `smtpConfigFromEnv` exported and unit-tested (4 tests) — the actual send is not
+  unit-tested (no SMTP in CI).
+- `tests/notify.test.ts` — config parsing: unconfigured → `null`, defaults,
+  `port`/`secure`, sender fallback, and no secret leak.
+- `scripts/notify.d.mts` — type declaration so strict `tsc` can type-check the
+  test import of the `.mjs` file.
+
+**Verify:**
+- `node scripts/notify.mjs "test"` → sent an email (`sent: <message-id>`).
+- `npm test` → 3 files, 12 tests passed.
+- `npm run build` → clean. `npm run lint` → no issues.
+
+**Known issues:** none.
+
+**Next:** Phase 1 — Step 1.1, blank Three.js scene in `/client`.
+
