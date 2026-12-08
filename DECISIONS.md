@@ -15,3 +15,24 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   of the repo (rule 2). `*.sqlite` ignored so local save/memory DBs never commit.
 - **Git history:** an existing `first commit` already existed; step work is
   committed on top of it rather than re-initialising the repo.
+
+## Step 0.2
+
+- **TypeScript** — required by `CLAUDE.md` §4.
+- **Vite** — client dev server and bundler, required by §4.
+- **Vitest** — test runner, required by §4; shares Vite's transform pipeline so
+  `/sim` and `/mind` tests need no extra config.
+- **ESLint + `typescript-eslint`** — linting for TS, required by §4.
+- **`@eslint/js` + `eslint-config-prettier` + `globals`** — needed to make the
+  ESLint 9+ flat config work and to stop ESLint and Prettier fighting.
+- **Prettier** — formatting, required by §4.
+- **One root `package.json`, no npm workspaces** — the folders are layers, not
+  separately published packages; one install and one `node_modules` is simpler
+  and keeps `import` paths plain.
+- **`tsc --noEmit` + Vite build** — Vite strips types without checking them, so
+  a separate type-check pass is what makes "strict mode" real.
+- **`erasableSyntaxOnly` + `allowImportingTsExtensions`** — Node 24 runs `.ts`
+  files directly, so `/sim` can be executed headless (`sim:headless`) with no
+  build step or `tsx` dependency.
+- **`vite.config.ts` sets `root: 'client'`** — keeps `index.html` and the
+  client entry inside `/client` while npm scripts stay at the repo root.

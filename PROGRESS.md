@@ -31,3 +31,40 @@ what changed, how to run/verify it, known issues.
 **Known issues:** none.
 
 **Next:** Step 0.2 — TypeScript/Vite/Vitest/ESLint+Prettier tooling and npm scripts.
+
+---
+
+## Step 0.2 — Tooling
+
+**Done:** Single-root npm workspace (`type: module`) with:
+
+- `tsconfig.json` — strict, `noUncheckedIndexedAccess`, `erasableSyntaxOnly`
+  (lets Node 24 run `.ts` directly, so `/sim` stays headless), `noEmit` (Vite
+  builds the client; `tsc` is type-check only). Includes `client`, `sim`,
+  `mind`, `server`, `tests`.
+- `vite.config.ts` — root `client/`, build out to `dist/`.
+- `vitest.config.ts` — tests in `tests/**/*.test.ts`.
+- `eslint.config.js` — flat config: `@eslint/js` + `typescript-eslint` +
+  `eslint-config-prettier`; browser + node globals.
+- `.prettierrc.json` (single quotes, 80-ish) and `.prettierignore`.
+- Placeholders so every check has something to run: `client/index.html`,
+  `client/src/main.ts`, `tests/smoke.test.ts`, `sim/headless.ts`.
+- Dev deps: typescript, vite, vitest, eslint, @eslint/js, typescript-eslint,
+  eslint-config-prettier, prettier, globals.
+
+**Scripts:** `dev`, `build`, `test`, `lint`, `format`, `sim:headless`.
+
+**Verify:**
+- `npm test` → 1 file, 1 test passed.
+- `npm run build` → `tsc --noEmit` clean, Vite built `dist/` (0.73 kB js).
+- `npm run lint` → no issues.
+- `npm run sim:headless` → prints `lifesim headless: no sim yet`.
+- `npm run dev` → Vite serves the placeholder page.
+
+**Known issues:** no `Three.js` dependency yet (Step 1.1). `sim:headless` is a
+stub until the clock exists (Step 1.6). `scripts/notify.mjs` is still the
+print-only stub; the real nodemailer version is Step 0.4. `prettier --check`
+flags the pre-existing docs and that stub; Prettier is not run over them until
+`format` is invoked.
+
+**Next:** Step 0.3 — `.env.example` plus a `/server` config loader.
