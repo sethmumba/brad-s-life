@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createCharacter } from './character.ts';
 import { createStatsOverlay } from './stats.ts';
 
 const app = document.querySelector<HTMLDivElement>('#app');
@@ -35,6 +36,9 @@ const camera = new THREE.PerspectiveCamera(
 );
 camera.position.set(0, 5, 10);
 camera.lookAt(0, 0, 0);
+
+const character = createCharacter();
+scene.add(character);
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;

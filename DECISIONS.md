@@ -89,6 +89,15 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **Reads `renderer.info.render`** — the renderer's own counters, so it always
   matches what was actually drawn.
 
+## Step 1.4
+
+- **`CapsuleGeometry` placeholder** — §5 goal is cheap; the real low-poly human
+  is Step 11.3, and a capsule keeps the tris at 146.
+- **2 cm ground clearance** — coplanar bottom face on the ground plane
+  z-fights; a hair of clearance is cheaper than polygon offset.
+- **`MeshLambertMaterial`** — same cheap lit material as the ground.
+
+
 
 
 

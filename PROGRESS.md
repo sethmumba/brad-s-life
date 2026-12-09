@@ -213,6 +213,31 @@ be 60. Calls/tris are numbers only — a graph is not requested yet.
 
 **Next:** Step 1.4 — capsule character standing on the ground.
 
+---
+
+## Step 1.4 — Capsule character
+
+**Done:**
+
+- `client/src/character.ts` — `createCharacter()` returns a blue
+  (`0x2f6fd0`) `CapsuleGeometry` (r 0.3, straight 1.1 → ~1.7 m tall,
+  `MeshLambertMaterial`). Mesh is y-offset to `LENGTH/2 + RADIUS + 0.02` so the
+  bottom sits on the ground with 2 cm clearance against z-fighting.
+- `client/src/main.ts` — character created after the camera and added to the
+  scene at the origin.
+
+**Verify:**
+- Screenshot: blue capsule upright at screen centre (world origin), touching the
+  ground; stats show `calls 2`, `tris 146`.
+- `npm run build`, `npm run lint`, `npm test` (12) all pass.
+
+**Known issues:** no shadow under the character (shadows are Step 12.4), so it
+reads slightly floaty. No name yet — `world.md` §4 names the character "Alex
+Morgan"; that data file is a later step.
+
+**Next:** Step 1.5 — third-person follow, free-fly and top-down camera modes.
+
+
 
 
 
