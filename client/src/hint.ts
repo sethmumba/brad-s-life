@@ -1,5 +1,6 @@
 // Small on-screen controls card. H toggles it so the view can be clean.
 const LINES = [
+  'CLICK   walk to the nearest path node',
   'FOLLOW  drag orbit · scroll zoom',
   'F       free-fly: WASD move, Q/E down/up, Shift fast, drag look',
   'M       top-down: drag pan · scroll zoom',

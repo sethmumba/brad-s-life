@@ -518,6 +518,51 @@ snaps to each new leg's heading.
 
 **Next:** Step 2.5 — click to move to the nearest graph node.
 
+---
+
+## Step 2.5 — Click to move
+
+**Done:**
+
+- `sim/graph.ts` — `nearest(x, z)` and `nearestEdgeNodes(x, z)` (endpoints of the
+  edge closest to a point, via a point-to-segment distance). A walking body is
+  always on an edge, so those two nodes are the only ones it can rejoin.
+- `sim/walker.ts` — `walkTo(graph, x, z, targetId)` resolves a click target into
+  a `Walker`. It tries **both** endpoints of the nearest edge and takes the
+  cheaper `(body → node) + A* cost`, then prepends the body's current position.
+  That stops a click ahead from walking backwards to a node behind it (a first
+  attempt tried every node and could rejoin at a disconnected one, so
+  `walkTo` wrongly "found" a route; fixed by restricting candidates to the
+  body's own edge). Returns null for unknown/unreachable targets.
+- `client/src/worker.ts` — accepts `{ walkTo: nodeId }` alongside `{ speed }`.
+  Each route replaces the old one and starts from the body's current spot, so
+  repeated clicks reroute with no snap.
+- `client/src/main.ts` — pointer up with ≤5 px movement (so camera drags do not
+  move the character) raycasts the ground plane, snaps to the nearest node and
+  posts the node id. Debug handle `__lastClick` records hit point + node.
+- `client/src/hint.ts` — added the `CLICK` line.
+- `tests/graph.test.ts` — +3: nearest node, empty graph, nearest edge endpoints.
+- `tests/walker.test.ts` — +4: off-node rejoin, walkTo route, unknown target,
+  unreachable target, and "does not walk backwards to a node behind the body".
+
+**Verify:**
+
+- `npm test` → 9 files, 72 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three chunk-size
+  note only).
+- Headless Chrome + CDP, top-down view, clicking the map: clicks resolve to the
+  right node (`__lastClick.node`), the body walks toward each click, a second
+  click to the far side reroutes it **forward** (x −69 → −62, no westward
+  detour), and a repeat click mid-walk keeps it moving.
+- Screenshot: capsule walking east along the sidewalk after a click.
+
+**Known issues:** clicks only reach the pedestrian graph (the nearest sidewalk
+node); clicking a road snaps to the nearest sidewalk node, which is intended for
+step 2.5. No destination marker. Route is still a single walk — no queue, no
+actions (`go_to` arrives in Phase 3).
+
+**Next:** Step 2.6 — basic procedural walk animation (arm/leg swing or bob).
+
 
 
 

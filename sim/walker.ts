@@ -9,6 +9,8 @@ import {
   GAME_SECONDS_PER_REAL_SECOND,
   GAME_SECONDS_PER_TICK,
 } from './clock.ts';
+import type { Graph } from './graph.ts';
+import { findPath } from './pathfinding.ts';
 import type { Path } from './pathfinding.ts';
 
 export const WALK_SPEED_M_PER_REAL_SECOND = 1.4;
@@ -36,12 +38,20 @@ export class Walker {
   private headingValue: number;
   private movingValue: boolean;
 
-  constructor(path: Path) {
+  /**
+   * `startAt` is where the body already stands. When it is off the path's first
+   * node (mid-edge), it is prepended so the body walks from where it is rather
+   * than snapping onto the node.
+   */
+  constructor(path: Path, startAt?: Point) {
     const first = path.nodes[0];
     if (!first) throw new Error('path has no nodes');
-    this.points = path.nodes.map((n) => ({ x: n.x, z: n.z }));
-    this.px = first.x;
-    this.pz = first.z;
+    const nodes: Point[] = path.nodes.map((n) => ({ x: n.x, z: n.z }));
+    const offNode =
+      startAt !== undefined && (startAt.x !== first.x || startAt.z !== first.z);
+    this.points = offNode ? [{ x: startAt.x, z: startAt.z }, ...nodes] : nodes;
+    this.px = this.points[0]!.x;
+    this.pz = this.points[0]!.z;
     this.index = 1;
     const next = this.points[this.index];
     this.headingValue = next ? headingTo(this.px, this.pz, next.x, next.z) : 0;
@@ -84,6 +94,43 @@ export class Walker {
     }
     this.movingValue = this.index < this.points.length;
   }
+}
+
+/**
+ * Route from a current (possibly off-node) position to a graph target. The body
+ * is on an edge, so it may rejoin at either end of that edge; it takes whichever
+ * gives the cheapest total: (body → node) + A* cost (node → target). That stops
+ * a click ahead from making it walk backwards to a node behind it. Returns null
+ * when the target is unknown or unreachable from both endpoints.
+ */
+export function walkTo(
+  graph: Graph,
+  fromX: number,
+  fromZ: number,
+  targetId: string,
+): Walker | null {
+  if (!graph.hasNode(targetId)) return null;
+
+  const candidates = graph.nearestEdgeNodes(fromX, fromZ) ?? [
+    graph.nearest(fromX, fromZ),
+  ];
+  let best: Path | null = null;
+  let bestTotal = Infinity;
+  let bestNode: Point | null = null;
+  for (const node of candidates) {
+    if (!node) continue;
+    const path = findPath(graph, node.id, targetId);
+    const reach = Math.hypot(node.x - fromX, node.z - fromZ);
+    const total = reach + (path?.cost ?? Infinity);
+    if (total < bestTotal) {
+      bestTotal = total;
+      best = path;
+      bestNode = { x: node.x, z: node.z };
+    }
+  }
+  if (!best || !bestNode) return null;
+  const offNode = bestNode.x !== fromX || bestNode.z !== fromZ;
+  return new Walker(best, offNode ? { x: fromX, z: fromZ } : undefined);
 }
 
 function headingTo(fromX: number, fromZ: number, toX: number, toZ: number): number {

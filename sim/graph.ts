@@ -37,6 +37,24 @@ export function edgeCost(a: NodePosition, b: NodePosition): number {
   return Math.hypot(a.x - b.x, a.z - b.z);
 }
 
+/** Shortest distance from (px, pz) to the segment a–b on the ground plane. */
+function distanceToSegment(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const lenSq = dx * dx + dz * dz;
+  if (lenSq === 0) return Math.hypot(px - ax, pz - az);
+  let t = ((px - ax) * dx + (pz - az) * dz) / lenSq;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
+}
+
 export class Graph {
   private readonly nodeMap = new Map<string, GraphNode>();
   // Undirected adjacency, kept in insertion order so iteration is stable.
@@ -70,6 +88,40 @@ export class Graph {
   /** All nodes in insertion order. */
   nodes(): GraphNode[] {
     return [...this.nodeMap.values()];
+  }
+
+  /** Nearest node to a raw coordinate, or null on an empty graph. */
+  nearest(x: number, z: number): GraphNode | null {
+    let best: GraphNode | null = null;
+    let bestDist = Infinity;
+    for (const node of this.nodeMap.values()) {
+      const d = Math.hypot(node.x - x, node.z - z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = node;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Endpoints of the edge closest to a raw coordinate. A walking body is always
+   * on an edge, so these are the only nodes it can rejoin without leaving the
+   * network. Null when the graph has no edges.
+   */
+  nearestEdgeNodes(x: number, z: number): [GraphNode, GraphNode] | null {
+    let best: [GraphNode, GraphNode] | null = null;
+    let bestDist = Infinity;
+    for (const edge of this.edges()) {
+      const a = this.getNode(edge.from);
+      const b = this.getNode(edge.to);
+      const d = distanceToSegment(x, z, a.x, a.z, b.x, b.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = [a, b];
+      }
+    }
+    return best;
   }
 
   /**

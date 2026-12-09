@@ -88,6 +88,26 @@ describe('Graph', () => {
     g.neighbours('a').push({ node: g.getNode('c'), edge: g.findEdge('d', 'c')! });
     expect(g.neighbours('a')).toHaveLength(2);
   });
+
+  it('finds the nearest node to a raw coordinate', () => {
+    const g = square();
+    expect(g.nearest(9, 1)?.id).toBe('b');
+    expect(g.nearest(-1, 1)?.id).toBe('a');
+    // Exact tie resolves to the first inserted node, deterministically.
+    expect(g.nearest(5, 5)).not.toBeNull();
+  });
+
+  it('returns null for the nearest node of an empty graph', () => {
+    expect(new Graph().nearest(0, 0)).toBeNull();
+  });
+
+  it('returns the endpoints of the nearest edge', () => {
+    const g = square();
+    // (9, 1) is closest to the a–b edge (z = 0).
+    const edge = g.nearestEdgeNodes(9, 1);
+    expect(edge?.map((n) => n.id).sort()).toEqual(['a', 'b']);
+    expect(new Graph().nearestEdgeNodes(0, 0)).toBeNull();
+  });
 });
 
 describe('edgeCost', () => {

@@ -29,7 +29,8 @@ ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
 
 // Tiny test map: roads, sidewalks, crossings, plus a graph debug toggle (G).
-const town = createTown(createTestMap());
+const map = createTestMap();
+const town = createTown(map);
 scene.add(town.group);
 (globalThis as { __town?: typeof town }).__town = town;
 
@@ -56,6 +57,39 @@ scene.add(character);
 (globalThis as { __character?: THREE.Mesh }).__character = character;
 
 const rig = createCameraRig(camera, character, renderer.domElement);
+
+// ---- Click to move ----
+// A click (pointer down + up with little movement, so camera drags do not move
+// the character) raycasts the ground plane, snaps to the nearest graph node and
+// asks the worker to walk there.
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const hitPoint = new THREE.Vector3();
+
+let downX = 0;
+let downY = 0;
+
+renderer.domElement.addEventListener('pointerdown', (event) => {
+  downX = event.clientX;
+  downY = event.clientY;
+});
+
+renderer.domElement.addEventListener('pointerup', (event) => {
+  if (Math.hypot(event.clientX - downX, event.clientY - downY) > 5) return;
+  ndc.x = (event.clientX / window.innerWidth) * 2 - 1;
+  ndc.y = -(event.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(ndc, camera);
+  if (!raycaster.ray.intersectPlane(groundPlane, hitPoint)) return;
+  const node = map.graph.nearest(hitPoint.x, hitPoint.z);
+  if (!node) return;
+  (globalThis as { __lastClick?: unknown }).__lastClick = {
+    hit: { x: hitPoint.x, z: hitPoint.z },
+    node: node.id,
+  };
+  worker.postMessage({ walkTo: node.id });
+});
+// ----------------------
 
 // ---- Day/night cycle ----
 // Drives sky colour, fog colour, sun angle/intensity, and hemisphere light from
