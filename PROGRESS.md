@@ -435,4 +435,41 @@ snapping helper arrives with click-to-move (Step 2.5).
 
 **Next:** Step 2.3 — tiny hand-made test map with roads and sidewalks.
 
+---
+
+## Step 2.3 — Tiny test map
+
+**Done:**
+
+- `sim/map.ts` — headless map data: 3 roads (main street on z=0, cross street on
+  x=0, side street on z=-40), sidewalks 5 m off each road centre line, and zebra
+  crossings where sidewalks span a road. Polylines share corner coordinates, so
+  the pedestrian graph joins up with no glue code. `createTestMap()` returns
+  `{ roads, intersections, graph }`; `nodeId(x, z)` gives stable ids.
+- `Graph.edges()` (unique edges, insertion order) and `Graph.nodes()` added so
+  the renderer can draw data straight from the graph.
+- `client/src/town.ts` — roads as instanced dark-grey boxes, sidewalks and
+  crossings as instanced light-grey boxes (2 draw calls), plus a debug overlay
+  (yellow `LineSegments` for edges, cyan `Points` for nodes) toggled by **G**.
+  Three.js stays in `/client`; the map data is `/sim`.
+- `client/src/main.ts` wires the town into the scene; `hint.ts` lists the G key.
+- `tests/map.test.ts` — 7 tests: three roads with right orientations, two
+  intersections, sidewalk+crossing edge types, every node connected (polylines
+  share corners), reproducible builds, a long cross-map A* route, crossing spans.
+
+**Verify:**
+
+- `npm test` → 8 files, 57 tests passed.
+- `npm run lint` → clean. `npm run build` → clean.
+- Headless Chrome screenshots: roads dark grey, sidewalks light grey, character
+  on the crossing; stats `calls 4`, `tris 398`. With the graph overlay on (G):
+  `calls 6`, yellow edges + cyan nodes drawn along every sidewalk.
+
+**Known issues:** roads are flat boxes with no lane markings or kerbs (cosmetic,
+later). The map is deliberately tiny (Phase 2 test map); the real town layout is
+Step 4.7. `intersections` data exists but is not rendered yet.
+
+**Next:** Step 2.4 — walk the character along a path between two nodes.
+
+
 

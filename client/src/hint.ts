@@ -3,6 +3,7 @@ const LINES = [
   'FOLLOW  drag orbit · scroll zoom',
   'F       free-fly: WASD move, Q/E down/up, Shift fast, drag look',
   'M       top-down: drag pan · scroll zoom',
+  'G       toggle graph debug overlay',
   'H       hide this hint',
 ];
 

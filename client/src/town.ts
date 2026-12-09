@@ -1,0 +1,163 @@
+// Renders the tiny test map: roads (dark grey), sidewalks and crossings (light
+// grey) as instanced boxes, plus an optional debug overlay of the graph.
+// Three.js lives only in /client; the map data itself stays in /sim/map.ts.
+import * as THREE from 'three';
+import type { Graph } from '../../sim/graph.ts';
+import type { TownMap } from '../../sim/map.ts';
+import { CROSSING_WIDTH, SIDEWALK_WIDTH } from '../../sim/map.ts';
+
+const ROAD_Y = 0.01;
+const WALK_Y = 0.02;
+const GRAPH_Y = 0.06;
+
+interface Segment {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  width: number;
+}
+
+export interface Town {
+  group: THREE.Group;
+  toggleGraph(): void;
+  readonly graphVisible: boolean;
+}
+
+export function createTown(map: TownMap): Town {
+  const group = new THREE.Group();
+
+  // Road rectangles come in both orientations; normalise each to a centre-line
+  // segment so one instancing path draws them all.
+  const roadSegments: Segment[] = map.roads.map((r) =>
+    r.w >= r.h
+      ? { ax: r.cx - r.w / 2, az: r.cz, bx: r.cx + r.w / 2, bz: r.cz, width: r.h }
+      : { ax: r.cx, az: r.cz - r.h / 2, bx: r.cx, bz: r.cz + r.h / 2, width: r.w },
+  );
+
+  group.add(
+    instancedSegments(roadSegments, 0x3a3f47, ROAD_Y),
+    instancedSegments(walkSegments(map.graph), 0xa9b0b8, WALK_Y),
+  );
+
+  const debug = buildGraphOverlay(map.graph);
+  debug.visible = false;
+  group.add(debug);
+
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.key.toLowerCase() === 'g') debug.visible = !debug.visible;
+  };
+  window.addEventListener('keydown', onKey);
+
+  return {
+    group,
+    toggleGraph: () => {
+      debug.visible = !debug.visible;
+    },
+    get graphVisible() {
+      return debug.visible;
+    },
+  };
+}
+
+/** Sidewalk and crossing edges straight from the graph, so view matches data. */
+function walkSegments(graph: Graph): Segment[] {
+  return graph
+    .edges()
+    .filter((e) => e.type === 'sidewalk' || e.type === 'crossing')
+    .map((e) => {
+      const a = graph.getNode(e.from);
+      const b = graph.getNode(e.to);
+      return {
+        ax: a.x,
+        az: a.z,
+        bx: b.x,
+        bz: b.z,
+        width: e.type === 'crossing' ? CROSSING_WIDTH : SIDEWALK_WIDTH,
+      };
+    });
+}
+
+// Unit box; per-instance scale/rotation/translation place each segment flat.
+const unitBox = new THREE.BoxGeometry(1, 0.1, 1);
+const flatMaterial = new Map<number, THREE.MeshLambertMaterial>();
+
+function materialFor(colour: number): THREE.MeshLambertMaterial {
+  let mat = flatMaterial.get(colour);
+  if (!mat) {
+    mat = new THREE.MeshLambertMaterial({ color: colour });
+    flatMaterial.set(colour, mat);
+  }
+  return mat;
+}
+
+const scratchPos = new THREE.Vector3();
+const scratchQuat = new THREE.Quaternion();
+const scratchScale = new THREE.Vector3();
+const scratchMatrix = new THREE.Matrix4();
+const yAxis = new THREE.Vector3(0, 1, 0);
+
+function instancedSegments(
+  segments: Segment[],
+  colour: number,
+  y: number,
+): THREE.InstancedMesh {
+  const mesh = new THREE.InstancedMesh(unitBox, materialFor(colour), segments.length);
+  for (let i = 0; i < segments.length; i += 1) {
+    const s = segments[i]!;
+    const dx = s.bx - s.ax;
+    const dz = s.bz - s.az;
+    const length = Math.hypot(dx, dz);
+    scratchPos.set((s.ax + s.bx) / 2, y, (s.az + s.bz) / 2);
+    scratchQuat.setFromAxisAngle(yAxis, Math.atan2(dx, dz));
+    scratchScale.set(s.width, 1, length);
+    scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+    mesh.setMatrixAt(i, scratchMatrix);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  return mesh;
+}
+
+function buildGraphOverlay(graph: Graph): THREE.Group {
+  const overlay = new THREE.Group();
+  const edges = graph.edges();
+  const linePositions = new Float32Array(edges.length * 2 * 3);
+  for (let i = 0; i < edges.length; i += 1) {
+    const a = graph.getNode(edges[i]!.from);
+    const b = graph.getNode(edges[i]!.to);
+    const o = i * 6;
+    linePositions[o] = a.x;
+    linePositions[o + 1] = GRAPH_Y;
+    linePositions[o + 2] = a.z;
+    linePositions[o + 3] = b.x;
+    linePositions[o + 4] = GRAPH_Y;
+    linePositions[o + 5] = b.z;
+  }
+  const lineGeom = new THREE.BufferGeometry();
+  lineGeom.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
+  overlay.add(
+    new THREE.LineSegments(
+      lineGeom,
+      new THREE.LineBasicMaterial({ color: 0xffc24a }),
+    ),
+  );
+
+  const nodeIds = graph.nodes();
+  const nodePositions = new Float32Array(nodeIds.length * 3);
+  for (let i = 0; i < nodeIds.length; i += 1) {
+    const n = nodeIds[i]!;
+    const o = i * 3;
+    nodePositions[o] = n.x;
+    nodePositions[o + 1] = GRAPH_Y;
+    nodePositions[o + 2] = n.z;
+  }
+  const nodeGeom = new THREE.BufferGeometry();
+  nodeGeom.setAttribute('position', new THREE.BufferAttribute(nodePositions, 3));
+  overlay.add(
+    new THREE.Points(
+      nodeGeom,
+      new THREE.PointsMaterial({ color: 0x59e0ff, size: 0.8, sizeAttenuation: true }),
+    ),
+  );
+  return overlay;
+}

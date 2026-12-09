@@ -38,33 +38,38 @@ export function edgeCost(a: NodePosition, b: NodePosition): number {
 }
 
 export class Graph {
-  private readonly nodes = new Map<string, GraphNode>();
+  private readonly nodeMap = new Map<string, GraphNode>();
   // Undirected adjacency, kept in insertion order so iteration is stable.
   private readonly adjacency = new Map<string, Neighbour[]>();
 
   addNode(id: string, position: NodePosition): GraphNode {
-    if (this.nodes.has(id)) throw new Error(`duplicate node: ${id}`);
+    if (this.nodeMap.has(id)) throw new Error(`duplicate node: ${id}`);
     if (!Number.isFinite(position.x) || !Number.isFinite(position.z)) {
       throw new Error(`invalid position for node: ${id}`);
     }
     const node: GraphNode = { id, x: position.x, z: position.z };
-    this.nodes.set(id, node);
+    this.nodeMap.set(id, node);
     this.adjacency.set(id, []);
     return node;
   }
 
   hasNode(id: string): boolean {
-    return this.nodes.has(id);
+    return this.nodeMap.has(id);
   }
 
   getNode(id: string): GraphNode {
-    const node = this.nodes.get(id);
+    const node = this.nodeMap.get(id);
     if (!node) throw new Error(`unknown node: ${id}`);
     return node;
   }
 
   get nodeCount(): number {
-    return this.nodes.size;
+    return this.nodeMap.size;
+  }
+
+  /** All nodes in insertion order. */
+  nodes(): GraphNode[] {
+    return [...this.nodeMap.values()];
   }
 
   /**
@@ -100,5 +105,22 @@ export class Graph {
   neighbours(id: string): Neighbour[] {
     this.getNode(id); // throws on unknown id
     return [...this.adjacency.get(id)!];
+  }
+
+  /** Unique edges in insertion order, each counted once from its first end. */
+  edges(): GraphEdge[] {
+    const seen = new Set<string>();
+    const out: GraphEdge[] = [];
+    for (const list of this.adjacency.values()) {
+      for (const { edge } of list) {
+        const key = edge.from < edge.to
+          ? `${edge.from}|${edge.to}`
+          : `${edge.to}|${edge.from}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(edge);
+      }
+    }
+    return out;
   }
 }

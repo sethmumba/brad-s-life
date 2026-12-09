@@ -4,6 +4,8 @@ import { createCharacter } from './character.ts';
 import { createHint } from './hint.ts';
 import { createHud } from './hud.ts';
 import { createStatsOverlay } from './stats.ts';
+import { createTown } from './town.ts';
+import { createTestMap } from '../../sim/map.ts';
 import type { SimState } from '../../sim/state.ts';
 
 const app = document.querySelector<HTMLDivElement>('#app');
@@ -25,6 +27,11 @@ const groundMaterial = new THREE.MeshLambertMaterial({ color: 0x5f8a4a });
 const ground = new THREE.Mesh(groundGeometry, groundMaterial);
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
+
+// Tiny test map: roads, sidewalks, crossings, plus a graph debug toggle (G).
+const town = createTown(createTestMap());
+scene.add(town.group);
+(globalThis as { __town?: typeof town }).__town = town;
 
 // The HemisphereLight is created once and held by reference, so the frame loop
 // never searches the scene or allocates to find it.
