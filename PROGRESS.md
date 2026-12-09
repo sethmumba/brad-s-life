@@ -563,6 +563,46 @@ actions (`go_to` arrives in Phase 3).
 
 **Next:** Step 2.6 — basic procedural walk animation (arm/leg swing or bob).
 
+---
+
+## Step 2.6 — Basic walk animation
+
+**Done:**
+
+- `client/src/character.ts` — `createCharacter()` now returns
+  `{ group, update(dt, moving, distanceMoved) }` instead of a bare mesh. A parent
+  **group** carries world position + heading (the camera rig and `main.ts` target
+  it); the capsule **body child** carries the animation. While walking it bobs
+  (`BOB_HEIGHT` 0.05 m, one bob per `BOB_STRIDE_M` 1.4 m of travel) and leans
+  forward (`LEAN` 0.1 rad); while idle it breathes (`BREATH` 12 mm slow sine) and
+  settles upright. Lean is damped (`1 - exp(-12 dt)`), so stopping eases to rest
+  instead of snapping. Bob phase is driven by actual distance moved, so it matches
+  the walk speed and stops dead when the body stops. Cheap: two transforms a
+  frame, no skinning, no animation system.
+- `client/src/main.ts` — renders `character.group` (position x/z + heading), and
+  each frame passes `dt`, `currState.character.moving` and the frame's distance
+  moved to `character.update`. Added `__worker` debug handle so a headless check
+  can drive a walk directly (camera-follow clicks otherwise target the node the
+  body stands on).
+- `tests/character.test.ts` — 3 tests: bobs + leans while moving, settles upright
+  near rest height when idle, deterministic for identical inputs.
+
+**Verify:**
+
+- `npm test` → 10 files, 75 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three chunk-size
+  note only).
+- Headless Chrome + CDP, driving the worker (`postMessage { walkTo: '80,-5' }`):
+  idle → body-Y range 0.008 m (breath), lean 0; walking → body-Y range 0.042 m,
+  lean 0.1 rad, 21 sampled frames advancing. Idle and walk are visibly different.
+- Screenshot: capsule walking east along the sidewalk, follow camera tracking.
+
+**Known issues:** the body is still a capsule (low-poly human is Step 11.3), so
+"walk" reads as a bob + lean, not swinging limbs. The bound `this` in `update` is
+fine (arrow closures); no fairness issues. Nav/click UX unchanged from 2.5.
+
+**Next:** Phase 3 — Step 3.1, the needs model.
+
 
 
 

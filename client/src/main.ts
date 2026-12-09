@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createCameraRig } from './camera.ts';
-import { CHARACTER_Y, createCharacter } from './character.ts';
+import { createCharacter } from './character.ts';
 import { createHint } from './hint.ts';
 import { createHud } from './hud.ts';
 import { createStatsOverlay } from './stats.ts';
@@ -50,13 +50,13 @@ const camera = new THREE.PerspectiveCamera(
 );
 
 const character = createCharacter();
-scene.add(character);
+scene.add(character.group);
 // Debug handle so the headless check can read the camera; harmless in prod.
 (globalThis as { __cam?: THREE.PerspectiveCamera }).__cam = camera;
 // Same reason: lets the headless check read the walking character's transform.
-(globalThis as { __character?: THREE.Mesh }).__character = character;
+(globalThis as { __character?: THREE.Group }).__character = character.group;
 
-const rig = createCameraRig(camera, character, renderer.domElement);
+const rig = createCameraRig(camera, character.group, renderer.domElement);
 
 // ---- Click to move ----
 // A click (pointer down + up with little movement, so camera drags do not move
@@ -169,6 +169,8 @@ const TICK_INTERVAL_MS = 1000 / 6;
 const worker = new Worker(new URL('./worker.ts', import.meta.url), {
   type: 'module',
 });
+// Debug handle, same pattern as __cam: lets the headless check drive the sim.
+(globalThis as { __worker?: Worker }).__worker = worker;
 const hud = createHud(worker);
 
 let prevState: SimState | null = null;
@@ -200,6 +202,10 @@ function lerpAngle(a: number, b: number, t: number): number {
 
 // Reused every frame so the render loop allocates nothing.
 const renderPos = { x: 0, y: 0, z: 0, heading: 0 };
+// Previous rendered position, to measure how far the body travelled this frame.
+let lastX = 0;
+let lastZ = 0;
+let hasLast = false;
 
 function interpolatedPosition(): { x: number; y: number; z: number; heading: number } {
   if (!prevState || !currState) return renderPos;
@@ -234,10 +240,17 @@ renderer.setAnimationLoop((nowMs) => {
   lastMs = nowMs;
 
   const pos = interpolatedPosition();
-  // The capsule is symmetric about Y, so heading only shows via travel; keep
-  // y at the standing offset and rotate the mesh to face the direction of walk.
-  character.position.set(pos.x, CHARACTER_Y, pos.z);
-  character.rotation.y = pos.heading;
+  // The group carries world position + heading; the body child inside
+  // `character` handles bob/lean, so idle and walking read differently.
+  character.group.position.set(pos.x, 0, pos.z);
+  character.group.rotation.y = pos.heading;
+
+  // Distance travelled this frame drives the walk bob phase.
+  const moved = hasLast ? Math.hypot(pos.x - lastX, pos.z - lastZ) : 0;
+  lastX = pos.x;
+  lastZ = pos.z;
+  hasLast = true;
+  character.update(dt, currState?.character.moving ?? false, moved);
 
   if (currState) {
     applyDayNight(currState.totalSeconds % DAY_SECONDS);
