@@ -26,8 +26,10 @@ const ground = new THREE.Mesh(groundGeometry, groundMaterial);
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
 
-// Hemisphere light gives the sky/ground bounce; the sun adds direction.
-scene.add(new THREE.HemisphereLight(0xbfd9ee, 0x46603a, 0.9));
+// The HemisphereLight is created once and held by reference, so the frame loop
+// never searches the scene or allocates to find it.
+const hemi = new THREE.HemisphereLight(0xbfd9ee, 0x46603a, 0.9);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff2d0, 2.2);
 sun.position.set(30, 50, 20);
 scene.add(sun);
@@ -92,9 +94,10 @@ function colourForFraction(fraction: number): number {
 function applyDayNight(secondsOfDay: number): void {
   const fraction = secondsOfDay / DAY_SECONDS;
   const sky = colourForFraction(fraction);
-  scene.background = new THREE.Color(sky);
-  const fog = scene.fog;
-  if (fog) fog.color = new THREE.Color(sky);
+  // background and fog colour are created once below; mutate them in place so
+  // the frame loop never allocates a Color.
+  (scene.background as THREE.Color).setHex(sky);
+  scene.fog?.color.setHex(sky);
 
   // Sun elevation: 0 at 6am/6pm, +1 at noon, -1 at midnight.
   const elevation = Math.sin(((secondsOfDay / 3600 - 6) / 12) * Math.PI);
@@ -110,9 +113,7 @@ function applyDayNight(secondsOfDay: number): void {
   // Brighter in day, dim at night. Never fully off so things stay readable.
   const intensity = Math.max(0.25, elevation);
   sun.intensity = 2.2 * intensity;
-  const hemi = scene.children.find((c) => c instanceof THREE.HemisphereLight) as
-    THREE.HemisphereLight | undefined;
-  if (hemi) hemi.intensity = 0.9 * (0.4 + 0.6 * intensity);
+  hemi.intensity = 0.9 * (0.4 + 0.6 * intensity);
 }
 // -----------------------------------------
 
@@ -120,7 +121,11 @@ function applyDayNight(secondsOfDay: number): void {
 // The sim runs in a Web Worker at 6 ticks/s. The client renders at 60 fps by
 // interpolating between the last two SimStates the worker posted.
 const TICK_INTERVAL_MS = 1000 / 6;
-const worker = new Worker(new URL('./worker.ts', import.meta.url));
+// `type: 'module'` so Vite serves the worker with its imports in dev; without
+// it the worker is a classic script and dies on its own `import` statements.
+const worker = new Worker(new URL('./worker.ts', import.meta.url), {
+  type: 'module',
+});
 const hud = createHud(worker);
 
 let prevState: SimState | null = null;
@@ -142,15 +147,17 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+// Reused every frame so the render loop allocates nothing.
+const renderPos = { x: 0, y: 0, z: 0 };
+
 function interpolatedPosition(): { x: number; y: number; z: number } {
-  if (!prevState || !currState) return { x: 0, y: 0, z: 0 };
+  if (!prevState || !currState) return renderPos;
   const now = performance.now();
   const alpha = Math.min(Math.max((now - stateReceivedAt) / TICK_INTERVAL_MS, 0), 1);
-  return {
-    x: lerp(prevState.character.x, currState.character.x, alpha),
-    y: lerp(prevState.character.y, currState.character.y, alpha),
-    z: lerp(prevState.character.z, currState.character.z, alpha),
-  };
+  renderPos.x = lerp(prevState.character.x, currState.character.x, alpha);
+  renderPos.y = lerp(prevState.character.y, currState.character.y, alpha);
+  renderPos.z = lerp(prevState.character.z, currState.character.z, alpha);
+  return renderPos;
 }
 // -------------------------------------------
 

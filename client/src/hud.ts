@@ -2,9 +2,9 @@
 // from the sim worker. No Three.js here — just DOM updates and worker messages.
 //
 // The HUD is cheap to touch (~4 Hz) so it never competes with the frame loop.
+import { SPEEDS } from '../../sim/clock.ts';
 import type { SimState } from '../../sim/state.ts';
 
-const SPEEDS: readonly number[] = [0, 1, 2, 5, 20];
 const SPEED_LABELS: Record<number, string> = {
   0: 'Pause',
   1: '1×',
@@ -71,18 +71,24 @@ export function createHud(worker: Worker): {
   document.body.appendChild(panel);
 
   let lastUpdate = -1;
+  let lastSpeed = -1;
 
   function update(state: SimState): void {
+    // A speed change must repaint at once: the post that carries it is the only
+    // one sent while paused, so throttling it would leave the active button
+    // wrong. The clock only changes speed on a click, so this is rare.
+    const speedChanged = state.speed !== lastSpeed;
     const now = performance.now();
-    if (now - lastUpdate < 250) return;
+    if (!speedChanged && now - lastUpdate < 250) return;
     lastUpdate = now;
+    lastSpeed = state.speed;
 
     timeLine.textContent = `${state.hour.toString().padStart(2, '0')}:${state.minute
       .toString()
       .padStart(2, '0')}:${state.second.toString().padStart(2, '0')}`;
 
     const dayOfYear = Math.floor(state.totalSeconds / 86400) + 1;
-    dateLine.textContent = `${WEEKDAYS[dayOfYear % 7]} · day ${dayOfYear}`;
+    dateLine.textContent = `${WEEKDAYS[state.weekday]} · day ${dayOfYear} · ${state.season}`;
 
     for (const [speed, btn] of buttons) {
       const active = speed === state.speed;

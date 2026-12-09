@@ -39,4 +39,16 @@ describe('computeState', () => {
     expect(state.totalSeconds).toBe(25500);
     expect(state.speed).toBe(1);
   });
+
+  it('carries weekday and season straight from the clock', () => {
+    // Day 1 is Monday in the clock, so the HUD must not re-derive it.
+    const first = computeState(new SimClock({ startMinutes: 0 }), 0);
+    expect(first.weekday).toBe(0);
+    expect(first.season).toBe('spring');
+
+    const winter = new SimClock({ startMinutes: 0, startDayOfYear: 300 });
+    const s = computeState(winter, 0);
+    expect(s.weekday).toBe(winter.state.weekday);
+    expect(s.season).toBe('winter');
+  });
 });

@@ -8,6 +8,10 @@ const clock = new SimClock({ startMinutes: 7 * 60 });
 let lastTime = performance.now();
 let tick = 0;
 
+function post(): void {
+  postMessage(computeState(clock, tick));
+}
+
 function step(): void {
   const now = performance.now();
   const dt = (now - lastTime) / 1000;
@@ -16,7 +20,7 @@ function step(): void {
   const ticksRun = clock.advance(dt);
   if (ticksRun > 0) {
     tick += ticksRun;
-    postMessage(computeState(clock, tick));
+    post();
   }
 
   // Poll at ~60 Hz so we catch each sim tick promptly.
@@ -30,6 +34,9 @@ setTimeout(step, 16);
 self.addEventListener('message', (event: MessageEvent<{ speed: number }>) => {
   try {
     clock.setSpeed(event.data.speed as Speed);
+    // Re-post now so a pause is reflected immediately (a paused clock runs no
+    // ticks, so the step loop would otherwise never send the new speed).
+    post();
   } catch {
     // Ignore invalid speed values sent by the client.
   }

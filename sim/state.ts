@@ -3,7 +3,7 @@
 // The worker computes a SimState each tick and posts it to the client. The
 // client interpolates between the last two states for smooth 60 fps rendering.
 
-import type { SimClock } from './clock.ts';
+import type { Season, SimClock } from './clock.ts';
 
 export interface CharacterState {
   x: number;
@@ -17,6 +17,8 @@ export interface SimState {
   hour: number;
   minute: number;
   second: number;
+  weekday: number; // 0 = Monday
+  season: Season;
   speed: number;
   character: CharacterState;
 }
@@ -35,6 +37,8 @@ export function computeState(clock: SimClock, tick: number): SimState {
     hour: s.hour,
     minute: s.minute,
     second: s.second,
+    weekday: s.weekday,
+    season: s.season,
     speed: s.speed,
     character: {
       x: Math.cos(angle) * RADIUS,

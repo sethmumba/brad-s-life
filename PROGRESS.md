@@ -321,3 +321,49 @@ Step 1.7). 1× is 1 game minute per real second; tune if it feels slow.
 **Known issues:** speed buttons affect the sim clock but there's no LLM/AI yet (Phase 6). Day/night transitions are interpolated smoothly rather than discrete lighting presets (fine for Low quality).
 
 **Next:** Step 2.1 — Graph data model (`/sim`).
+
+---
+
+## Step 1.8 — Audit and fixes (Steps 1.6–1.8)
+
+Audited 1.6–1.8 against `instruction.md` and `CLAUDE.md`. Most passed; four
+real bugs found and fixed with the smallest change:
+
+1. **Worker never ran in dev** (blocked the whole HUD). `main.ts` created the
+   worker without `{ type: 'module' }`; Vite served it as a classic script, so
+   `import` threw `Cannot use import statement outside a module` and no
+   `SimState` ever reached the client — the HUD readout stayed blank with only
+   the speed buttons visible. Fixed by `new Worker(url, { type: 'module' })`.
+2. **HUD weekday off by one.** `hud.ts` re-derived the weekday from
+   `dayOfYear % 7`; the clock's day 1 is Monday (index 0), so day 1 showed
+   "Tue". `SimState` now carries `weekday` and `season` straight from the clock
+   (`sim/state.ts`), and the HUD reads them. Date line is now
+   `Mon · day 1 · spring`.
+3. **Pause button never highlighted.** The worker only posted on `ticksRun > 0`,
+   so at speed 0 nothing was sent; and the HUD throttles to 250 ms, which could
+   also swallow the one post that follows a pause. Worker now re-posts on every
+   speed change (`worker.ts`), and the HUD bypasses the throttle when speed
+   changes (`hud.ts`).
+4. **Allocations in the frame loop** (violates `CLAUDE.md` §5). Removed two
+   `new THREE.Color` per frame (mutate `background`/`fog.color` in place),
+   the per-frame `scene.children.find` for the hemisphere light (held by
+   reference), and the per-frame `{x,y,z}` object in `interpolatedPosition`
+   (reused scratch object).
+
+Also: HUD now imports the shared `SPEEDS` from `sim/clock.ts` instead of
+duplicating it.
+
+**Verify:**
+
+- `npm test` → 5 files, 29 tests passed (added a weekday/season carry test).
+- `npm run lint` → clean. `npm run build` → clean (only the pre-existing
+  Three chunk-size note). `npm run sim:headless` → unchanged.
+- `grep -rn three sim/` → no matches (sim still Three.js-free).
+- Browser (headless Chrome + CDP, `http://localhost:5173`): HUD reads
+  `07:04:00 | Mon · day 1 · spring`; Pause freezes the time and highlights;
+  20× advances and highlights. Captured screenshots at 00, 05, 06, 12, 18, 23
+  game hours: night dark-navy and still readable, dawn/dusk orange, midday blue,
+  fog tracks sky at every hour, no jump at midnight.
+
+**Known issues:** speed buttons affect the sim clock but there's no LLM/AI yet
+(Phase 6).
