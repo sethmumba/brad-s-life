@@ -644,7 +644,46 @@ arrives with actions (Step 3.4) and the utility AI (Step 3.5). The headless run
 therefore shows a pure decline, not a lived day. Needs are not yet in
 `SimState` or the HUD (Step 3.7).
 
-**Next:** Step 3.2 — smart object model and registry.
+**Next:** Step 3.3 — first house.
+
+---
+
+## Step 3.2 — Smart object model
+
+**Done:**
+
+- `sim/smart-objects.ts` — `SmartObject` (`id`, `type`, `location`, `position`,
+  `offers[]`, `useTime` in game minutes, `effects` keyed by `NeedKey`,
+  `capacity`, optional `reach`) exactly as `world.md` §8 needs, plus the fixed
+  `OFFERS` list (sleep, nap, eat, cook, hygiene, bladder, relax, fun, work,
+  study, buy, withdraw, pay_bills, exercise, rest, social, drink, travel, heal,
+  learn, teach, farm, feed, feed_pet, walk_pet, fly, wait).
+- `SmartObjectRegistry` — `add` (validates id, useTime, capacity, offers,
+  position, reach; rejects duplicates and unknown offers), `get`, `all`,
+  `byOffer(offer)`, and `nearestOffering(offer, x, z)` which only counts objects
+  inside their own `reach` (default `DEFAULT_REACH` 1.5 m) and breaks ties by
+  insertion order so runs stay deterministic. `add` copies `offers` so the
+  caller can't mutate registry state. `distanceToObject` helper exported.
+- Opening hours are deliberately **not** on the object: they come from its
+  `location` (Phase 4), so `location` is stored now.
+- `tests/smart-objects.test.ts` — 10 tests: add/get/all, duplicate reject, every
+  validation path, no internal leak, by-offer order, nearest-offering ("food"
+  picks fridge vs cafe by distance), reach respected, custom reach, deterministic
+  tie-break, distance helper.
+
+**Verify:**
+
+- `npm test` → 12 files, 95 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- `grep -rn three sim/` → no matches.
+
+**Known issues:** no objects are instantiated yet — the first house registers
+them (Step 3.3). `capacity` is stored but not enforced: occupancy tracking
+arrives with the action system (Step 3.4).
+
+**Next:** Step 3.3 — first house with furniture registered as smart objects.
+
 
 
 
