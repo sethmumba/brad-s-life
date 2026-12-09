@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createStatsOverlay } from './stats.ts';
 
 const app = document.querySelector<HTMLDivElement>('#app');
 if (!app) throw new Error('#app not found');
@@ -41,6 +42,9 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-renderer.setAnimationLoop(() => {
+const updateStats = createStatsOverlay(renderer);
+
+renderer.setAnimationLoop((nowMs) => {
   renderer.render(scene, camera);
+  updateStats(nowMs);
 });

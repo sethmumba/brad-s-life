@@ -185,5 +185,34 @@ arrive in Phase 2.
 
 **Next:** Step 1.3 — FPS / draw-call / triangle stats overlay.
 
+---
+
+## Step 1.3 — Stats overlay
+
+**Done:**
+
+- `client/src/stats.ts` — `createStatsOverlay(renderer)` returns a per-frame
+  function. Builds a fixed top-left `<div>` (`#stats`, monospace, translucent)
+  once, writes `fps`, `calls`, `tris` from `renderer.info.render`, refreshed
+  every 250 ms so the DOM is touched ~4×/s, not every frame. First frame only
+  sets the time baseline so fps never starts at zero.
+- `client/src/main.ts` — overlay created after the renderer, called each frame
+  after `renderer.render`.
+
+**Verify:**
+- Screenshot shows the panel over the scene: `fps`, `calls 1`, `tris 2` for the
+  single ground plane.
+- Two runs at different budgets gave `fps 33` then `fps 45`; values are live, not
+  static.
+- Recenter/decode checks: panel background pixel `66,94,113` = the translucent
+  panel over sky.
+- `npm run build`, `npm run lint`, `npm test` (12) all pass.
+
+**Known issues:** headless software WebGL reports low fps (33–45); real GPU will
+be 60. Calls/tris are numbers only — a graph is not requested yet.
+
+**Next:** Step 1.4 — capsule character standing on the ground.
+
+
 
 

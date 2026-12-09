@@ -80,5 +80,15 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **Hemisphere + one directional light** — matches §5 ("single directional
   light"); no shadow map yet, that is Step 12.4.
 
+## Step 1.3
+
+- **Hand-rolled overlay, no `stats.js`** — three numbers need a dozen lines;
+  a dependency would need a reason line and adds weight for nothing.
+- **DOM updated every 250 ms** — touching the DOM every frame is a real cost at
+  60 fps and makes the numbers unreadable.
+- **Reads `renderer.info.render`** — the renderer's own counters, so it always
+  matches what was actually drawn.
+
+
 
 
