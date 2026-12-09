@@ -71,4 +71,14 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **Verified with headless Chrome screenshots** — no browser automation
   dependency; a one-off `?probe` colour proved the canvas draws.
 
+## Step 1.2
+
+- **`MeshLambertMaterial` for the ground** — cheapest material that still takes
+  light; the whole style is flat-shaded low-poly (§5).
+- **Fog shares the sky colour object value** — one constant, so the horizon can
+  never mismatch; later day/night will drive both from game time.
+- **Hemisphere + one directional light** — matches §5 ("single directional
+  light"); no shadow map yet, that is Step 12.4.
+
+
 

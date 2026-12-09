@@ -158,4 +158,32 @@ just Three.js and is fine for now. No stats overlay or light yet (Steps 1.2/1.3)
 
 **Next:** Step 1.2 — ground plane, hemisphere + directional light, matching fog.
 
+---
+
+## Step 1.2 — Ground and light
+
+**Done:**
+
+- `client/src/main.ts`:
+  - 400×400 `PlaneGeometry` rotated flat, `MeshLambertMaterial` green
+    (`0x5f8a4a`).
+  - `THREE.Fog` with the sky colour `0x87b8d8`, near 40 / far 140, so the plane
+    fades into the sky with no visible far edge.
+  - `HemisphereLight` (sky `0xbfd9ee`, ground `0x46603a`, intensity 0.9) for the
+    bounce, plus a warm `DirectionalLight` (2.2) at `(30, 50, 20)` for
+    direction.
+
+**Verify:**
+- Headless Chrome screenshot shows sky above and green ground below.
+- Pixel column sample down the centre: sky `135,184,216` → transition over
+  y=62–85 → ground `81,117,57`, i.e. the fog gradient is real.
+- `npm run build` clean, `npm run lint` clean, `npm test` 12 passed.
+
+**Known issues:** no shadows on the directional light yet (deferred per §5, small
+shadow frustum; not asked for this step). Ground is uniformly lit; landmarks
+arrive in Phase 2.
+
+**Next:** Step 1.3 — FPS / draw-call / triangle stats overlay.
+
+
 

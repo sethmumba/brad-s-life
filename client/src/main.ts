@@ -9,7 +9,22 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x87b8d8);
+const skyColor = 0x87b8d8;
+scene.background = new THREE.Color(skyColor);
+// Fog matches the sky so the ground plane has no visible far edge.
+scene.fog = new THREE.Fog(skyColor, 40, 140);
+
+const groundGeometry = new THREE.PlaneGeometry(400, 400);
+const groundMaterial = new THREE.MeshLambertMaterial({ color: 0x5f8a4a });
+const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+
+// Hemisphere light gives the sky/ground bounce; the sun adds direction.
+scene.add(new THREE.HemisphereLight(0xbfd9ee, 0x46603a, 0.9));
+const sun = new THREE.DirectionalLight(0xfff2d0, 2.2);
+sun.position.set(30, 50, 20);
+scene.add(sun);
 
 const camera = new THREE.PerspectiveCamera(
   60,
