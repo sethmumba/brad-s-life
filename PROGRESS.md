@@ -367,3 +367,36 @@ duplicating it.
 
 **Known issues:** speed buttons affect the sim clock but there's no LLM/AI yet
 (Phase 6).
+
+---
+
+## Step 2.1 — Graph data model
+
+**Done:**
+
+- `sim/graph.ts` — `Graph` class shared by the pedestrian and road networks.
+  Nodes are `{ id, x, z }`. Edges are **undirected**, carry a `cost` (default
+  straight-line distance) and a `type` (`sidewalk | road | crossing | park_path |
+  farm_track`), and are reachable from both ends. `addEdge` rejects self edges,
+  duplicates, unknown nodes and non-positive/NaN costs; `addNode` rejects
+  duplicate ids and NaN positions. `neighbours(id)` returns a copy of
+  `{ node, edge }` pairs in insertion order, so callers can't mutate internals.
+  No Three.js, no DOM.
+- `tests/graph.test.ts` — 9 tests: add/read nodes, duplicate + invalid node
+  rejection, edge with default distance cost and type, explicit cost, bad-edge
+  rejection (self, duplicate, unknown, zero/NaN cost), neighbours from both ends
+  with their edge, unknown-node neighbours, and no internal-array leak, plus
+  `edgeCost` distance.
+
+**Verify:**
+
+- `npm test` → 6 files, 39 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (only the pre-existing Three
+  chunk-size note).
+- `grep -rn three sim/` → no matches.
+
+**Known issues:** the graph is undirected only. One-way road lanes are Step 5.1
+(a lane graph), which will add direction without changing the pedestrian use.
+
+**Next:** Step 2.2 — A* pathfinding on the graph.
+
