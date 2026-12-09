@@ -97,6 +97,21 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   z-fights; a hair of clearance is cheaper than polygon offset.
 - **`MeshLambertMaterial`** — same cheap lit material as the ground.
 
+## Step 3.1
+
+- **All ten needs are 0..100 with higher = better**, including hunger and
+  bladder, so "low is bad" is one rule everywhere and utility AI can compare
+  them without per-need sign flips.
+- **`stress` and `mood` stay in the same ten-need object** as `world.md` §4 lists
+  them, but mood is derived each tick and health only falls — so no caller can
+  put them out of sync with the basic needs.
+- **`money` is a need (financial security), not a currency wallet** — Step 4.5
+  adds the real salary/rent numbers; keeping it in the needs object now means
+  the utility AI can score "worry about money" like any other drive.
+- **Rates are per game hour, advanced by a `gameHours` parameter** — the clock
+  owns time; needs stay pure and testable, no clock import in `sim/needs.ts`.
+
+
 
 
 

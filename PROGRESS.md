@@ -603,6 +603,50 @@ fine (arrow closures); no fairness issues. Nav/click UX unchanged from 2.5.
 
 **Next:** Phase 3 — Step 3.1, the needs model.
 
+---
+
+## Step 3.1 — Needs model
+
+**Done:**
+
+- `sim/needs.ts` — the ten needs from `world.md` §4 (`hunger`, `energy`,
+  `hygiene`, `social`, `fun`, `bladder`, `stress`, `mood`, `health`, `money`),
+  all 0..100 with **higher = better** (hunger 100 = full, bladder 100 = no urge).
+  `DECAY_PER_GAME_HOUR` holds the rates: hunger −4, energy −4, bladder −7,
+  hygiene −2.5, social −3, fun −3.5, stress +0.8 ambient, money 0 (transactions
+  only, so time alone never changes it).
+- `advanceNeeds(needs, gameHours)` advances in place and keeps the state
+  self-consistent: unmet basic needs (<25) add up to +0.5/h stress each,
+  starvation (<15 hunger) and stress >75 wear health down, then `mood` is
+  recomputed by `moodFrom` (55% mean of the basic needs, 25% calm, 20% health).
+  Everything clamps to 0..100; bad `gameHours` throws.
+- `NEED_START` — a rested morning (hunger 70, energy 80, bladder 90,
+  stress 20, health 90, money 40). `money` is "financial security" on the same
+  scale until the money/bills step.
+- `sim/headless.ts` — runs one game day at 20× (200 game seconds per tick, so
+  the sample lines are real hours) and prints the needs hourly.
+- `tests/needs.test.ts` — 10 tests: per-hour decay rates, money untouched by
+  time, mood derived + in range, clamping after 48 h, mood falling when the body
+  is neglected, stress accelerating on urgency, health loss while starving,
+  a full-day sanity run, decay table completeness, bad input.
+
+**Verify:**
+
+- `npm test` → 11 files, 85 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- `npm run sim:headless` → a believable curve: hunger 70 → 0 by 01:00, energy
+  80 → 0 by 03:00, bladder 90 → 0 by 20:00, stress 20 → 74, mood 77 → 24,
+  health 90 → 80. Neglect hurts; nothing leaves 0..100.
+
+**Known issues:** nothing consumes or restores needs yet — eating/sleeping
+arrives with actions (Step 3.4) and the utility AI (Step 3.5). The headless run
+therefore shows a pure decline, not a lived day. Needs are not yet in
+`SimState` or the HUD (Step 3.7).
+
+**Next:** Step 3.2 — smart object model and registry.
+
+
 
 
 
