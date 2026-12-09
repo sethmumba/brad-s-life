@@ -268,6 +268,27 @@ Step 1.7). 1× is 1 game minute per real second; tune if it feels slow.
 
 **Next:** Step 1.7 — sim in a Web Worker with render interpolation.
 
+---
+
+## Step 1.7 — Sim worker and render interpolation
+
+**Done:**
+
+- `sim/state.ts` — headless-safe `SimState` / `CharacterState` types plus `computeState(clock, tick)`, which deterministically derives the character's position from game time (slow circle around the origin). No Three.js, no DOM.
+- `client/src/worker.ts` — Web Worker that drives `SimClock` at real-time and posts a `SimState` to the client each tick (~6 ticks/s). No DOM, no Three.js.
+- `client/src/main.ts` — creates the worker (`new Worker(new URL('./worker.ts', import.meta.url))`), receives states, interpolates the character position between the last two states each frame for smooth 60 fps rendering even at 5 ticks/s.
+- `tests/state.test.ts` — 4 tests: determinism, reproducibility, fixed-radius circular motion, clock time carried into state.
+
+**Verify:**
+- `npm test` → 5 files, 28 tests passed.
+- `npm run lint` → no issues.
+- `npm run build` → clean.
+- `npm run sim:headless` → `lifesim clock: year 1, day 2 (Tuesday), 07:00, spring`.
+- Vite builds the worker as a separate chunk (`dist/assets/worker-*.js`).
+
+**Known issues:** character position is purely visual interpolation of a time-driven path (no action/AI yet — Phase 3). Clock not yet wired to the HUD (Step 1.8).
+
+**Next:** Step 1.8 — Clock HUD.
 
 
 

@@ -3,6 +3,7 @@ import { createCameraRig } from './camera.ts';
 import { createCharacter } from './character.ts';
 import { createHint } from './hint.ts';
 import { createStatsOverlay } from './stats.ts';
+import type { SimState } from '../../sim/state.ts';
 
 const app = document.querySelector<HTMLDivElement>('#app');
 if (!app) throw new Error('#app not found');
@@ -44,6 +45,42 @@ scene.add(character);
 
 const rig = createCameraRig(camera, character, renderer.domElement);
 
+// ---- Sim worker + render interpolation ----
+// The sim runs in a Web Worker at 6 ticks/s. The client renders at 60 fps by
+// interpolating between the last two SimStates the worker posted.
+const TICK_INTERVAL_MS = 1000 / 6;
+const worker = new Worker(new URL('./worker.ts', import.meta.url));
+
+let prevState: SimState | null = null;
+let currState: SimState | null = null;
+let stateReceivedAt = -1;
+
+function applyState(state: SimState): void {
+  prevState = currState ?? state;
+  currState = state;
+  stateReceivedAt = performance.now();
+}
+
+worker.addEventListener('message', (event: MessageEvent<SimState>) => {
+  applyState(event.data);
+});
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function interpolatedPosition(): { x: number; y: number; z: number } {
+  if (!prevState || !currState) return { x: 0, y: 0, z: 0 };
+  const now = performance.now();
+  const alpha = Math.min(Math.max((now - stateReceivedAt) / TICK_INTERVAL_MS, 0), 1);
+  return {
+    x: lerp(prevState.character.x, currState.character.x, alpha),
+    y: lerp(prevState.character.y, currState.character.y, alpha),
+    z: lerp(prevState.character.z, currState.character.z, alpha),
+  };
+}
+// -------------------------------------------
+
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
@@ -59,6 +96,9 @@ renderer.setAnimationLoop((nowMs) => {
   // Clamp dt so a backgrounded tab cannot teleport the camera on return.
   const dt = lastMs < 0 ? 0 : Math.min((nowMs - lastMs) / 1000, 0.1);
   lastMs = nowMs;
+
+  const pos = interpolatedPosition();
+  character.position.set(pos.x, pos.y, pos.z);
 
   rig.update(dt);
   stats.setMode(rig.mode);
