@@ -471,5 +471,53 @@ Step 4.7. `intersections` data exists but is not rendered yet.
 
 **Next:** Step 2.4 — walk the character along a path between two nodes.
 
+---
+
+## Step 2.4 — Walking
+
+**Done:**
+
+- `sim/walker.ts` — `Walker` walks an A* `Path` at a believable pace. Speed is
+  1.4 m **per real second**, converted to game seconds and scaled by the clock
+  speed, so it stays right at every speed preset (1× = human pace, 20× = 20×).
+  `tick(speed)` consumes the tick's distance budget across legs, carrying the
+  leftover into the next leg, so a corner is never overshot. Reports
+  `{ x, z, heading, moving }`; heading is `atan2(dx, dz)` so a +Z-facing body
+  points along travel. Stops exactly on the last node. No Three.js, no DOM.
+- `sim/state.ts` — `computeState(clock, tick, body)` now takes the walker
+  snapshot instead of the old time-driven circle. `CharacterState` gained
+  `heading` and `moving`.
+- `client/src/worker.ts` — builds the tiny map, finds a long A* route
+  (`-80,-5` → `80,-35`) and walks it. One `walker.tick(clock.speed)` per fixed
+  sim tick, so body progress tracks game time at every speed.
+- `client/src/main.ts` — interpolates heading with a shortest-arc lerp (no spin
+  across the ±π seam) and sets `character.rotation.y`, so the body faces travel.
+  Y is pinned to the standing offset (`CHARACTER_Y`, exported from
+  `character.ts`).
+- `tests/walker.test.ts` — 8 tests: start pose/heading, per-tick distance,
+  speed scaling, paused, corner turn + stop on the last node, stays on the
+  path, determinism, single-node path.
+- `tests/state.test.ts` — rewritten for the walker-supplied body (carries
+  heading/moving, reproducible, clock fields).
+
+**Verify:**
+
+- `npm test` → 9 files, 64 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- Headless Chrome + CDP, sampling `__character.position` every second: the
+  capsule walks the sidewalk at ~1.4 m/s (x −79 → −39 over ~30 s), z locked at
+  −5 (sidewalk centre line), `rotation.y` = 1.57 heading east. Travelled 119 m
+  in 32 s. Screenshot: blue capsule standing on the light-grey sidewalk, follow
+  camera tracking it.
+
+**Known issues:** the walk route is hard-coded in the worker (click-to-move is
+Step 2.5). The capsule is symmetric about Y, so heading is only visible in
+motion until the walk animation (Step 2.6). No turn-in-place easing — the body
+snaps to each new leg's heading.
+
+**Next:** Step 2.5 — click to move to the nearest graph node.
+
+
 
 

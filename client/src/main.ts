@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createCameraRig } from './camera.ts';
-import { createCharacter } from './character.ts';
+import { CHARACTER_Y, createCharacter } from './character.ts';
 import { createHint } from './hint.ts';
 import { createHud } from './hud.ts';
 import { createStatsOverlay } from './stats.ts';
@@ -52,6 +52,8 @@ const character = createCharacter();
 scene.add(character);
 // Debug handle so the headless check can read the camera; harmless in prod.
 (globalThis as { __cam?: THREE.PerspectiveCamera }).__cam = camera;
+// Same reason: lets the headless check read the walking character's transform.
+(globalThis as { __character?: THREE.Mesh }).__character = character;
 
 const rig = createCameraRig(camera, character, renderer.domElement);
 
@@ -154,16 +156,29 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-// Reused every frame so the render loop allocates nothing.
-const renderPos = { x: 0, y: 0, z: 0 };
+// Shortest-arc interpolation for the heading, so crossing the -PI/PI seam does
+// not spin the character the long way round.
+function lerpAngle(a: number, b: number, t: number): number {
+  let d = ((b - a + Math.PI) % (2 * Math.PI)) - Math.PI;
+  if (d < -Math.PI) d += 2 * Math.PI;
+  return a + d * t;
+}
 
-function interpolatedPosition(): { x: number; y: number; z: number } {
+// Reused every frame so the render loop allocates nothing.
+const renderPos = { x: 0, y: 0, z: 0, heading: 0 };
+
+function interpolatedPosition(): { x: number; y: number; z: number; heading: number } {
   if (!prevState || !currState) return renderPos;
   const now = performance.now();
   const alpha = Math.min(Math.max((now - stateReceivedAt) / TICK_INTERVAL_MS, 0), 1);
   renderPos.x = lerp(prevState.character.x, currState.character.x, alpha);
   renderPos.y = lerp(prevState.character.y, currState.character.y, alpha);
   renderPos.z = lerp(prevState.character.z, currState.character.z, alpha);
+  renderPos.heading = lerpAngle(
+    prevState.character.heading,
+    currState.character.heading,
+    alpha,
+  );
   return renderPos;
 }
 // -------------------------------------------
@@ -185,7 +200,10 @@ renderer.setAnimationLoop((nowMs) => {
   lastMs = nowMs;
 
   const pos = interpolatedPosition();
-  character.position.set(pos.x, pos.y, pos.z);
+  // The capsule is symmetric about Y, so heading only shows via travel; keep
+  // y at the standing offset and rotate the mesh to face the direction of walk.
+  character.position.set(pos.x, CHARACTER_Y, pos.z);
+  character.rotation.y = pos.heading;
 
   if (currState) {
     applyDayNight(currState.totalSeconds % DAY_SECONDS);

@@ -1,7 +1,17 @@
-// Sim worker. Runs the clock at a fixed real-time tick rate and posts a
-// SimState to the client each tick. No DOM, no Three.js.
+// Sim worker. Runs the clock at a fixed real-time tick rate, advances the
+// character along a path, and posts a SimState to the client each tick.
+// No DOM, no Three.js.
 import { SimClock, type Speed } from '../../sim/clock.ts';
+import { createTestMap, nodeId } from '../../sim/map.ts';
+import { findPath } from '../../sim/pathfinding.ts';
 import { computeState } from '../../sim/state.ts';
+import { Walker } from '../../sim/walker.ts';
+
+// Step 2.4 route: walk the long way across the test map, A → B.
+const map = createTestMap();
+const path = findPath(map.graph, nodeId(-80, -5), nodeId(80, -35));
+if (!path) throw new Error('Step 2.4 route is unreachable');
+const walker = new Walker(path);
 
 const clock = new SimClock({ startMinutes: 7 * 60 });
 
@@ -9,7 +19,7 @@ let lastTime = performance.now();
 let tick = 0;
 
 function post(): void {
-  postMessage(computeState(clock, tick));
+  postMessage(computeState(clock, tick, walker.snapshot));
 }
 
 function step(): void {
@@ -19,6 +29,8 @@ function step(): void {
 
   const ticksRun = clock.advance(dt);
   if (ticksRun > 0) {
+    // Advance the body once per fixed tick so its speed matches game time.
+    for (let i = 0; i < ticksRun; i += 1) walker.tick(clock.speed);
     tick += ticksRun;
     post();
   }

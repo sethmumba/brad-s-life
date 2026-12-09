@@ -4,11 +4,15 @@
 // client interpolates between the last two states for smooth 60 fps rendering.
 
 import type { Season, SimClock } from './clock.ts';
+import type { WalkerSnapshot } from './walker.ts';
 
 export interface CharacterState {
   x: number;
   y: number;
   z: number;
+  /** Radians about Y; atan2(dx, dz) so a +Z-facing body points along travel. */
+  heading: number;
+  moving: boolean;
 }
 
 export interface SimState {
@@ -23,14 +27,14 @@ export interface SimState {
   character: CharacterState;
 }
 
-// The character drifts in a slow circle around the origin, driven purely by
-// game time so it is deterministic and reproducible. No Math.random here.
-const RADIUS = 5;
-const ANGLE_SPEED = 0.05; // radians per game second
-
-export function computeState(clock: SimClock, tick: number): SimState {
+// The character's body comes from the Walker (which walked an A* path). The
+// clock supplies time and the speed the body already advanced at.
+export function computeState(
+  clock: SimClock,
+  tick: number,
+  body: WalkerSnapshot,
+): SimState {
   const s = clock.state;
-  const angle = clock.totalSecondsElapsed * ANGLE_SPEED;
   return {
     tick,
     totalSeconds: clock.totalSecondsElapsed,
@@ -41,9 +45,11 @@ export function computeState(clock: SimClock, tick: number): SimState {
     season: s.season,
     speed: s.speed,
     character: {
-      x: Math.cos(angle) * RADIUS,
+      x: body.x,
       y: 0,
-      z: Math.sin(angle) * RADIUS,
+      z: body.z,
+      heading: body.heading,
+      moving: body.moving,
     },
   };
 }
