@@ -4,7 +4,10 @@ import type { WebGLRenderer } from 'three';
 
 const UPDATE_EVERY_MS = 250;
 
-export function createStatsOverlay(renderer: WebGLRenderer): (nowMs: number) => void {
+export function createStatsOverlay(renderer: WebGLRenderer): {
+  setMode(mode: string): void;
+  update(nowMs: number): void;
+} {
   const panel = document.createElement('div');
   panel.id = 'stats';
   Object.assign(panel.style, {
@@ -23,8 +26,9 @@ export function createStatsOverlay(renderer: WebGLRenderer): (nowMs: number) => 
 
   let frames = 0;
   let lastUpdate = -1;
+  let mode = 'follow';
 
-  return (nowMs: number) => {
+  const update = (nowMs: number): void => {
     // First frame only sets the baseline; otherwise fps would start near zero.
     if (lastUpdate < 0) {
       lastUpdate = nowMs;
@@ -39,9 +43,17 @@ export function createStatsOverlay(renderer: WebGLRenderer): (nowMs: number) => 
       `fps    ${Math.round((frames * 1000) / elapsed)}`,
       `calls  ${info.calls}`,
       `tris   ${info.triangles.toLocaleString('en-US')}`,
+      `camera ${mode}`,
     ].join('\n');
 
     frames = 0;
     lastUpdate = nowMs;
+  };
+
+  return {
+    setMode(next) {
+      mode = next;
+    },
+    update,
   };
 }

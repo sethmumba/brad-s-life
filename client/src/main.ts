@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { createCameraRig } from './camera.ts';
 import { createCharacter } from './character.ts';
+import { createHint } from './hint.ts';
 import { createStatsOverlay } from './stats.ts';
 
 const app = document.querySelector<HTMLDivElement>('#app');
@@ -34,11 +36,13 @@ const camera = new THREE.PerspectiveCamera(
   0.1,
   200,
 );
-camera.position.set(0, 5, 10);
-camera.lookAt(0, 0, 0);
 
 const character = createCharacter();
 scene.add(character);
+// Debug handle so the headless check can read the camera; harmless in prod.
+(globalThis as { __cam?: THREE.PerspectiveCamera }).__cam = camera;
+
+const rig = createCameraRig(camera, character, renderer.domElement);
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -46,9 +50,18 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-const updateStats = createStatsOverlay(renderer);
+const stats = createStatsOverlay(renderer);
+createHint();
+
+let lastMs = -1;
 
 renderer.setAnimationLoop((nowMs) => {
+  // Clamp dt so a backgrounded tab cannot teleport the camera on return.
+  const dt = lastMs < 0 ? 0 : Math.min((nowMs - lastMs) / 1000, 0.1);
+  lastMs = nowMs;
+
+  rig.update(dt);
+  stats.setMode(rig.mode);
   renderer.render(scene, camera);
-  updateStats(nowMs);
+  stats.update(nowMs);
 });
