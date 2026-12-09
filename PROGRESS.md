@@ -237,6 +237,37 @@ Morgan"; that data file is a later step.
 
 **Next:** Step 1.5 — third-person follow, free-fly and top-down camera modes.
 
+---
+
+## Step 1.6 — Sim clock (`/sim`, no Three.js)
+
+**Done:**
+
+- `sim/clock.ts` — `SimClock` with a fixed timestep at `TICKS_PER_SECOND = 6`
+  (inside the 5–10/s band). `tick()` advances game time; `advance(realSeconds)`
+  runs whole ticks and keeps the fractional remainder, so a variable frame delta
+  never changes the result. Speed (`0 | 1 | 2 | 5 | 20`) scales game time per
+  tick, never the tick rate, so every speed is deterministic.
+- Game time: 1 real second = 60 game seconds at 1×, so one game day is 24 real
+  minutes. `state` exposes year, dayOfYear (1–365), weekday (0 = Monday),
+  season, hour, minute, second, paused. `formatTime()` gives zero-padded
+  `HH:MM`.
+- Seasons by day of year: spring ≤91, summer ≤182, autumn ≤273, winter rest.
+- `sim/headless.ts` now runs one full game day at 20× with no renderer.
+- `tests/clock.test.ts` — 12 tests: start state, range guards, fixed tick,
+  pause, invalid speed, speed scaling with fixed tick rate, remainder carry,
+  day/weekday and year rollover, season boundaries, bad input, determinism.
+
+**Verify:**
+- `npm test` → 4 files, 24 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean.
+- `npm run sim:headless` → `lifesim clock: year 1, day 2 (Tuesday), 07:00, spring`.
+
+**Known issues:** clock not wired into the client yet (HUD is Step 1.8, worker
+Step 1.7). 1× is 1 game minute per real second; tune if it feels slow.
+
+**Next:** Step 1.7 — sim in a Web Worker with render interpolation.
+
 
 
 
