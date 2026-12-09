@@ -1,10 +1,9 @@
 // Sim worker. Runs the clock at a fixed real-time tick rate and posts a
 // SimState to the client each tick. No DOM, no Three.js.
-import { SimClock } from '../../sim/clock.ts';
+import { SimClock, type Speed } from '../../sim/clock.ts';
 import { computeState } from '../../sim/state.ts';
 
 const clock = new SimClock({ startMinutes: 7 * 60 });
-// One tick interval at TICKS_PER_SECOND = 6 ticks/s (~166.7 ms).
 
 let lastTime = performance.now();
 let tick = 0;
@@ -25,3 +24,13 @@ function step(): void {
 }
 
 setTimeout(step, 16);
+
+// Accept speed changes from the client. The only message the worker acts on
+// is setting the sim speed; this keeps the worker headless-safe and simple.
+self.addEventListener('message', (event: MessageEvent<{ speed: number }>) => {
+  try {
+    clock.setSpeed(event.data.speed as Speed);
+  } catch {
+    // Ignore invalid speed values sent by the client.
+  }
+});

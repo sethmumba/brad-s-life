@@ -37,5 +37,6 @@ describe('computeState', () => {
     expect(state.hour).toBe(7);
     expect(state.minute).toBe(5);
     expect(state.totalSeconds).toBe(25500);
+    expect(state.speed).toBe(1);
   });
 });

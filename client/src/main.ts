@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createCameraRig } from './camera.ts';
 import { createCharacter } from './character.ts';
 import { createHint } from './hint.ts';
+import { createHud } from './hud.ts';
 import { createStatsOverlay } from './stats.ts';
 import type { SimState } from '../../sim/state.ts';
 
@@ -45,11 +46,82 @@ scene.add(character);
 
 const rig = createCameraRig(camera, character, renderer.domElement);
 
+// ---- Day/night cycle ----
+// Drives sky colour, fog colour, sun angle/intensity, and hemisphere light from
+// game time. Colours are keyed to time-of-day and linearly interpolated, so the
+// sky cycles through night → dawn → day → dusk → night every game day.
+
+const DAY_SECONDS = 24 * 60 * 60;
+
+// Key colours at specific times of day (fraction of day 0-1).
+const SKY_KEYS: [number, number][] = [
+  [0, 0x0b0a2a], // midnight
+  [0.25, 0xffa070], // dawn (~6am)
+  [0.375, 0x87b8d8], // morning (~9am)
+  [0.625, 0x87b8d8], // late afternoon (~3pm)
+  [0.75, 0xff8c40], // dusk (~6pm)
+  [1, 0x0b0a2a], // midnight
+];
+
+function lerpColour(a: number, b: number, t: number): number {
+  const ra = (a >> 16) & 0xff;
+  const ga = (a >> 8) & 0xff;
+  const ba = a & 0xff;
+  const rb = (b >> 16) & 0xff;
+  const gb = (b >> 8) & 0xff;
+  const bb = b & 0xff;
+  const r = Math.round(ra + (rb - ra) * t);
+  const g = Math.round(ga + (gb - ga) * t);
+  const blue = Math.round(ba + (bb - ba) * t);
+  return (r << 16) | (g << 8) | blue;
+}
+
+function colourForFraction(fraction: number): number {
+  for (let i = 0; i < SKY_KEYS.length - 1; i += 1) {
+    const [loTime, loColour] = SKY_KEYS[i]!;
+    const [hiTime, hiColour] = SKY_KEYS[i + 1]!;
+    if (fraction >= loTime && fraction <= hiTime) {
+      const t = (fraction - loTime) / (hiTime - loTime);
+      return lerpColour(loColour, hiColour, t);
+    }
+  }
+  // fraction always falls within [0, 1] above; this is only a type guard.
+  return lerpColour(0x0b0a2a, 0x0b0a2a, fraction);
+}
+
+function applyDayNight(secondsOfDay: number): void {
+  const fraction = secondsOfDay / DAY_SECONDS;
+  const sky = colourForFraction(fraction);
+  scene.background = new THREE.Color(sky);
+  const fog = scene.fog;
+  if (fog) fog.color = new THREE.Color(sky);
+
+  // Sun elevation: 0 at 6am/6pm, +1 at noon, -1 at midnight.
+  const elevation = Math.sin(((secondsOfDay / 3600 - 6) / 12) * Math.PI);
+  const yaw = elevation > 0 ? 0.5 * Math.PI : 1.5 * Math.PI;
+  const dist = 60;
+  sun.position.set(
+    Math.cos(elevation) * Math.sin(yaw) * dist,
+    Math.sin(elevation) * dist,
+    Math.cos(elevation) * Math.cos(yaw) * dist,
+  );
+  sun.lookAt(0, 0, 0);
+
+  // Brighter in day, dim at night. Never fully off so things stay readable.
+  const intensity = Math.max(0.25, elevation);
+  sun.intensity = 2.2 * intensity;
+  const hemi = scene.children.find((c) => c instanceof THREE.HemisphereLight) as
+    THREE.HemisphereLight | undefined;
+  if (hemi) hemi.intensity = 0.9 * (0.4 + 0.6 * intensity);
+}
+// -----------------------------------------
+
 // ---- Sim worker + render interpolation ----
 // The sim runs in a Web Worker at 6 ticks/s. The client renders at 60 fps by
 // interpolating between the last two SimStates the worker posted.
 const TICK_INTERVAL_MS = 1000 / 6;
 const worker = new Worker(new URL('./worker.ts', import.meta.url));
+const hud = createHud(worker);
 
 let prevState: SimState | null = null;
 let currState: SimState | null = null;
@@ -63,6 +135,7 @@ function applyState(state: SimState): void {
 
 worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   applyState(event.data);
+  hud.update(event.data);
 });
 
 function lerp(a: number, b: number, t: number): number {
@@ -99,6 +172,10 @@ renderer.setAnimationLoop((nowMs) => {
 
   const pos = interpolatedPosition();
   character.position.set(pos.x, pos.y, pos.z);
+
+  if (currState) {
+    applyDayNight(currState.totalSeconds % DAY_SECONDS);
+  }
 
   rig.update(dt);
   stats.setMode(rig.mode);

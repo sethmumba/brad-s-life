@@ -17,6 +17,7 @@ export interface SimState {
   hour: number;
   minute: number;
   second: number;
+  speed: number;
   character: CharacterState;
 }
 
@@ -34,6 +35,7 @@ export function computeState(clock: SimClock, tick: number): SimState {
     hour: s.hour,
     minute: s.minute,
     second: s.second,
+    speed: s.speed,
     character: {
       x: Math.cos(angle) * RADIUS,
       y: 0,

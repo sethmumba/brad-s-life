@@ -55,6 +55,7 @@ what changed, how to run/verify it, known issues.
 **Scripts:** `dev`, `build`, `test`, `lint`, `format`, `sim:headless`.
 
 **Verify:**
+
 - `npm test` → 1 file, 1 test passed.
 - `npm run build` → `tsc --noEmit` clean, Vite built `dist/` (0.73 kB js).
 - `npm run lint` → no issues.
@@ -91,6 +92,7 @@ flags the pre-existing docs and that stub; Prettier is not run over them until
 - Added `@types/node` and `"node"` to `tsconfig` `types` (`process.env` typing).
 
 **Verify:**
+
 - `npm test` → 2 files, 8 tests passed.
 - `npm run build` → `tsc --noEmit` clean, Vite build ok.
 - `npm run lint` → no issues.
@@ -123,6 +125,7 @@ flags the pre-existing docs and that stub; Prettier is not run over them until
   test import of the `.mjs` file.
 
 **Verify:**
+
 - `node scripts/notify.mjs "test"` → sent an email (`sent: <message-id>`).
 - `npm test` → 3 files, 12 tests passed.
 - `npm run build` → clean. `npm run lint` → no issues.
@@ -145,6 +148,7 @@ flags the pre-existing docs and that stub; Prettier is not run over them until
   failed canvas is visibly wrong instead of blending into a fake sky.
 
 **Verify:**
+
 - `npm run dev` → serves `200`; page loads Three from Vite's dep cache.
 - Headless Chrome screenshot of the page is sky blue `rgb(135,184,216)`
   (`0x87b8d8`) across the frame. A temporary `?probe` magenta background shot
@@ -174,6 +178,7 @@ just Three.js and is fine for now. No stats overlay or light yet (Steps 1.2/1.3)
     direction.
 
 **Verify:**
+
 - Headless Chrome screenshot shows sky above and green ground below.
 - Pixel column sample down the centre: sky `135,184,216` → transition over
   y=62–85 → ground `81,117,57`, i.e. the fog gradient is real.
@@ -200,6 +205,7 @@ arrive in Phase 2.
   after `renderer.render`.
 
 **Verify:**
+
 - Screenshot shows the panel over the scene: `fps`, `calls 1`, `tris 2` for the
   single ground plane.
 - Two runs at different budgets gave `fps 33` then `fps 45`; values are live, not
@@ -227,6 +233,7 @@ be 60. Calls/tris are numbers only — a graph is not requested yet.
   scene at the origin.
 
 **Verify:**
+
 - Screenshot: blue capsule upright at screen centre (world origin), touching the
   ground; stats show `calls 2`, `tris 146`.
 - `npm run build`, `npm run lint`, `npm test` (12) all pass.
@@ -259,6 +266,7 @@ Morgan"; that data file is a later step.
   day/weekday and year rollover, season boundaries, bad input, determinism.
 
 **Verify:**
+
 - `npm test` → 4 files, 24 tests passed.
 - `npm run lint` → no issues. `npm run build` → clean.
 - `npm run sim:headless` → `lifesim clock: year 1, day 2 (Tuesday), 07:00, spring`.
@@ -280,6 +288,7 @@ Step 1.7). 1× is 1 game minute per real second; tune if it feels slow.
 - `tests/state.test.ts` — 4 tests: determinism, reproducibility, fixed-radius circular motion, clock time carried into state.
 
 **Verify:**
+
 - `npm test` → 5 files, 28 tests passed.
 - `npm run lint` → no issues.
 - `npm run build` → clean.
@@ -290,6 +299,25 @@ Step 1.7). 1× is 1 game minute per real second; tune if it feels slow.
 
 **Next:** Step 1.8 — Clock HUD.
 
+---
 
+## Step 1.8 — Clock HUD
 
+**Done:**
 
+- `sim/state.ts` — `SimState` now carries `speed`; `computeState` includes speed in posted state.
+- `client/src/hud.ts` (new) — `createHud(worker)` builds a top-right panel showing `HH:MM:SS`, weekday/day-of-year date, and speed buttons (Pause / 1× / 2× / 5× / 20×). Active button is highlighted. Clicking a button posts `{ speed }` to the worker.
+- `client/src/worker.ts` — listens for `{ speed }` messages and applies them via `clock.setSpeed()`.
+- `client/src/main.ts` — wires the HUD to worker messages, and adds `applyDayNight(secondsOfDay)` which drives sky colour, fog colour, sun angle/intensity, and hemisphere light intensity from game time. Colours are keyed by time-of-day (midnight → dawn → day → dusk → midnight) and linearly interpolated, so the sky cycles every game day.
+- `tests/state.test.ts` — updated to assert speed is carried through `SimState`.
+
+**Verify:**
+
+- `npm test` → 5 files, 28 tests passed.
+- `npm run lint` → clean.
+- `npm run build` → clean.
+- `npm run sim:headless` → `lifesim clock: year 1, day 2 (Tuesday), 07:00, spring`.
+
+**Known issues:** speed buttons affect the sim clock but there's no LLM/AI yet (Phase 6). Day/night transitions are interpolated smoothly rather than discrete lighting presets (fine for Low quality).
+
+**Next:** Step 2.1 — Graph data model (`/sim`).
