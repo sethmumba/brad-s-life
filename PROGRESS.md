@@ -400,3 +400,39 @@ duplicating it.
 
 **Next:** Step 2.2 — A* pathfinding on the graph.
 
+---
+
+## Step 2.2 — A* pathfinding
+
+**Done:**
+
+- `sim/pathfinding.ts` — `findPath(graph, from, to)` runs A* over the shared
+  `Graph` and returns `{ nodes, steps, cost }` (`steps` carries the edge used to
+  reach each node, `undefined` on the start), or `null` when unreachable.
+  Euclidean heuristic (admissible and consistent). Nodes are **not closed**: a
+  cheaper `g` re-queues a node, so an overestimating/relaxed heuristic still
+  finds the optimum. Stale queue entries are skipped by comparing `f` to
+  `g + h`. Deterministic: ties break by insertion order, no `Math.random`.
+  `MinHeap` (push/pop only) keeps the open set cheap. No Three.js, no DOM.
+- `tests/pathfinding.test.ts` — 11 tests: trivial single node, straight chain
+  (order + edge types + cost), reverse direction (undirected), shortest route
+  around a square, cheaper detour beats a costly direct edge, unreachable
+  target → null, disconnected component → null, unknown id throws, determinism
+  across repeats, optimal cost on a 4×4 grid, and `MinHeap` ordering.
+
+**Verify:**
+
+- `npm test` → 7 files, 50 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (only the pre-existing Three
+  chunk-size note).
+- `grep -rn three sim/` → no matches.
+- Headless spot check: `a→b→c` chain cost 20; a 100-cost direct edge loses to a
+  1+1 detour (cost 2).
+
+**Known issues:** unknown start/target ids throw (consistent with `Graph`); a
+caller that has a raw coordinate must snap it to the nearest node itself — that
+snapping helper arrives with click-to-move (Step 2.5).
+
+**Next:** Step 2.3 — tiny hand-made test map with roads and sidewalks.
+
+
