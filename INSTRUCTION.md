@@ -10,6 +10,13 @@
 - If a step feels too big, split it into smaller sub-steps and tell the owner.
 - Keep everything matching `world.md`. Low-poly, fast, good-looking.
 
+## Git and deployment rules (apply to every step)
+
+- **Never deploy.** Do not run the `vercel` CLI, do not link or create a Vercel project, and do not install Vercel's GitHub app or tokens. The owner deploys through Vercel's GitHub integration, so every push to GitHub can trigger a live deployment.
+- **Never run `git push`** unless the owner explicitly asks in that message. Commit locally only. The owner pushes.
+- **Never merge into or commit directly on `main`.** Work on the `dev` branch (create it if it does not exist). The owner merges `dev` into `main` to publish.
+- Never print, request or store deployment tokens, API keys or database tokens. If a step needs one, tell the owner what to set and where, then continue with a local fallback.
+
 ---
 
 # PHASE 0 — Project setup
@@ -192,19 +199,30 @@
 **Do:** In `/mind`, define `LLMClient` (`complete(messages, options)`) with timeout, retry with backoff, and error types. Implement a **MockLLM** that returns canned JSON for tests.
 **Done when:** unit tests pass using the mock.
 
-### Step 6.2 — Server proxy
-**Do:** In `/server`, add an endpoint `POST /api/llm` that forwards to the provider using `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`. Follow `CLAUDE.md` §7b exactly, and keep all provider-specific code in ONE adapter file:
+### Step 6.2 — LLM proxy (serverless-ready) and access password
+**Do:** In `/server`, write the LLM proxy as a plain request handler that works both under a local dev server and as a Vercel serverless function (`/api/llm`). Use `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`. Follow `CLAUDE.md` §7b exactly, and keep all provider-specific code in ONE adapter file:
 - OpenAI-compatible `POST {LLM_BASE_URL}/chat/completions`, Bearer auth, model `deepseek-v4.1-flash-free`.
 - JSON mode is not documented: prompt for strict JSON and validate it ourselves.
-- Add a request queue limited to `LLM_MAX_CONCURRENT` (provider max is 5 parallel).
+- This is a private, single-user app, so cap parallel calls with a queue in the client mind layer (`LLM_MAX_CONCURRENT`, provider max is 5). Serverless instances do not share memory, so nothing on the server may depend on in-memory state for correctness.
 - Handle `429 session_limit_reached` (wait, retry), `429 daily_quota_exceeded` (fallback AI until `reset_at`), `503` (retry after `Retry-After`), `502` (retry).
+- Keep `LLM_TIMEOUT_MS` below the serverless function time limit (check Vercel's current limits for the owner's plan and note it in `DECISIONS.md`). A timeout means fallback AI.
 - Read the `x-quota-remaining` header on every response and keep it for the cost log (Step 6.3).
-- Add rate limiting, and never log the key.
-**Done when:** a curl request through the proxy returns a model reply, simulated 429/503/502 errors are handled in tests, and the key never appears in client code. If the real API behaves differently from the docs, tell the owner what you found.
+- **Access control:** every `/api/*` route requires the password in the env var `APP_ACCESS_PASSWORD`, sent in the `x-app-password` header and compared in constant time. The client asks for it once per session and does not store it permanently. Wrong or missing password returns 401. Add the variable (empty) to `.env.example`.
+- Best-effort rate limiting per IP plus a daily call cap. Never log the API key or the password.
+**Done when:** a curl request through the proxy returns a model reply only with the correct password, simulated 429/503/502 errors are handled in tests, and neither the key nor the password appears in client code or logs. If the real API behaves differently from the docs, tell the owner what you found.
 
-### Step 6.3 — Cost and latency log
-**Do:** Log every call (timestamp, tokens in/out, latency, estimated cost, success/fail) to SQLite. Add an endpoint and a small UI panel.
-**Done when:** the panel shows calls per game-hour and average latency.
+### Step 6.3 — Store interface and cost log
+**Do:** Create a `Store` interface in `/server` for everything that must persist (cost log, memories, relationships, saves). Give it two implementations behind the same interface: a **local SQLite file** for development, and **Turso (libSQL)** for production. Choose automatically: if `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` are set use Turso, otherwise use the local file. Rules:
+- Every table has a `life_id` column, so a new life never mixes with an old one.
+- Add a small migration system that runs the same migrations on both.
+- Queries must use indexes and `LIMIT` (Turso counts rows scanned, so a full table scan is expensive). Batch writes.
+- No feature may depend on in-memory server state.
+- If the Store is unreachable or over its free limit, the game keeps running: the browser keeps a queue of unsaved records, retries later, and the debug UI shows a "store offline" flag.
+- Run the same store tests against both implementations. The Turso run uses a throwaway test database and is skipped when the env vars are missing.
+- Add `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` (empty) to `.env.example`. They are server-only and must never use a `VITE_` prefix.
+
+Then log every LLM call (timestamp, tokens in/out, latency, estimated cost, quota remaining, success/fail) through the Store. Add an endpoint and a small UI panel.
+**Done when:** the panel shows calls per game-hour and average latency, store tests pass locally, and pulling the Store away does not freeze or crash the game.
 
 ### Step 6.4 — Action schema and validator
 **Do:** Define the JSON schema for LLM actions using the fixed action list. Write a validator that checks action names, target IDs exist, times are sane, and plans don't overlap. Test with many bad inputs.
@@ -235,15 +253,15 @@
 # PHASE 7 — Memory and reflection
 
 ### Step 7.1 — Memory store
-**Do:** Create the SQLite memory table (text, timestamp, importance 1-10, type, related people/places). Add save and query functions with tests.
-**Done when:** tests pass for insert and query.
+**Do:** Create the memory table through the `Store` (text, timestamp, importance 1-10, type, related people/places, `life_id`) with indexes on (`life_id`, timestamp) and (`life_id`, importance). Add batched save and limited query functions with tests. The browser collects new memories and sends them in batches (about once per game-hour), keeps a local cache of recent memories, and queues and retries failed saves.
+**Done when:** tests pass for insert and query on the local store, and a failed save is retried without losing memories.
 
 ### Step 7.2 — Event to memory
 **Do:** Turn notable sim events (arguments, bills, meals with friends, breakdowns) into memories with importance scores.
 **Done when:** a day of play produces a sensible memory list.
 
 ### Step 7.3 — Retrieval
-**Do:** Retrieve the top ~10 memories ranked by recency + importance + relevance (keyword or simple embedding similarity). Add tests.
+**Do:** Retrieve the top ~10 memories ranked by recency + importance + relevance (keyword matching; the provider has no documented embeddings endpoint). Scan only a limited candidate set (for example the most recent 200 plus the 100 most important, using the indexes), never the whole table, and score them in code. Add tests.
 **Done when:** relevant memories are returned for sample situations.
 
 ### Step 7.4 — Memories in prompts
@@ -255,8 +273,8 @@
 **Done when:** after 3 simulated days, reflections appear and influence behaviour.
 
 ### Step 7.6 — Save / load / seed
-**Do:** Add save/load (sim state + memories) and seeded new games. Add a headless fast-forward command.
-**Done when:** the same seed gives the same first day, and a saved game resumes identically.
+**Do:** Add save/load of sim state and memories, stored in the `Store` (keyed by `life_id`, so saves live in the hosted database in production and survive clearing the browser), with a local browser backup copy. Add seeded new games (a new game creates a new `life_id`) and a headless fast-forward command.
+**Done when:** the same seed gives the same first day (with the LLM off), and a saved game resumes identically from the local store and from a copy loaded back from the database.
 
 ---
 
@@ -271,7 +289,7 @@
 **Done when:** you can watch NPCs go about their day.
 
 ### Step 8.3 — Relationships
-**Do:** Add relationship scores and notes in SQLite, updated by interactions.
+**Do:** Add relationship scores and notes through the `Store` (with `life_id`), updated by interactions.
 **Done when:** relationship values change after interactions in tests.
 
 ### Step 8.4 — Encounters
@@ -411,10 +429,23 @@
 **Done when:** a new person can run the project from the README alone.
 
 ### Step 13.3 — Build and package
-**Do:** Create a production build and a simple start script for the server + client.
+**Do:** Create a production build and a simple start script for the server + client. The API handlers must be the same code locally and on Vercel (no separate copies).
 **Done when:** `npm run build && npm start` runs the whole app.
 
-### Step 13.4 — Core build report
+### Step 13.4 — Prepare for Vercel (owner deploys via GitHub)
+**Do:** Make the repo ready for the owner to import into Vercel from GitHub, with automatic deploys on every push. **You do not deploy, do not use the Vercel CLI, do not push, and do not handle secrets** (see "Git and deployment rules"). Your job:
+- **API routes:** Vercel looks for serverless functions in a root `/api` folder. Add thin wrappers there (for example `api/llm.ts`, `api/memories.ts`, `api/saves.ts`) that import the real handlers from `/server`. No logic is duplicated: the local dev server and the Vercel functions must call the same handlers.
+- **Build settings:** the Vite root is `client/`, so work out the exact **Build Command** and **Output Directory** the owner must enter in Vercel (and set `build.outDir` in `vite.config.ts` to match). Add a `vercel.json` only if something cannot be set in the dashboard.
+- **Environment variables:** list every variable the owner must set in the Vercel dashboard: `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_MAX_CONCURRENT`, `LLM_MAX_OUTPUT_TOKENS`, `LLM_TIMEOUT_MS`, `LLM_RETRIES`, `LLM_CALL_BUDGET_PER_GAME_HOUR`, `LLM_DAILY_TOKEN_SOFT_LIMIT`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `APP_ACCESS_PASSWORD`. None may start with `VITE_`. `SMTP_*` and `NOTIFY_*` are local-only and not needed on Vercel. Explain that Vercel keeps separate values for Production and Preview, and recommend a **separate Turso database for Preview** so test runs never touch the real life.
+- **Turso:** write a setup guide (create the database and an auth token, then run the migrations) and a script, `npm run db:migrate`, that the owner runs against Turso with their own environment variables.
+- **Git hygiene:** make sure `.env`, `.env.local`, `.vercel/` and `assets/raw/` are in `.gitignore`, and that `assets/models/` is tracked.
+- **Branches:** document the workflow in `README.md`: work happens on `dev`; Vercel makes a preview deployment for each pushed branch; merging `dev` into `main` publishes to production; recommend turning on Vercel's Deployment Protection (or Password Protection) for previews, and keeping the in-app password for production.
+- **Bundle scan:** add `npm run scan:secrets` that searches the built client bundle (`dist/` or the configured output folder) for the LLM key, the Turso token and the app password (by their known prefixes and variable names) and fails if any is found. Run it as part of the build script.
+- **Assets:** confirm the production build loads models only from `assets/models/` and never from `assets/raw/`.
+- **Smoke test:** add `npm run smoke -- <url>` that the owner can run against a deployed URL: wrong password gives 401, right password gives an LLM reply, a memory written through the API can be read back from Turso, and a save can be loaded.
+**Done when:** the local build passes, `npm run scan:secrets` passes, the README has step-by-step instructions for connecting the GitHub repo to Vercel (import the repo, framework preset, build command, output directory, environment variables, production branch `main`), and the smoke script exists. Then send a notify message telling the owner exactly what to do (push `dev`, merge to `main`, import the repo in Vercel, set the variables, run the migrations, run the smoke test) and **STOP**. The owner does the deployment.
+
+### Step 13.5 — Core build report
 **Do:** Send a notify message summarising what exists, known issues, and ideas for next versions. State clearly that the core build is complete and that **Phase 14 (visual upgrade) has NOT been started**. Tag the commit `core-complete`.
 **Done when:** the owner receives the message. **STOP.** Do not begin Phase 14 until the owner says so AND has put the asset packs in `assets/raw/` (see Phase 14 preflight).
 
@@ -436,6 +467,7 @@
 7. **Realism comes from cheap tricks:** good silhouettes (roof overhangs, window recesses, trims), baked ambient occlusion in vertex colours, a consistent palette, subtle colour variation per instance, and small details (poles, wires, markings, signs). Not from heavy geometry.
 8. **Variation must be deterministic** (seeded), so the same seed gives the same town.
 9. Pack names and layouts change over time: if a pack differs from what a step expects, adapt and record what you found in `DECISIONS.md`.
+10. **`assets/raw/` is the source only. The game must never load from it.** `assets/raw/` is git-ignored, so a fresh clone does not have it. Step 14.3 builds an import script (`scripts/import-assets.mjs`) that selects, optimises and copies only the models the game needs into `assets/models/` (tracked in git), together with each pack's licence file. `assets/models/` must never be ignored. A fresh clone with `assets/raw/` missing must still run with the full visuals. Never reference a path under `assets/raw/` from client, sim, mind or server code.
 
 ## Asset checklist for the owner (download before Step 14.1)
 
@@ -446,23 +478,23 @@ Download the **glTF / GLB** version of each pack and unzip it into `assets/raw/`
 3. Roads (optional, roads can be built in code): Kenney "City Kit (Roads)".
 4. Vehicles: Kenney "Car Kit".
 5. Trees and plants: Kenney "Nature Kit".
-6. People: one low-poly character pack with idle and walk animations (CC0), for example from Quaternius or Kenney.
+6. People (optional): Kenney "Animated Characters Protagonists" (CC0, stylised cartoon look, small number of characters, check it has glTF/GLB and idle/walk animations). If it is missing or unsuitable, Step 14.20 builds simple low-poly people in code instead. Skip characters that look like costumes (for example the cyborg).
 
 Farm buildings, animals and airport pieces are optional extras and can be added later. Anything not covered by a pack is built in code.
 
 ---
 
 ### Step 14.1 — Preflight
-**Do:** Check that `assets/raw/` exists and contains the packs. If it is empty or a pack is missing, send a `BLOCKED:` notification listing what is missing and **STOP**. Otherwise: confirm `assets/raw/` is in `.gitignore`; create a git tag `pre-visual-upgrade`; record each pack's name, source URL and licence in `DECISIONS.md`; record a baseline (draw calls, triangles, fps, a seeded 7-day headless sim output hash) in `PROGRESS.md`.
+**Do:** Check that `assets/raw/` exists and contains the packs. If it is empty or a pack is missing, send a `BLOCKED:` notification listing what is missing and **STOP**. Otherwise: confirm `assets/raw/` is in `.gitignore` and that `assets/models/` is NOT ignored (check with `git check-ignore -v`); create a git tag `pre-visual-upgrade`; record each pack's name, source URL and licence in `DECISIONS.md`; record a baseline (draw calls, triangles, fps, a seeded 7-day headless sim output hash) in `PROGRESS.md`.
 **Done when:** the baseline is recorded, the tag exists, and licences are logged.
 
 ### Step 14.2 — Data contract audit
 **Do:** List every piece of sim data the visuals depend on: building footprints, entrance positions, smart object positions, road and lane geometry, pedestrian graph, parking spots. Write them down in `sim/data/CONTRACT.md`. Add a test (in `/tests`) that fails if any building has no footprint or entrance, or any smart object has no position. No visual changes.
 **Done when:** the contract file exists and the new test passes.
 
-### Step 14.3 — Asset loader and fallback
-**Do:** In `/client`, build a GLB loader and an asset registry (asset id → file, scale, pivot, collision size). Add an instancing helper. If an asset is missing, return the old box skin. Make a test scene that shows each loaded asset on a grid.
-**Done when:** the test scene shows the assets, and deleting one asset makes it fall back to a box without errors.
+### Step 14.3 — Asset import, loader and fallback
+**Do:** First build `scripts/import-assets.mjs` (add an npm script `assets:import`). It reads `assets/raw/`, picks only the models listed in an import manifest (`assets/import-manifest.json`, which maps asset ids to source files), strips unused parts, and copies the result into `assets/models/` along with each pack's licence file. The manifest and `assets/models/` are tracked in git. Then, in `/client`, build a GLB loader that loads **only from `assets/models/`**, and an asset registry (asset id → file, scale, pivot, collision size). Add an instancing helper. If an asset is missing, return the old box skin. Make a test scene that shows each loaded asset on a grid.
+**Done when:** the test scene shows the assets; deleting one asset makes it fall back to a box without errors; and with `assets/raw/` temporarily renamed, the app still starts and shows every imported model.
 
 ### Step 14.4 — Palette, atlas, and style guide
 **Do:** Define one palette for the whole town and one accent colour per district. Merge textures into a single atlas (≤ 2048 px) and unify materials. Write a short `STYLE.md` (palette, polygon budgets per object type, naming).
@@ -557,8 +589,8 @@ Farm buildings, animals and airport pieces are optional extras and can be added 
 **Done when:** Low holds 60 fps on a mid-range laptop and stays under ~300 draw calls anywhere on the map.
 
 ### Step 14.27 — Regression and wiring proof
-**Do:** Prove the upgrade did not change the simulation: run `npm test` (all sim and mind tests must pass unchanged), run the same seeded 7-day headless sim recorded in Step 14.1 and confirm the output hash is **identical**, and run an automated check that the character can reach every location door without clipping. Fix any visual cause of a difference.
-**Done when:** tests pass, the hash matches the baseline, and every entrance is reachable.
+**Do:** Prove the upgrade did not change the simulation: run `npm test` (all sim and mind tests must pass unchanged), run the same seeded 7-day headless sim recorded in Step 14.1 and confirm the output hash is **identical**, and run an automated check that the character can reach every location door without clipping. Also confirm the app starts and looks complete with `assets/raw/` temporarily renamed, and that `git ls-files assets/models` lists the models the game uses. Fix any visual cause of a difference.
+**Done when:** tests pass, the hash matches the baseline, every entrance is reachable, and the game runs without `assets/raw/`.
 
 ### Step 14.28 — Screenshot tour, docs, and final report
 **Do:** Add a camera tour mode that flies through the districts. Update `README.md` (asset list, licences, quality settings), `DECISIONS.md` and `PROGRESS.md`. Tag the commit `visual-upgrade-complete`. Send a final notify message summarising the finished project, performance numbers per preset, known issues and ideas for next versions.
