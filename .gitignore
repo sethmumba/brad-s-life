@@ -27,4 +27,4 @@ notifications.log
 Thumbs.db
 .idea
 .vscode
-assets/raw/*
+assets/raw
