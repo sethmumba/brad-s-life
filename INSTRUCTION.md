@@ -414,6 +414,152 @@
 **Do:** Create a production build and a simple start script for the server + client.
 **Done when:** `npm run build && npm start` runs the whole app.
 
-### Step 13.4 — Final report
-**Do:** Send a final notify message summarising what exists, known issues, and ideas for next versions.
+### Step 13.4 — Core build report
+**Do:** Send a notify message summarising what exists, known issues, and ideas for next versions. State clearly that the core build is complete and that **Phase 14 (visual upgrade) has NOT been started**. Tag the commit `core-complete`.
+**Done when:** the owner receives the message. **STOP.** Do not begin Phase 14 until the owner says so AND has put the asset packs in `assets/raw/` (see Phase 14 preflight).
+
+
+---
+
+# PHASE 14 — Visual upgrade (realistic town, done AFTER everything works)
+
+**Goal:** turn the box-built prototype into a believable town: real-looking houses, roads with markings and crossings, utility poles and power lines, streetlights, street furniture, trees, proper vehicles and people. All of it without changing how the simulation works.
+
+## Rules for the whole phase (read before every Phase 14 step)
+
+1. **Visuals are skins over sim data** (`CLAUDE.md`, "Visuals are skins over sim data"). Building footprints, entrances, smart object positions and road/lane geometry live in sim data files. The renderer reads that data and draws it. Never put gameplay data inside a model. Every visual asset must be replaceable without changing `/sim` or `/mind`.
+2. **Do not edit `/sim` or `/mind` logic in this phase.** If a visual needs a new data field (for example a pole position), add it to a data file, tell the owner, and keep behaviour identical. If a change to `/sim` or `/mind` seems unavoidable, stop and send a `BLOCKED:` notification.
+3. **The sim tests must pass unchanged after every step.** Run `npm test` each time. Never edit a sim test to make it pass.
+4. **Assets are downloaded by the owner, never by you.** Do not fetch packs from the internet. Use only what is in `assets/raw/`. Only CC0 or public-domain assets are allowed.
+5. **Always keep a fallback.** If a model is missing or fails to load, draw the old box skin. The app must never crash because an asset is absent.
+6. **Performance budget still applies:** under ~300 draw calls, under ~15 materials, one shared texture atlas, instancing for everything repeated, 60 fps on the Low preset. Check after every step that adds visuals and write the numbers in `PROGRESS.md`.
+7. **Realism comes from cheap tricks:** good silhouettes (roof overhangs, window recesses, trims), baked ambient occlusion in vertex colours, a consistent palette, subtle colour variation per instance, and small details (poles, wires, markings, signs). Not from heavy geometry.
+8. **Variation must be deterministic** (seeded), so the same seed gives the same town.
+9. Pack names and layouts change over time: if a pack differs from what a step expects, adapt and record what you found in `DECISIONS.md`.
+
+## Asset checklist for the owner (download before Step 14.1)
+
+Download the **glTF / GLB** version of each pack and unzip it into `assets/raw/`. Check that each pack's page says **CC0**.
+
+1. Houses and low buildings: Kenney "City Kit (Suburban)".
+2. Shops and offices: Kenney "City Kit (Commercial)".
+3. Roads (optional, roads can be built in code): Kenney "City Kit (Roads)".
+4. Vehicles: Kenney "Car Kit".
+5. Trees and plants: Kenney "Nature Kit".
+6. People: one low-poly character pack with idle and walk animations (CC0), for example from Quaternius or Kenney.
+
+Farm buildings, animals and airport pieces are optional extras and can be added later. Anything not covered by a pack is built in code.
+
+---
+
+### Step 14.1 — Preflight
+**Do:** Check that `assets/raw/` exists and contains the packs. If it is empty or a pack is missing, send a `BLOCKED:` notification listing what is missing and **STOP**. Otherwise: confirm `assets/raw/` is in `.gitignore`; create a git tag `pre-visual-upgrade`; record each pack's name, source URL and licence in `DECISIONS.md`; record a baseline (draw calls, triangles, fps, a seeded 7-day headless sim output hash) in `PROGRESS.md`.
+**Done when:** the baseline is recorded, the tag exists, and licences are logged.
+
+### Step 14.2 — Data contract audit
+**Do:** List every piece of sim data the visuals depend on: building footprints, entrance positions, smart object positions, road and lane geometry, pedestrian graph, parking spots. Write them down in `sim/data/CONTRACT.md`. Add a test (in `/tests`) that fails if any building has no footprint or entrance, or any smart object has no position. No visual changes.
+**Done when:** the contract file exists and the new test passes.
+
+### Step 14.3 — Asset loader and fallback
+**Do:** In `/client`, build a GLB loader and an asset registry (asset id → file, scale, pivot, collision size). Add an instancing helper. If an asset is missing, return the old box skin. Make a test scene that shows each loaded asset on a grid.
+**Done when:** the test scene shows the assets, and deleting one asset makes it fall back to a box without errors.
+
+### Step 14.4 — Palette, atlas, and style guide
+**Do:** Define one palette for the whole town and one accent colour per district. Merge textures into a single atlas (≤ 2048 px) and unify materials. Write a short `STYLE.md` (palette, polygon budgets per object type, naming).
+**Done when:** the test scene shows packs from different sources looking consistent, with fewer than 15 materials.
+
+### Step 14.5 — Road surface and markings
+**Do:** Render roads with an asphalt look (slight colour variation and wear patches), curbs, dashed centre lines, solid edge lines, stop lines, and different widths for highway, main road and residential street. Generate everything from the lane graph data. Use merged geometry and decals, not many small meshes.
+**Done when:** roads look like real roads from the follow camera and from above, and the lane graph overlay still lines up with the markings.
+
+### Step 14.6 — Intersections and crossings
+**Do:** Build proper junction shapes (rounded corners, curb radii), zebra crossings placed where the pedestrian graph crosses roads, manhole covers and drain grates, and roundabout or T-junction variants if the layout has them.
+**Done when:** every junction looks correct and pedestrians cross exactly on the drawn crossings.
+
+### Step 14.7 — Sidewalks and ground
+**Do:** Add paved sidewalks with a tile pattern, curb ramps at crossings, grass verges, driveways, gravel and dirt for farm tracks, and subtle ground colour variation by district.
+**Done when:** the ground no longer looks like one flat green plane and walking paths match the visuals.
+
+### Step 14.8 — Houses: import and align
+**Do:** Replace the box houses with models from the suburban pack. Each model must fit its sim footprint, and its door must sit on the sim entrance position. Add a test or debug overlay that checks door alignment for every house.
+**Done when:** all houses are real models, doors line up with the sim entrances, and the character still walks in and out correctly.
+
+### Step 14.9 — Houses: variety, gardens, fences
+**Do:** Use 5-6 house styles with colour variants, roof variants, garages, porches and chimneys, chosen deterministically by seed. Add front gardens, lawns, driveways, fences and hedges.
+**Done when:** the residential district looks varied but coherent, still instanced and within budget.
+
+### Step 14.10 — Apartments and terraces
+**Do:** Add apartment blocks and terraced rows with balconies, entrances and rooftop details.
+**Done when:** apartment blocks look like homes for several people and entrances match sim data.
+
+### Step 14.11 — Shops and offices
+**Do:** Add shopfronts with glass, awnings and signs (use a small sign atlas or canvas-generated text textures, shared across instances). Give the supermarket, cafe, bakery, pharmacy, bank and others distinct fronts. Make the office park look like an office park.
+**Done when:** you can tell each business apart at a glance and entrances match sim data.
+
+### Step 14.12 — Civic buildings
+**Do:** Build or import the school, clinic, town hall, police and fire stations, library, cinema and post office with recognisable features (flag poles, red doors, clock tower, signs).
+**Done when:** every service building is recognisable and the character can still reach them.
+
+### Step 14.13 — Utility poles
+**Do:** Place utility poles along streets by rule (about every 30-40 m, one side of the road, at corners and junctions), with crossarms, insulators and transformers where appropriate. Build the pole from a few merged shapes and instance it. Store pole positions in a data file so they are deterministic.
+**Done when:** poles line the streets without blocking doors, crossings, driveways or lanes.
+
+### Step 14.14 — Power lines
+**Do:** Draw power lines between poles as sagging curves (catenary) using merged line geometry (target: 1-2 draw calls for the whole town). Add thicker main lines, thinner secondary lines, and service drops from poles to houses and shops. Lines that cross roads must stay high enough for tall vehicles. Add a visible fade with distance.
+**Done when:** the town has believable overhead wiring and the draw-call budget is still met.
+
+### Step 14.15 — Streetlights
+**Do:** Add streetlights along roads at regular spacing, in two or three styles (residential, main road, highway). At night the lamp glows (emissive only) with a cheap light-pool decal on the ground. Do not use real dynamic lights per lamp.
+**Done when:** the town looks lit at night, with no real-time light count increase.
+
+### Step 14.16 — Traffic infrastructure
+**Do:** Add traffic light poles and signal heads that show the actual signal state from the sim, road signs (stop, speed limit, pedestrian crossing, one way), bus stops and shelters, bollards, and crash barriers on the highway.
+**Done when:** signals visibly match the sim state and the road looks fully equipped.
+
+### Step 14.17 — Street furniture
+**Do:** Add benches, bins, mailboxes, fire hydrants, bike racks, planters, fences, dumpsters, newspaper stands and similar props, placed by rule near buildings, bus stops and park paths. All instanced.
+**Done when:** streets feel lived-in and props never block paths or doors.
+
+### Step 14.18 — Vegetation
+**Do:** Add instanced trees in several species and sizes, hedges, shrubs, flower beds and lawn variation, with a cheap vertex sway for wind and seasonal colour tints (spring, summer, autumn, winter). Detail the park (paths, pond edge, playground).
+**Done when:** the town feels green and seasonal changes are visible, within budget.
+
+### Step 14.19 — Vehicles
+**Do:** Replace box cars with models from the car pack: hatchback, sedan, SUV, van, pickup, taxi, bus, tractor and emergency vehicles. Keep their size and wheelbase matching the sim's lane and parking data. Add spinning wheels, headlights and tail lights at night, brake lights, colour variants and slight body-colour variation per instance.
+**Done when:** traffic looks like real cars, still instanced, and cars still fit lanes and parking spots.
+
+### Step 14.20 — People
+**Do:** Replace capsule people with models from the character pack, with idle, walk, sit, sleep, eat, talk and drive animations mapped to sim actions. Use tinted variations (skin, hair, clothes) and instancing for crowds. If Step 11.3 already did part of this, upgrade rather than redo.
+**Done when:** the main character and crowds look human and animations match their sim actions, at 60 fps.
+
+### Step 14.21 — Farm and airport detail
+**Do:** Add barns, silos, farmhouses, fences, tractors and crop textures for the farms. Add the terminal, control tower, hangar, runway markings, taxiway lights, windsock, planes and airport vehicles. Use packs if available, otherwise build in code.
+**Done when:** the north looks like working farms and the south-east looks like a small airport.
+
+### Step 14.22 — Terrain and water
+**Do:** Add gentle terrain, hills and a river with a simple animated water look, shoreline, a bridge and a footbridge. Keep the ground **perfectly flat wherever the sim walks or drives**; hills only outside walkable areas, unless a shared height function already exists in sim data. Do not change the pathfinding.
+**Done when:** the landscape has shape, and the character, cars and animals still move exactly as before.
+
+### Step 14.23 — Lighting and sky
+**Do:** Tune sun colour, ambient light and fog by time of day, with proper sunrise and sunset colours. Add window glow at night (switch an emissive atlas region, do not add lights), lit interiors seen through windows, soft low-poly clouds, and stars at night. Use baked ambient occlusion in vertex colours.
+**Done when:** dawn, noon, dusk and night each look distinct and attractive.
+
+### Step 14.24 — Weather visuals
+**Do:** Upgrade rain, snow and fog visuals: wet roads (darker, shinier colour shift plus puddle decals), rain streaks, snow cover tint on roofs and ground, fog layers, and umbrellas on people if cheap.
+**Done when:** each weather type is clearly different and still holds the frame rate.
+
+### Step 14.25 — District colour pass and small details
+**Do:** Apply the per-district accent colours. Add small roof and facade details by seed: chimney smoke, satellite dishes, air-conditioning units, solar panels, antennas, flags, clothes lines, window boxes, shop signs, litter and grass-tuft decals. All instanced or decal-based.
+**Done when:** each district has its own character and close-up views reward looking.
+
+### Step 14.26 — Visual performance pass and quality presets
+**Do:** Add LOD for buildings, trees and people. Merge static geometry. Re-check chunk streaming. Make the quality presets control visual detail: **Low** (simplified models, fewer small props, no wind sway, shadows only near the camera), **Medium**, **High** (all details). Log draw calls, triangles and fps per preset in `PROGRESS.md`.
+**Done when:** Low holds 60 fps on a mid-range laptop and stays under ~300 draw calls anywhere on the map.
+
+### Step 14.27 — Regression and wiring proof
+**Do:** Prove the upgrade did not change the simulation: run `npm test` (all sim and mind tests must pass unchanged), run the same seeded 7-day headless sim recorded in Step 14.1 and confirm the output hash is **identical**, and run an automated check that the character can reach every location door without clipping. Fix any visual cause of a difference.
+**Done when:** tests pass, the hash matches the baseline, and every entrance is reachable.
+
+### Step 14.28 — Screenshot tour, docs, and final report
+**Do:** Add a camera tour mode that flies through the districts. Update `README.md` (asset list, licences, quality settings), `DECISIONS.md` and `PROGRESS.md`. Tag the commit `visual-upgrade-complete`. Send a final notify message summarising the finished project, performance numbers per preset, known issues and ideas for next versions.
 **Done when:** the owner receives the final message. **STOP.**

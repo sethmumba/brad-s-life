@@ -137,3 +137,6 @@ If a step is blocked, send a notify message starting with `BLOCKED:` explaining 
 ## 10. Scope control
 
 The character is the product. Get one believable day working before adding the airport. If you feel tempted to add something not in the current step, write it into `BACKLOG.md` instead and move on.
+
+##
+Visuals are skins over sim data. Building footprints, entrances, smart object positions and road/lane geometry live in sim data files, not in models. Renderer code reads that data and draws it. Never put gameplay data inside a model, and never make the sim depend on how something looks. Every visual asset must be replaceable without changing /sim or /mind.
