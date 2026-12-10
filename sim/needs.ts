@@ -76,6 +76,22 @@ export function moodFrom(needs: Needs): number {
 }
 
 /**
+ * Apply a need-change table in place (action effects). Positive = better.
+ * Values clamp to 0..100; mood is left to the caller so a partial action can
+ * batch several effects before recomputing it.
+ */
+export function applyNeedEffects(
+  needs: Needs,
+  effects: Partial<Record<NeedKey, number>>,
+): Needs {
+  for (const key of NEED_KEYS) {
+    const value = effects[key];
+    if (value !== undefined) needs[key] = clamp(needs[key] + value);
+  }
+  return needs;
+}
+
+/**
  * Advance every need by `gameHours` of game time, in place. Mood and health are
  * recomputed from the result, so one call always leaves a self-consistent state.
  */

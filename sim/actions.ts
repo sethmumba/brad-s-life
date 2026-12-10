@@ -1,0 +1,232 @@
+// Fixed action list and their lifecycle (instruction.md step 3.4). No DOM, no
+// Three.js: every action ticks deterministically headless.
+//
+// Two shapes:
+//  - travel:   `go_to` / `drive_to` walk the body to a graph node (drive_to is
+//              the same walk until the car exists in Step 5.4; it just costs
+//              energy).
+//  - use:      everything else needs a smart object in reach (fridge, bed, …)
+//              or, for `talk_to`/`wait`, a fixed duration with no object.
+//
+// Effects on needs are proportional to game time, so a partial update applies
+// part of the effect and `finish` leaves the state consistent.
+
+import type { Graph } from './graph.ts';
+import { NEED_KEYS, applyNeedEffects, moodFrom } from './needs.ts';
+import type { NeedKey, Needs } from './needs.ts';
+import { DEFAULT_REACH, distanceToObject } from './smart-objects.ts';
+import type { Offer, SmartObjectRegistry } from './smart-objects.ts';
+import { Walker, walkTo } from './walker.ts';
+
+/** The fixed action list the LLM may choose from (never any other). */
+export const ACTION_KINDS = [
+  'go_to',
+  'eat',
+  'sleep',
+  'shower',
+  'use_toilet',
+  'relax',
+  'work',
+  'talk_to',
+  'drive_to',
+  'buy',
+  'wait',
+] as const;
+
+export type ActionKind = (typeof ACTION_KINDS)[number];
+
+export interface ActionRequest {
+  kind: ActionKind;
+  /** Graph node id (travel), smart object id (object actions) or person id. */
+  targetId?: string;
+}
+
+export interface ActionContext {
+  needs: Needs;
+  registry: SmartObjectRegistry;
+  graph: Graph;
+  /** Where the body stands now. A walking body is on the graph. */
+  body: { x: number; z: number };
+}
+
+interface ActionDefinition {
+  /** Use a smart object in reach that offers this. */
+  offer?: Offer;
+  /** Walk to the target graph node. */
+  travel?: boolean;
+  /** Fixed game minutes for actions with no object. */
+  duration?: number;
+  /** Continuous need change per game hour while the action runs. */
+  perHour?: Partial<Record<NeedKey, number>>;
+}
+
+const DEFINITIONS: Record<ActionKind, ActionDefinition> = {
+  go_to: { travel: true },
+  drive_to: { travel: true, perHour: { energy: -4 } },
+  eat: { offer: 'eat' },
+  sleep: { offer: 'sleep' },
+  shower: { offer: 'hygiene' },
+  use_toilet: { offer: 'bladder' },
+  relax: { offer: 'relax' },
+  work: { offer: 'work' },
+  buy: { offer: 'buy' },
+  // shortcut: "talk" has no person store until Phase 8, so any non-empty id runs
+  talk_to: { duration: 20, perHour: { social: 40, stress: -20 } },
+  wait: { duration: 30 },
+};
+
+/** Scale a need-effect table by a factor (e.g. fraction of the use time). */
+function scaledEffects(
+  effects: Partial<Record<NeedKey, number>>,
+  factor: number,
+): Partial<Record<NeedKey, number>> {
+  const out: Partial<Record<NeedKey, number>> = {};
+  for (const key of NEED_KEYS) {
+    const value = effects[key];
+    if (value !== undefined) out[key] = value * factor;
+  }
+  return out;
+}
+
+interface ActiveActionInit {
+  kind: ActionKind;
+  targetId?: string;
+  needs: Needs;
+  duration: number;
+  effects: Partial<Record<NeedKey, number>>;
+  perHour?: Partial<Record<NeedKey, number>>;
+  walker: Walker | null;
+}
+
+export class ActiveAction {
+  readonly kind: ActionKind;
+  readonly targetId: string | undefined;
+
+  private readonly needs: Needs;
+  private readonly duration: number;
+  private readonly effects: Partial<Record<NeedKey, number>>;
+  private readonly perHour: Partial<Record<NeedKey, number>> | undefined;
+  private readonly walker: Walker | null;
+  private progress = 0; // game minutes consumed of `duration`
+  private startedFlag = false;
+  private doneFlag = false;
+
+  constructor(init: ActiveActionInit) {
+    this.kind = init.kind;
+    this.targetId = init.targetId;
+    this.needs = init.needs;
+    this.duration = init.duration;
+    this.effects = init.effects;
+    this.perHour = init.perHour;
+    this.walker = init.walker;
+  }
+
+  get done(): boolean {
+    return this.doneFlag;
+  }
+
+  /** Where the body stands while a travel action runs, else null. */
+  get position(): { x: number; z: number } | null {
+    if (!this.walker) return null;
+    const s = this.walker.snapshot;
+    return { x: s.x, z: s.z };
+  }
+
+  start(): void {
+    if (this.startedFlag || this.doneFlag) return;
+    this.startedFlag = true;
+  }
+
+  /** Advance by `gameMinutes` of game time, applying effects as it goes. */
+  update(gameMinutes: number): void {
+    if (!Number.isFinite(gameMinutes) || gameMinutes < 0) {
+      throw new Error(`invalid action minutes: ${gameMinutes}`);
+    }
+    if (this.doneFlag || gameMinutes === 0) return;
+    this.start();
+
+    if (this.walker) {
+      const usedSeconds = this.walker.advanceGameSeconds(gameMinutes * 60);
+      if (this.perHour) {
+        applyNeedEffects(this.needs, scaledEffects(this.perHour, usedSeconds / 3600));
+      }
+      if (!this.walker.moving) this.finish();
+      return;
+    }
+
+    const elapsed = Math.min(gameMinutes, this.duration - this.progress);
+    if (elapsed <= 0) {
+      this.finish();
+      return;
+    }
+    if (this.perHour) {
+      applyNeedEffects(this.needs, scaledEffects(this.perHour, elapsed / 60));
+    }
+    if (this.duration > 0) {
+      applyNeedEffects(this.needs, scaledEffects(this.effects, elapsed / this.duration));
+    }
+    this.progress += elapsed;
+    if (this.progress >= this.duration) this.finish();
+  }
+
+  finish(): void {
+    if (this.doneFlag) return;
+    this.doneFlag = true;
+    this.needs.mood = moodFrom(this.needs);
+  }
+}
+
+/**
+ * Resolve a request against the world and start it. Returns null when the
+ * request cannot run now (unknown target, wrong object, out of reach), so the
+ * caller (utility AI, Step 3.5) can pick something else instead of crashing.
+ */
+export function beginAction(
+  request: ActionRequest,
+  ctx: ActionContext,
+): ActiveAction | null {
+  const def = DEFINITIONS[request.kind];
+  const { x, z } = ctx.body;
+
+  if (def.offer) {
+    if (!request.targetId) return null;
+    const object = ctx.registry.get(request.targetId);
+    if (!object || !object.offers.includes(def.offer)) return null;
+    const reach = object.reach ?? DEFAULT_REACH;
+    if (distanceToObject(object, x, z) > reach) return null;
+    return new ActiveAction({
+      kind: request.kind,
+      targetId: request.targetId,
+      needs: ctx.needs,
+      duration: object.useTime,
+      effects: { ...object.effects },
+      walker: null,
+    });
+  }
+
+  if (def.travel) {
+    if (!request.targetId || !ctx.graph.hasNode(request.targetId)) return null;
+    const walker = walkTo(ctx.graph, x, z, request.targetId);
+    if (!walker) return null;
+    return new ActiveAction({
+      kind: request.kind,
+      targetId: request.targetId,
+      needs: ctx.needs,
+      duration: 0,
+      effects: {},
+      ...(def.perHour ? { perHour: def.perHour } : {}),
+      walker,
+    });
+  }
+
+  if (request.kind === 'talk_to' && !request.targetId) return null;
+  return new ActiveAction({
+    kind: request.kind,
+    targetId: request.targetId,
+    needs: ctx.needs,
+    duration: def.duration ?? 0,
+    effects: {},
+    ...(def.perHour ? { perHour: def.perHour } : {}),
+    walker: null,
+  });
+}

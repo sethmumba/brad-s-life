@@ -74,7 +74,42 @@ export class Walker {
   /** One fixed sim tick. `speed` is the clock's speed multiplier. */
   tick(speed: number): void {
     if (!this.movingValue || speed <= 0) return;
-    let budget = METRES_PER_GAME_SECOND * GAME_SECONDS_PER_TICK * speed;
+    const budget = METRES_PER_GAME_SECOND * GAME_SECONDS_PER_TICK * speed;
+    this.advanceDistance(budget);
+  }
+
+  /**
+   * Advance by an explicit amount of game time (used by actions, which know
+   * their own minutes rather than the clock's tick). Returns game seconds spent
+   * walking, which is less than asked when the route finishes early.
+   */
+  advanceGameSeconds(gameSeconds: number): number {
+    if (!Number.isFinite(gameSeconds) || gameSeconds < 0) {
+      throw new Error(`invalid game seconds: ${gameSeconds}`);
+    }
+    if (!this.movingValue || gameSeconds === 0) return 0;
+    const budget = METRES_PER_GAME_SECOND * gameSeconds;
+    const remainingBefore = this.remainingDistance();
+    this.advanceDistance(budget);
+    return Math.min(gameSeconds, remainingBefore / METRES_PER_GAME_SECOND);
+  }
+
+  /** Metres left along the route from the current spot. */
+  remainingDistance(): number {
+    if (this.index >= this.points.length) return 0;
+    let total = 0;
+    let px = this.px;
+    let pz = this.pz;
+    for (let i = this.index; i < this.points.length; i += 1) {
+      const point = this.points[i]!;
+      total += Math.hypot(point.x - px, point.z - pz);
+      px = point.x;
+      pz = point.z;
+    }
+    return total;
+  }
+
+  private advanceDistance(budget: number): void {
     while (budget > 0 && this.index < this.points.length) {
       const target = this.points[this.index]!;
       const dx = target.x - this.px;

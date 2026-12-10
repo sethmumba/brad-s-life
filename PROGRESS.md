@@ -733,6 +733,61 @@ arrives with the action system (Step 3.4).
 
 
 
+## Step 3.4 — Action system
+
+**Done:**
+
+- `sim/actions.ts` — the fixed `ACTION_KINDS` list (all 11 from the step),
+  `beginAction(request, ctx)` resolving a request into an `ActiveAction`, and
+  `ActiveAction` with `start` / `update(gameMinutes)` / `finish`. Two shapes:
+  - **travel** (`go_to`, `drive_to`) — walks the body to a graph node with the
+    existing `Walker`; `drive_to` is the same route plus an energy cost until the
+    car exists (Step 5.4).
+  - **object** (`eat`, `sleep`, `shower`, `use_toilet`, `relax`, `work`, `buy`) —
+    needs a smart object in reach offering the matching offer; use time and
+    effects come from that object.
+  - **timed** (`wait`, `talk_to`) — fixed duration, no object. `talk_to` requires
+    a target id (person store arrives in Phase 8).
+- Effects are **proportional to game time**: `update(15)` on the 30-minute fridge
+  applies half its hunger gain, so a partial action never over/under-applies.
+  `finish()` recomputes mood once; a travel action finishes when the walker
+  arrives.
+- `beginAction` returns `null` — never throws — for an unknown target, an object
+  that does not offer the action, or an object out of reach, so the utility AI
+  (Step 3.5) can pick something else.
+- `sim/needs.ts` — added `applyNeedEffects(needs, effects)` (clamped in place);
+  mood deliberately left to the caller so batched effects recompute it once.
+- `sim/walker.ts` — `advanceGameSeconds(seconds)` and `remainingDistance()`, so
+  an action can advance the walker by its own game minutes instead of a clock
+  tick. `tick(speed)` now shares the same `advanceDistance` path (unchanged
+  behaviour, all existing walker tests pass).
+- `tests/actions.test.ts` — 16 tests: exact action list; eat/sleep/shower/relax
+  effects and completion; rejection paths (no object in reach, wrong offer,
+  unknown node); `go_to`/`drive_to` travel + energy drain; `wait` is a no-op;
+  `talk_to` needs a target; proportional effects at half time; double finish;
+  bad minutes; determinism; and a synthetic desk/till/toilet proving
+  `work`, `buy`, `use_toilet` and all 11 kinds execute headless.
+
+**Verify:**
+
+- `npm test` → 14 files, 121 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- `npm run sim:headless` → unchanged clock/needs day.
+- `grep -rn three sim/` → no matches.
+
+**Known issues:** `work`/`buy`/`use_toilet` have no objects in the world yet
+(office, shop and a toilet arrive in Phase 4 / the house extension); the tests
+drive them against a synthetic registry. `drive_to` does not actually drive —
+it is a walk with an energy cost until the player car exists (Step 5.4).
+`talk_to` has no person store until Phase 8. Actions are not yet chosen by
+anything (utility AI is Step 3.5) and not rendered (Step 3.6).
+
+**Next:** Step 3.5 — utility AI that scores actions and picks the best.
+
+
+
+
 
 
 
