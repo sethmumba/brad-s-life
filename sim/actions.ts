@@ -16,6 +16,7 @@ import { NEED_KEYS, applyNeedEffects, moodFrom } from './needs.ts';
 import type { NeedKey, Needs } from './needs.ts';
 import { DEFAULT_REACH, distanceToObject } from './smart-objects.ts';
 import type { Offer, SmartObjectRegistry } from './smart-objects.ts';
+import type { Path } from './pathfinding.ts';
 import { Walker, walkTo } from './walker.ts';
 
 /** The fixed action list the LLM may choose from (never any other). */
@@ -181,6 +182,47 @@ export class ActiveAction {
  * request cannot run now (unknown target, wrong object, out of reach), so the
  * caller (utility AI, Step 3.5) can pick something else instead of crashing.
  */
+/**
+ * The smart-object offer an action kind uses, so callers can ask the registry
+ * which objects could serve it. Undefined for travel and timed actions.
+ */
+export function offerFor(kind: ActionKind): Offer | undefined {
+  return DEFINITIONS[kind].offer;
+}
+
+/**
+ * A `go_to` that walks straight to a smart object's approach point (just
+ * outside its reach), used when an object action is chosen but the body is too
+ * far away. There is no graph node for furniture, so this is a direct leg;
+ * Step 4.1 replaces it with real entrances and indoor nodes.
+ */
+export function approachObjectAction(
+  targetId: string,
+  ctx: ActionContext,
+): ActiveAction | null {
+  const object = ctx.registry.get(targetId);
+  if (!object) return null;
+  const reach = object.reach ?? DEFAULT_REACH;
+  const dx = ctx.body.x - object.position.x;
+  const dz = ctx.body.z - object.position.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist === 0) return null;
+
+  // Stop just inside reach, on the line from the object to where the body is.
+  const stop = Math.max(0, reach - 0.2);
+  const x = object.position.x + (dx / dist) * stop;
+  const z = object.position.z + (dz / dist) * stop;
+  const path: Path = { nodes: [{ id: targetId, x, z }], steps: [], cost: stop };
+  return new ActiveAction({
+    kind: 'go_to',
+    targetId,
+    needs: ctx.needs,
+    duration: 0,
+    effects: {},
+    walker: new Walker(path, { x: ctx.body.x, z: ctx.body.z }),
+  });
+}
+
 export function beginAction(
   request: ActionRequest,
   ctx: ActionContext,

@@ -787,6 +787,68 @@ anything (utility AI is Step 3.5) and not rendered (Step 3.6).
 
 
 
+## Step 3.5 — Utility AI and action queue
+
+**Done:**
+
+- `sim/utility.ts` — `urgency(needValue)` is `(1 - need/100)²`, so a real need
+  dwarfs a mild one. `timeBonus(kind, clock)` is a small additive preference
+  (sleep at night, meals at 07/12/18, work on weekday 09:00–17:00, and a
+  penalty for daytime naps and off-hours work). `scoreActions(ctx)` scores one
+  candidate per drive (`use_toilet`, `eat`, `sleep`, `shower`, `relax`, `work`),
+  each against the nearest object that offers it, minus
+  `0.004 × distance`. `chooseAction(ctx)` returns the best request above
+  `CHOICE_THRESHOLD` (0.2) or null when nothing is worth doing. Table order is
+  the deterministic tie-break; no `Math.random`. Drives without an object in
+  the world (work has no desk until Step 4.2) score nothing, so nothing is
+  invented.
+- `sim/action-queue.ts` — `ActionQueue` (FIFO `enqueue` / `shift` / `size` /
+  `clear`), so a plan or an LLM decision can be handed over as a list.
+- `sim/agent.ts` — `CharacterAgent` owns the needs and runs one action at a
+  time: needs decay by the tick's game minutes, the current action updates,
+  then, when idle, the next request comes from the queue (if any) else the
+  utility AI. A blocked object action is not dropped: the agent walks to the
+  object with `approachObjectAction` and retries the same request on arrival.
+  `history` records `{ at, kind, targetId }` for every action start (feeds the
+  life log in Step 3.7).
+- `sim/actions.ts` — exported `offerFor(kind)` so the utility AI can ask the
+  registry which objects serve an action, and added `approachObjectAction` (a
+  `go_to` that walks to a point just inside the object's reach). It is a direct
+  leg, not a graph route, because furniture has no graph node; Step 4.1 replaces
+  it with real entrances.
+- `sim/headless.ts` — now runs the agent, not just the needs, and prints the
+  day's action history plus the end-of-day needs.
+- `tests/utility.test.ts` — 11 tests: urgency curve, time-of-day bonuses,
+  toilet picked when the bladder is emptiest, the nearer of two fridges, null
+  when nothing is urgent, FIFO queue, and a 24-hour day that eats, sleeps,
+  showers and relaxes; walks to an object before using it; recovers energy; is
+  deterministic; and runs a queued action ahead of the utility choice.
+
+**Verify:**
+
+- `npm test` → 15 files, 132 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- `npm run sim:headless` → a believable day from hunger 30 / energy 10:
+  `07:03 go_to bed` → `07:06 sleep` → `15:10 go_to fridge` → `15:13 eat` →
+  `15:46 relax sofa` → `16:33 eat` → `17:06 shower` → `17:36 relax` →
+  `18:26 sleep`. End needs: energy 93, stress 1, health 85.
+- `grep -rn three sim/` → no matches.
+
+**Known issues:** the house still has no toilet, so the bladder drive has no
+target and drains to 0 over a day — a toilet object is added in Phase 4 (the
+action already supports it). `social` also decays with no `talk_to` target
+(person store is Phase 8). The walk to furniture is a straight leg through the
+wall (location graph/entrances are Step 4.1). The client worker still runs the
+old hard-coded walk; wiring the agent into it and rendering the actions is
+Step 3.6.
+
+**Next:** Step 3.6 — visual actions (walk to the fridge, eat, lie down, action
+text above the character).
+
+
+
+
 
 
 

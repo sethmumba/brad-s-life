@@ -1,0 +1,130 @@
+// Utility AI: scores every action the character can take from where it stands
+// and picks the best (instruction.md step 3.5). Plain code, no LLM: fast,
+// deterministic, and the fallback brain whenever the LLM is unavailable.
+//
+// score = urgency of the driving need (squared, so a real need beats a mild one)
+//       + time-of-day preference
+//       - travel distance to the object
+// Highest score wins; ties keep table order, so runs are reproducible.
+
+import { offerFor } from './actions.ts';
+import type { ActionKind, ActionRequest } from './actions.ts';
+import type { ClockState } from './clock.ts';
+import type { NeedKey, Needs } from './needs.ts';
+import { distanceToObject } from './smart-objects.ts';
+import type { SmartObject, SmartObjectRegistry } from './smart-objects.ts';
+
+export interface UtilityContext {
+  needs: Needs;
+  clock: ClockState;
+  /** Where the body stands now. */
+  body: { x: number; z: number };
+  registry: SmartObjectRegistry;
+}
+
+interface Drive {
+  need: NeedKey;
+  weight: number;
+}
+
+/** One scored way to spend the next stretch of time. */
+export interface ScoredAction {
+  request: ActionRequest;
+  score: number;
+}
+
+/** Table order is the deterministic tie-break. */
+const DRIVES: ReadonlyArray<{ kind: ActionKind; drive: Drive }> = [
+  { kind: 'use_toilet', drive: { need: 'bladder', weight: 1.2 } },
+  { kind: 'eat', drive: { need: 'hunger', weight: 1.0 } },
+  { kind: 'sleep', drive: { need: 'energy', weight: 1.0 } },
+  { kind: 'shower', drive: { need: 'hygiene', weight: 0.8 } },
+  { kind: 'relax', drive: { need: 'fun', weight: 0.7 } },
+  // No desk in the world until Step 4.2, so work only scores once one exists.
+  { kind: 'work', drive: { need: 'money', weight: 0.6 } },
+];
+
+/** Each metre of travel costs this much score, so a far object is less attractive. */
+const DISTANCE_PENALTY_PER_METRE = 0.004;
+
+/** Below this score a need is not worth acting on; the agent idles instead. */
+export const CHOICE_THRESHOLD = 0.2;
+
+/** 0 at a full need, 1 at an empty one, squared so urgency rises steeply. */
+export function urgency(needValue: number): number {
+  const empty = 1 - Math.min(100, Math.max(0, needValue)) / 100;
+  return empty * empty;
+}
+
+/** How much this hour favours the action. 0 when time does not matter. */
+export function timeBonus(kind: ActionKind, clock: ClockState): number {
+  const hour = clock.hour;
+  if (kind === 'sleep') {
+    if (hour >= 22 || hour < 6) return 0.6; // night is for sleeping
+    if (hour >= 9 && hour < 18) return -0.25; // daytime naps need real exhaustion
+    return 0;
+  }
+  if (kind === 'eat') {
+    return hour === 7 || hour === 12 || hour === 18 ? 0.15 : 0; // three meals
+  }
+  if (kind === 'work') {
+    const weekday = clock.weekday < 5;
+    const workHours = hour >= 9 && hour < 17;
+    return weekday && workHours ? 0.5 : -0.5;
+  }
+  return 0;
+}
+
+/** Nearest object in the list, insertion order on ties. */
+function nearestObject(
+  objects: readonly SmartObject[],
+  x: number,
+  z: number,
+): SmartObject | null {
+  let best: SmartObject | null = null;
+  let bestDist = Infinity;
+  for (const object of objects) {
+    const d = distanceToObject(object, x, z);
+    if (d < bestDist) {
+      bestDist = d;
+      best = object;
+    }
+  }
+  return best;
+}
+
+/** Every action that has a target in the world right now, scored. */
+export function scoreActions(ctx: UtilityContext): ScoredAction[] {
+  const scored: ScoredAction[] = [];
+  for (const { kind, drive } of DRIVES) {
+    const offer = offerFor(kind);
+    if (!offer) continue;
+    const objects = ctx.registry.byOffer(offer);
+    if (objects.length === 0) continue;
+    const target = nearestObject(objects, ctx.body.x, ctx.body.z);
+    if (!target) continue;
+    const dist = distanceToObject(target, ctx.body.x, ctx.body.z);
+    const score =
+      urgency(ctx.needs[drive.need]) * drive.weight +
+      timeBonus(kind, ctx.clock) -
+      dist * DISTANCE_PENALTY_PER_METRE;
+    scored.push({ request: { kind, targetId: target.id }, score });
+  }
+  return scored;
+}
+
+/**
+ * The best action right now, or null when nothing is urgent enough (the agent
+ * then idles; needs finish the job of making something urgent).
+ */
+export function chooseAction(ctx: UtilityContext): ActionRequest | null {
+  let best: ActionRequest | null = null;
+  let bestScore = CHOICE_THRESHOLD;
+  for (const { request, score } of scoreActions(ctx)) {
+    if (score > bestScore) {
+      bestScore = score;
+      best = request;
+    }
+  }
+  return best;
+}
