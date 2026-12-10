@@ -12,7 +12,6 @@ import { createWorld } from '../../sim/world.ts';
 
 const world0 = createWorld();
 const clock = new SimClock({ startMinutes: 7 * 60 });
-
 // Start just inside the front door, facing north into the room.
 let body: WalkerSnapshot = { x: -45, z: -13, heading: Math.PI, moving: false };
 const agent = new CharacterAgent({ ...NEED_START }, { x: body.x, z: body.z });
@@ -30,7 +29,17 @@ let lastTime = performance.now();
 let tick = 0;
 
 function post(): void {
-  postMessage(computeState(clock, tick, body, actionState, agent.needs, agent.history));
+  postMessage(
+    computeState(
+      clock,
+      tick,
+      body,
+      actionState,
+      agent.needs,
+      agent.history,
+      agent.foodStock,
+    ),
+  );
 }
 
 function step(): void {
@@ -73,13 +82,24 @@ function step(): void {
 post();
 setTimeout(step, 16);
 
-// The client sends one of two messages: a speed change, or a walk target
-// (the node id nearest the clicked ground point). Anything else is ignored.
-type ClientMessage = { speed: number } | { walkTo: string };
+// The client sends one of three messages: a speed change, a walk target (the
+// node id nearest the clicked ground point), or a food-stock override for a
+// step check. Anything else is ignored.
+type ClientMessage =
+  | { speed: number }
+  | { walkTo: string }
+  | { foodStock: number };
 
 self.addEventListener('message', (event: MessageEvent<ClientMessage>) => {
   const data = event.data;
   if (!data || typeof data !== 'object') return;
+  if ('foodStock' in data) {
+    if (typeof data.foodStock === 'number') {
+      agent.foodStock = data.foodStock;
+      post();
+    }
+    return;
+  }
   if ('walkTo' in data) {
     // A click becomes a queued `go_to`; the agent runs it after its current
     // action, so a click never cancels what the character is doing.

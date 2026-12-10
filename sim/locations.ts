@@ -3,10 +3,11 @@
 // snapped to a real pedestrian graph node, so a walk can start from a door.
 
 import type { Graph } from './graph.ts';
-import { ALWAYS_OPEN, LocationRegistry, weekdayHours } from './location.ts';
+import { ALWAYS_OPEN, LocationRegistry, dailyHours, weekdayHours } from './location.ts';
 import type { Location } from './location.ts';
 import { HOME_ID, createHome } from './home.ts';
 import { OFFICE_ID, createOffice } from './office.ts';
+import { SHOP_ID, createShop } from './shop.ts';
 import { WORK_END_HOUR, WORK_START_HOUR } from './job.ts';
 
 /**
@@ -52,10 +53,34 @@ export function createOfficeLocation(graph: Graph): Location {
   };
 }
 
+/** Grocery opening hours, shared with the shop's "is it open" check. */
+export const SHOP_OPEN_MINUTE = 8 * 60;
+export const SHOP_CLOSE_MINUTE = 21 * 60;
+
+/** The supermarket: open every day 08:00–21:00, shelves and a till inside. */
+export function createShopLocation(graph: Graph): Location {
+  const shop = createShop();
+  const { door } = shop.footprint;
+  const node = graph.nearest(door.x, door.z);
+  return {
+    id: SHOP_ID,
+    name: 'Main Street Supermarket',
+    type: 'shop',
+    district: 'centre',
+    openingHours: dailyHours([SHOP_OPEN_MINUTE, SHOP_CLOSE_MINUTE]),
+    roles: ['shopkeeper'],
+    entrances: [
+      { id: 'front_door', x: door.x, z: door.z, nodeId: node ? node.id : '' },
+    ],
+    smartObjectIds: shop.registry.all().map((object) => object.id),
+  };
+}
+
 /** Every location in the town so far, with entrances snapped to the map. */
 export function createTownLocations(graph: Graph): LocationRegistry {
   const locations = new LocationRegistry();
   locations.add(createHomeLocation(graph));
   locations.add(createOfficeLocation(graph));
+  locations.add(createShopLocation(graph));
   return locations;
 }

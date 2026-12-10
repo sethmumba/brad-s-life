@@ -142,6 +142,21 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   node more than 15 m away (possible on the tiny test map) so a wrong-node
   detour never beats walking straight.
 
+## Step 4.3
+
+- **Food stock is a plain number on the agent, not a smart object** — eating
+  needs no new action kind and no new object; the pantry count is the only state
+  and the shop's `buy` effects already charge the money need.
+- **Shopping is driven by an empty pantry, not a separate "restock" drive** —
+  with food at 0 `eat` is impossible, so the same hunger urgency turns into the
+  shop trip; no extra tuning and no shopping when the house is stocked.
+- **`shopOpen` is computed in the agent from the shop location's own opening
+  hours** — one source of truth, so changing the shop's hours changes both the
+  `isOpen` check and the AI's willingness to shop.
+- **Shop boxes use the same `createBuildingMesh` builder as home and office** —
+  no new renderer code, and the visible shelves are literally the registered
+  smart objects.
+
 
 
 

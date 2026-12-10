@@ -10,8 +10,10 @@ import { approachObjectAction, beginAction } from './actions.ts';
 import type { ActionContext, ActiveAction, ActionKind, ActionRequest } from './actions.ts';
 import type { ClockState } from './clock.ts';
 import { ActionQueue } from './action-queue.ts';
+import { GROCERY_MEALS, START_FOOD_STOCK } from './food.ts';
 import type { Graph } from './graph.ts';
 import { payForWork } from './job.ts';
+import { isOpen } from './location.ts';
 import { advanceNeeds, applyNeedEffects } from './needs.ts';
 import type { Needs } from './needs.ts';
 import type { SmartObjectRegistry } from './smart-objects.ts';
@@ -43,6 +45,8 @@ export class CharacterAgent {
   readonly needs: Needs;
   readonly queue = new ActionQueue();
   readonly history: ActionRecord[] = [];
+  /** Meals left in the pantry. Zero means the character must shop to eat. */
+  foodStock: number;
 
   private bodyX: number;
   private bodyZ: number;
@@ -50,10 +54,15 @@ export class CharacterAgent {
   /** A request that was blocked by distance; retried after the approach walk. */
   private pending: ActionRequest | null = null;
 
-  constructor(needs: Needs, body: { x: number; z: number }) {
+  constructor(
+    needs: Needs,
+    body: { x: number; z: number },
+    foodStock = START_FOOD_STOCK,
+  ) {
     this.needs = needs;
     this.bodyX = body.x;
     this.bodyZ = body.z;
+    this.foodStock = foodStock;
   }
 
   get current(): ActiveAction | null {
@@ -89,6 +98,13 @@ export class CharacterAgent {
         this.bodyZ = pos.z;
       }
       if (!this.currentAction.done) return;
+      // A finished grocery run restocks the pantry (the cost was in the object's
+      // effects and the meals are the point of the trip). A finished meal uses
+      // one up, so the pantry drains as the character eats.
+      if (this.currentAction.kind === 'buy') this.foodStock += GROCERY_MEALS;
+      if (this.currentAction.kind === 'eat') {
+        this.foodStock = Math.max(0, this.foodStock - 1);
+      }
       this.currentAction = null;
     }
 
@@ -105,11 +121,15 @@ export class CharacterAgent {
   }
 
   private utilityContext(world: AgentWorld): UtilityContext {
+    const shop = world.locations?.get('supermarket_main');
     return {
       needs: this.needs,
       clock: world.clock,
       body: { x: this.bodyX, z: this.bodyZ },
       registry: world.registry,
+      foodStock: this.foodStock,
+      // A closed shop cannot be shopped at, so the drive only exists when open.
+      shopOpen: shop ? isOpen(shop.openingHours, world.clock) : false,
     };
   }
 

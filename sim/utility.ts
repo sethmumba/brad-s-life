@@ -20,6 +20,10 @@ export interface UtilityContext {
   /** Where the body stands now. */
   body: { x: number; z: number };
   registry: SmartObjectRegistry;
+  /** Meals in the pantry. Omitted means "stock is not modelled" (old callers). */
+  foodStock?: number;
+  /** True when a shop that offers `buy` is open right now. */
+  shopOpen?: boolean;
 }
 
 interface Drive {
@@ -67,6 +71,10 @@ export function timeBonus(kind: ActionKind, clock: ClockState): number {
   if (kind === 'eat') {
     return hour === 7 || hour === 12 || hour === 18 ? 0.15 : 0; // three meals
   }
+  if (kind === 'buy') {
+    // Shopping fits the daytime errand slots, not the middle of the night.
+    return hour >= 8 && hour < 20 ? 0.1 : -0.1;
+  }
   if (kind === 'work') {
     const weekday = clock.weekday < 5;
     const workHours = hour >= 9 && hour < 17;
@@ -93,22 +101,43 @@ function nearestObject(
   return best;
 }
 
-/** Every action that has a target in the world right now, scored. */
+function scoreDrive(
+  kind: ActionKind,
+  drive: Drive,
+  ctx: UtilityContext,
+): ScoredAction | null {
+  const offer = offerFor(kind);
+  if (!offer) return null;
+  const objects = ctx.registry.byOffer(offer);
+  if (objects.length === 0) return null;
+  const target = nearestObject(objects, ctx.body.x, ctx.body.z);
+  if (!target) return null;
+  const dist = distanceToObject(target, ctx.body.x, ctx.body.z);
+  const score =
+    urgency(ctx.needs[drive.need]) * drive.weight +
+    timeBonus(kind, ctx.clock) -
+    dist * DISTANCE_PENALTY_PER_METRE;
+  return { request: { kind, targetId: target.id }, score };
+}
+
+/**
+ * Every action that has a target in the world right now, scored.
+ *
+ * Food is a special case: with an empty pantry, eating is impossible and the
+ * hunger drive becomes a shopping trip (only when a shop is open).
+ */
 export function scoreActions(ctx: UtilityContext): ScoredAction[] {
+  const emptyPantry = ctx.foodStock !== undefined && ctx.foodStock <= 0;
   const scored: ScoredAction[] = [];
   for (const { kind, drive } of DRIVES) {
-    const offer = offerFor(kind);
-    if (!offer) continue;
-    const objects = ctx.registry.byOffer(offer);
-    if (objects.length === 0) continue;
-    const target = nearestObject(objects, ctx.body.x, ctx.body.z);
-    if (!target) continue;
-    const dist = distanceToObject(target, ctx.body.x, ctx.body.z);
-    const score =
-      urgency(ctx.needs[drive.need]) * drive.weight +
-      timeBonus(kind, ctx.clock) -
-      dist * DISTANCE_PENALTY_PER_METRE;
-    scored.push({ request: { kind, targetId: target.id }, score });
+    if (kind === 'eat' && emptyPantry) continue;
+    const entry = scoreDrive(kind, drive, ctx);
+    if (entry) scored.push(entry);
+  }
+
+  if (emptyPantry && ctx.shopOpen) {
+    const shop = scoreDrive('buy', { need: 'hunger', weight: 1.0 }, ctx);
+    if (shop) scored.push(shop);
   }
   return scored;
 }

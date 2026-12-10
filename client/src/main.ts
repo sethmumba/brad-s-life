@@ -54,6 +54,13 @@ scene.add(officeMesh.group);
 (globalThis as { __office?: { office: typeof world.office; mesh: typeof officeMesh } }).__office =
   { office: world.office, mesh: officeMesh };
 
+// The supermarket, rendered from the same box data the sim registers its
+// shelves and till from.
+const shopMesh = createBuildingMesh(world.shop.boxes);
+scene.add(shopMesh.group);
+(globalThis as { __shop?: { shop: typeof world.shop; mesh: typeof shopMesh } }).__shop =
+  { shop: world.shop, mesh: shopMesh };
+
 // The HemisphereLight is created once and held by reference, so the frame loop
 // never searches the scene or allocates to find it.
 const hemi = new THREE.HemisphereLight(0xbfd9ee, 0x46603a, 0.9);
@@ -245,6 +252,12 @@ const worker = new Worker(new URL('./worker.ts', import.meta.url), {
 });
 // Debug handle, same pattern as __cam: lets the headless check drive the sim.
 (globalThis as { __worker?: Worker }).__worker = worker;
+// Same reason: a step check can empty the pantry and read it back.
+(globalThis as { __setFoodStock?: (meals: number) => void }).__setFoodStock = (
+  meals: number,
+) => worker.postMessage({ foodStock: meals });
+(globalThis as { __foodStock?: () => number | undefined }).__foodStock = () =>
+  currState?.foodStock;
 const hud = createHud(worker);
 const needsPanel = createNeedsPanel();
 const lifeLog = createLifeLog();

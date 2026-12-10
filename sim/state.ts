@@ -41,6 +41,8 @@ export interface SimState {
   needs?: Needs;
   /** Action log so far, for the life log (Step 3.7). */
   history?: readonly ActionRecord[];
+  /** Meals in the pantry (Step 4.3). */
+  foodStock?: number;
 }
 
 // The character's body comes from the Walker (which walked an A* path) or the
@@ -52,6 +54,7 @@ export function computeState(
   action: ActionState | null = null,
   needs?: Needs,
   history?: readonly ActionRecord[],
+  foodStock?: number,
 ): SimState {
   const s = clock.state;
   return {
@@ -73,5 +76,6 @@ export function computeState(
     action,
     ...(needs ? { needs } : {}),
     ...(history ? { history } : {}),
+    ...(foodStock === undefined ? {} : { foodStock }),
   };
 }

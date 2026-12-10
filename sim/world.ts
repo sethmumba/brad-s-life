@@ -1,7 +1,8 @@
 // The whole playable world so far, in one headless package: the tiny test map,
-// the home, the office, one merged smart-object registry and the location
-// registry. The sim worker, the headless run and tests all build it the same
-// way, so they reason over identical data (world.md §9). No Three.js, no DOM.
+// the home, the office, the supermarket, one merged smart-object registry and
+// the location registry. The sim worker, the headless run and tests all build it
+// the same way, so they reason over identical data (world.md §9).
+// No Three.js, no DOM.
 
 import type { Graph } from './graph.ts';
 import type { TownMap } from './map.ts';
@@ -10,6 +11,8 @@ import { createHome } from './home.ts';
 import type { Home } from './home.ts';
 import { createOffice } from './office.ts';
 import type { Office } from './office.ts';
+import { createShop } from './shop.ts';
+import type { Shop } from './shop.ts';
 import { createTownLocations } from './locations.ts';
 import type { LocationRegistry } from './location.ts';
 import { SmartObjectRegistry } from './smart-objects.ts';
@@ -19,6 +22,7 @@ export interface WorldData {
   graph: Graph;
   home: Home;
   office: Office;
+  shop: Shop;
   /** Every smart object in the world, one flat registry for the brain. */
   registry: SmartObjectRegistry;
   locations: LocationRegistry;
@@ -36,12 +40,14 @@ export function createWorld(): WorldData {
   const map = createTestMap();
   const home = createHome();
   const office = createOffice();
+  const shop = createShop();
   return {
     map,
     graph: map.graph,
     home,
     office,
-    registry: mergeObjects(home.registry, office.registry),
+    shop,
+    registry: mergeObjects(home.registry, office.registry, shop.registry),
     locations: createTownLocations(map.graph),
   };
 }

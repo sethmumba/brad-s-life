@@ -950,6 +950,8 @@ summary. No toilet object yet, so `bladder` and `social` drain to 0 over a day
 
 ---
 
+---
+
 ## Step 4.1 — Location graph
 
 **Done:**
@@ -1058,11 +1060,60 @@ the coffee/meeting objects exist but the utility AI does not yet score
 scale; real salary/rent numbers are Step 4.5. `scripts/check-office.mjs` and
 `scripts/screenshot.mjs` are manual dev tools (not in the test suite); `shots/`
 is git-ignored.
+---
 
+## Step 4.3 — Shop
 
+**Done:**
 
+- `sim/food.ts` — the pantry: `START_FOOD_STOCK` 2 meals, `GROCERY_MEALS` 6 per
+  run, `GROCERY_COST` 12 money points, `LOW_FOOD_STOCK` 1. Plain constants so the
+  shop price and the agent's stock can never disagree.
+- `sim/shop.ts` — Main Street Supermarket as **data**: a 10×8 m box building
+  south of the main street (x −30..−20, z 11..19, clear of every road and
+  sidewalk node), floor, five walls with the north wall split around a door, and
+  two smart objects that both offer `buy`: `shelf_supermarket` and
+  `till_supermarket` (each costs `GROCERY_COST`).
+- `sim/utility.ts` — food stock awareness: with a pantry at 0, `eat` is not
+  scoreable at all and a `buy` drive appears (same hunger urgency) **only when
+  the shop is open**. `UtilityContext` gained optional `foodStock` and
+  `shopOpen`, so every older caller and test is unchanged.
+- `sim/agent.ts` — owns `foodStock` (constructor default `START_FOOD_STOCK`).
+  A finished `eat` uses one meal; a finished `buy` adds `GROCERY_MEALS` and the
+  object's own effect pays the cost. The utility context asks the location
+  registry whether the shop is open.
+- `sim/locations.ts` — the shop is a location, every day 08:00–21:00
+  (`SHOP_OPEN_MINUTE` / `SHOP_CLOSE_MINUTE`), role `shopkeeper`, door snapped to
+  the nearest node. `sim/world.ts` builds it and merges its objects.
+- `sim/state.ts` — `SimState.foodStock` (optional 7th argument), so the client
+  can see the pantry.
+- `client/src/main.ts` — renders the shop with the shared `createBuildingMesh`,
+  `__shop` debug handle, plus `__setFoodStock` / `__foodStock` handles for
+  headless checks. `client/src/worker.ts` accepts `{ foodStock }` and posts it.
+- `tests/shop.test.ts` (6) — box inventory, both buy objects and their cost, all
+  objects inside the footprint, full-height walls, a clear door gap, no road or
+  node overlap, reproducible.
+- `tests/shopping.test.ts` (5) — stock constants; empty pantry + open shop
+  scores `buy` and no `eat`; empty pantry + closed shop scores neither; a full
+  pantry eats and never shops; and a headless run where the character starts
+  with an empty pantry, shops, then eats.
 
+**Verify:**
 
+- `npm test` → 23 files, 180 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean.
+- `npm run sim:headless` → a lived day that walks to the office desk at 16:33
+  and works, then eats at home.
+- Headless Chrome + CDP (`scripts/check-shop.mjs`, dev on :5180): the shop mesh
+  renders from its box data (9 boxes, 5 instanced children, shelf + till
+  registered), the pantry was emptied through the debug handle, and the
+  character then ran `buy till_supermarket` at 12:14 with stock 0 → 6 and ate at
+  12:54. Render cost with three buildings: `calls 11–21`, `tris 520–736`.
 
+**Known issues:** shopping is only driven by the empty pantry (no "restock while
+you are near the shop" nudge), and the shop is a box building with no roof like
+the others (Step 11.1). Food stock is not persisted yet (saves are Step 7.6).
+Money is still the 0..100 security scale; real salary/rent numbers are Step 4.5.
 
+**Next:** Step 4.4 — schedule support (time blocks as strong preferences).
 
