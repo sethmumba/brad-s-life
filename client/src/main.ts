@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createCameraRig } from './camera.ts';
+import { createCarFleet } from './cars.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
@@ -12,6 +13,7 @@ import { createStatsOverlay } from './stats.ts';
 import { createTown } from './town.ts';
 import type { ActionKind } from '../../sim/actions.ts';
 import type { SimState } from '../../sim/state.ts';
+import { CAR_COUNT } from '../../sim/traffic.ts';
 import { createWorld } from '../../sim/world.ts';
 
 const app = document.querySelector<HTMLDivElement>('#app');
@@ -100,6 +102,12 @@ const camera = new THREE.PerspectiveCamera(
 
 const character = createCharacter();
 scene.add(character.group);
+
+// Rule-based traffic (step 5.2): instanced cars, positioned from the sim state
+// each tick. The fleet holds the last two snapshots and interpolates per frame,
+// so cars glide at 60 fps even though the sim ticks at 6 Hz.
+const fleet = createCarFleet(CAR_COUNT);
+scene.add(fleet.group);
 // Debug handle so the headless check can read the camera; harmless in prod.
 (globalThis as { __cam?: THREE.PerspectiveCamera }).__cam = camera;
 // Same reason, for rendering a one-off frame from a fixed viewpoint.
@@ -323,6 +331,49 @@ let lastX = 0;
 let lastZ = 0;
 let hasLast = false;
 
+// Car interpolation scratch, one entry per car, allocated once.
+const renderCars = Array.from({ length: CAR_COUNT }, () => ({
+  id: 0,
+  x: 0,
+  z: 0,
+  heading: 0,
+  speed: 0,
+}));
+const carCount = { value: 0 };
+
+/**
+ * Cars interpolated between the last two states. Cars are created in a fixed
+ * order, so index i is the same car in both states. A car that wraps more than
+ * a few metres in one tick (a long headless step) is drawn at its newer spot
+ * rather than sliding across the map.
+ */
+function interpolatedCars(): { cars: typeof renderCars; count: number } {
+  const curr = currState?.cars;
+  if (!curr) return { cars: renderCars, count: 0 };
+  const prev = prevState?.cars;
+  const now = performance.now();
+  const alpha = Math.min(Math.max((now - stateReceivedAt) / TICK_INTERVAL_MS, 0), 1);
+  const count = Math.min(curr.length, renderCars.length);
+  for (let i = 0; i < count; i += 1) {
+    const to = curr[i]!;
+    const from = prev && prev[i] ? prev[i]! : to;
+    const out = renderCars[i]!;
+    out.id = to.id;
+    if (Math.hypot(to.x - from.x, to.z - from.z) > 25) {
+      out.x = to.x;
+      out.z = to.z;
+      out.heading = to.heading;
+    } else {
+      out.x = lerp(from.x, to.x, alpha);
+      out.z = lerp(from.z, to.z, alpha);
+      out.heading = lerpAngle(from.heading, to.heading, alpha);
+    }
+    out.speed = to.speed;
+  }
+  carCount.value = count;
+  return { cars: renderCars, count };
+}
+
 function interpolatedPosition(): { x: number; y: number; z: number; heading: number } {
   if (!prevState || !currState) return renderPos;
   const now = performance.now();
@@ -371,6 +422,10 @@ renderer.setAnimationLoop((nowMs) => {
   if (currState) {
     applyDayNight(currState.totalSeconds % DAY_SECONDS);
   }
+
+  // Cars: interpolated from the sim snapshots, drawn as instanced boxes.
+  const cars = interpolatedCars();
+  fleet.update(cars.cars, cars.count);
 
   rig.update(dt);
   stats.setMode(rig.mode);

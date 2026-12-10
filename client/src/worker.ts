@@ -7,6 +7,7 @@ import { SimClock, GAME_SECONDS_PER_TICK, type Speed } from '../../sim/clock.ts'
 import { NEED_START } from '../../sim/needs.ts';
 import { computeState } from '../../sim/state.ts';
 import type { ActionState } from '../../sim/state.ts';
+import { Traffic } from '../../sim/traffic.ts';
 import type { WalkerSnapshot } from '../../sim/walker.ts';
 import { createWorld } from '../../sim/world.ts';
 
@@ -15,6 +16,8 @@ const clock = new SimClock({ startMinutes: 7 * 60 });
 // Start just inside the front door, facing north into the room.
 let body: WalkerSnapshot = { x: -45, z: -13, heading: Math.PI, moving: false };
 const agent = new CharacterAgent({ ...NEED_START }, { x: body.x, z: body.z });
+// Rule-based traffic on the lane graph (step 5.2), same seeded route every run.
+const traffic = new Traffic(world0.lanes.graph, world0.lanes.junctions, 1);
 
 // Scratch objects so a tick allocates nothing in the hot path.
 const world: AgentWorld = {
@@ -39,6 +42,7 @@ function post(): void {
       agent.history,
       agent.foodStock,
       agent.ledger,
+      traffic.snapshots(),
     ),
   );
 }
@@ -55,6 +59,8 @@ function step(): void {
     world.clock = clock.state;
     for (let i = 0; i < ticksRun; i += 1) {
       agent.tick(gameMinutes, world);
+      // Traffic keeps its own seeded random route; it is pure visual flavour.
+      traffic.tick(GAME_SECONDS_PER_TICK * clock.speed);
     }
     const walking = agent.current?.bodySnapshot;
     if (walking) {

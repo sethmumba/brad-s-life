@@ -1423,3 +1423,56 @@ U-turn edges are simple short hops at the map edge, not painted on the road.
 car-following distance.
 
 ---
+
+## Step 5.2 — Cars follow lanes
+
+**Done:**
+
+- `sim/rng.ts` — the sim's one seeded generator (Mulberry32, `createRng`,
+  `pickIndex`). No `Math.random` anywhere in `/sim`.
+- `sim/traffic.ts` — rule-based traffic (tier 3, no LLM): 10 cars on the lane
+  graph, each with a distance along its edge, a speed and a **random next
+  edge** chosen from the exits at the end (U-turns avoided while other exits
+  exist). The physics step is clamped to 0.05 real seconds and `tick` slices a
+  large game-time step into those, so a 20× tick stays stable.
+  - Car-following: target speed falls linearly with the gap to the nearest car
+    ahead on the same edge (`CAR_MIN_GAP` 3 m + `CAR_LOOKAHEAD` 22 m), plus a
+    hard stop at the bumper so nothing creeps through.
+  - Junction gating while the lights do not exist (step 5.3): a car holds at
+    the stop line if any car is on that junction's turn edges, and only one car
+    may enter per physics step, so two cars never meet mid-junction.
+  - Cars spread evenly along the through lanes at construction, so no two start
+    overlapping.
+- `sim/state.ts` — `SimState.cars` (optional 9th argument of `computeState`).
+- `client/src/worker.ts` — owns the `Traffic` instance (seed 1) and ticks it with
+  the same game time as the agent.
+- `client/src/cars.ts` — instanced fleet: one body box per car bucketed by colour
+  and one shared cabin box, `frustumCulled = false` because a single instance
+  travels the whole map.
+- `client/src/main.ts` — cars are interpolated between the last two states each
+  frame and redrawn from a preallocated scratch array; a car that wraps more
+  than 25 m in one tick is drawn at its new spot instead of sliding across.
+- `scripts/check-cars.mjs` — manual headless-browser check.
+- `tests/traffic.test.ts` (10) — seeded RNG repeat/differ/range, fleet size,
+  no overlapping cars over 10 minutes, every car travels, positions stay in
+  bounds, no lane speed exceeded, determinism per seed, seed sensitivity, bad
+  tick input.
+
+**Verify:**
+
+- `npm test` → 33 files, 248 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- Browser check (`scripts/check-cars.mjs`, dev on :5180): 10 cars, **all 10
+  moved** between samples at 5×, render `calls 25 / tris 1,840`.
+- Screenshot from above: cars in both directions on the right-hand lane of each
+  road and queued at the junctions, no overlaps.
+
+**Known issues:** junctions use the temporary one-car gate instead of lights
+(step 5.3). Cars have no route goal beyond "keep taking random exits", so they
+loop the town rather than commuting; no parking, no player car. Cars are simple
+two-box shapes until Phase 14.
+
+**Next:** Step 5.3 — traffic lights and zebra crossings; cars stop on red.
+
+---

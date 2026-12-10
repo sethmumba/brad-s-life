@@ -220,3 +220,29 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 
 
 
+
+## Step 5.1
+
+- **Lanes are a second directed graph, not a flag on the walk graph** — cars
+  need direction and a speed limit; pedestrians need neither. Sharing one graph
+  would let a car path find a sidewalk.
+- **Junctions are explicit `turn` edges plus a junction record** — a car inside
+  a junction has committed, which is exactly what a light needs to gate next.
+- **The map edges U-turn instead of dead-ending** — every node keeps an exit, so
+  the network is one strongly connected cycle and a random route can never get
+  stuck at the map border.
+
+## Step 5.2
+
+- **One seeded RNG module (`sim/rng.ts`) instead of `Math.random`** — CLAUDE.md
+  §2.5, and it lets a test compare two full traffic runs for equality.
+- **Traffic physics steps at most 0.05 real seconds** — a 20× headless tick
+  advances 3.3 real seconds of traffic at once; one giant integration step let
+  cars jump through queues. Slicing keeps follow distance correct and cheap
+  (10 cars × a few slices).
+- **Junction gating is one car per step until the lights exist** — without it
+  two cars met in the middle of a junction on the very first sample. Step 5.3
+  replaces the gate with real signals, but the one-car resource rule stays.
+- **`frustumCulled = false` on the fleet** — each instanced mesh has a fixed
+  bounding sphere from its base geometry; a car driving across the map would be
+  culled by a stale bound, so the fleet opts out (10-25 instances, negligible).
