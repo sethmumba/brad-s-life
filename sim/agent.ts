@@ -14,6 +14,7 @@ import { GROCERY_MEALS, START_FOOD_STOCK } from './food.ts';
 import type { Graph } from './graph.ts';
 import { payForWork } from './job.ts';
 import { isOpen } from './location.ts';
+import { scheduleFor } from './schedule.ts';
 import { advanceNeeds, applyNeedEffects } from './needs.ts';
 import type { Needs } from './needs.ts';
 import type { SmartObjectRegistry } from './smart-objects.ts';
@@ -130,6 +131,8 @@ export class CharacterAgent {
       foodStock: this.foodStock,
       // A closed shop cannot be shopped at, so the drive only exists when open.
       shopOpen: shop ? isOpen(shop.openingHours, world.clock) : false,
+      // Today's routine is a preference the utility AI folds into its scores.
+      schedule: scheduleFor(world.clock),
     };
   }
 

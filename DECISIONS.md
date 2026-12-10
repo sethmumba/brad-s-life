@@ -157,6 +157,22 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   no new renderer code, and the visible shelves are literally the registered
   smart objects.
 
+## Step 4.4
+
+- **Schedule is a list of additive blocks, not one "current block"** — a lunch
+  block can sit inside the work block, so the routine can say "work, but eat at
+  noon" without splitting the work block into pieces.
+- **Every bonus is under 1 (a full need's urgency)** — this is the rule that
+  keeps the schedule a strong preference rather than a hard rule, so a real
+  need always wins. It is asserted in the tests so a later tuning pass cannot
+  quietly break it.
+- **Schedule lives in `sim/schedule.ts`, separate from `utility.ts`** — the
+  Phase 6 LLM planner will produce the same `Schedule` shape, so the scoring
+  code does not change when plans arrive.
+- **The night block's sleep bonus matches `timeBonus`'s existing night bonus**
+  — time-of-day stays in one place for the plain night rule, and the schedule
+  only makes it routine-shaped.
+
 
 
 

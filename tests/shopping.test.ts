@@ -84,8 +84,9 @@ describe('food stock and shopping', () => {
       locations: world.locations,
     };
 
-    // Enough ticks to walk to the shop, buy, walk home and eat.
-    for (let i = 0; i < 900; i += 1) {
+    // Enough ticks to walk to the shop, buy, walk home and eat — stopping
+    // before the pantry drains again, so the refilled stock is still visible.
+    for (let i = 0; i < 230; i += 1) {
       clock.tick();
       w.clock = clock.state;
       agent.tick(MINUTES_PER_TICK, w);

@@ -1117,3 +1117,56 @@ Money is still the 0..100 security scale; real salary/rent numbers are Step 4.5.
 
 **Next:** Step 4.4 — schedule support (time blocks as strong preferences).
 
+---
+
+## Step 4.4 — Schedule support
+
+**Done:**
+
+- `sim/schedule.ts` — `ScheduleBlock` (`startHour`, `endHour`, `label`,
+  `prefer: ActionKind[]`, `bonus`) and `Schedule` (a list of blocks).
+  `scheduleFor(clock)` returns `WEEKDAY_SCHEDULE` (Mon–Fri) or
+  `WEEKEND_SCHEDULE` (Sat–Sun). `scheduleBonus(schedule, kind, hour)` sums the
+  bonus of every block that covers the hour **and** favours the kind, so
+  overlapping blocks add up (lunch inside work). Blocks may end past midnight
+  (`23 → 31`), and the wrap is checked for both `hour` and `hour + 24`, so the
+  night block covers 23:00–07:00 with no special case in the caller.
+- The weekday routine: night 23:00–07:00 sleep, 07:00–09:00 shower + breakfast,
+  lunch 12:00–13:00 eat, work 09:00–17:00, home 17:00–19:00 eat, evening
+  17:00–23:00 relax. The weekend routine: night to 08:00, late morning, lunch,
+  relaxed afternoon and evening, **no work block at all**.
+- Bonuses are all **under 1**, so they are strong preferences, never hard rules:
+  a need at zero (urgency 1) still beats any routine nudge. That is what lets a
+  starving character eat at work and a tired one sleep early.
+- `sim/utility.ts` — `UtilityContext.schedule?`; `scoreDrive` adds
+  `scheduleBonus` on top of `timeBonus`. Optional, so old callers and tests are
+  unchanged.
+- `sim/agent.ts` — the utility context passes `scheduleFor(world.clock)`, so the
+  routine runs in the worker, the headless run and the tests alike.
+- `tests/schedule.test.ts` (6) — weekday vs weekend schedule, block lookup with
+  the midnight wrap, bonus only for favoured kinds, overlapping blocks add,
+  every bonus stays under a full need's urgency, reproducible.
+- `tests/weekday-routine.test.ts` (4) — over one simulated Monday: every `work`
+  start lands inside 09:00–17:00, the evening has eating or relaxing and no
+  work, the character turns in at night, and the day is deterministic.
+
+**Verify:**
+
+- `npm test` → 25 files, 190 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean.
+- `npm run sim:headless` → breakfast at 07:10, office work 16:40, evening at
+  home, bed at 21:36 — the weekday shape now appears without any hard rule.
+- Headless Chrome + CDP (`scripts/check-office.mjs`, dev on :5180): at 20× the
+  office desk is reached at 10:11, money 40.1 → 48.7 during the work block.
+
+**Known issues:** the schedule is a fixed pair of tables, not yet editable per
+character (the LLM planner in Phase 6 replaces the block list). Weekend-specific
+activities (park, visit) only exist from Step 4.6. Blocks do not consider
+opening hours on their own; the object and shop checks still gate them.
+
+**Next:** Step 4.5 — money and bills (salary, grocery cost, rent, low-money
+stress).
+
+---
+
+

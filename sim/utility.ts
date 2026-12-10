@@ -11,6 +11,8 @@ import { offerFor } from './actions.ts';
 import type { ActionKind, ActionRequest } from './actions.ts';
 import type { ClockState } from './clock.ts';
 import type { NeedKey, Needs } from './needs.ts';
+import { scheduleBonus } from './schedule.ts';
+import type { Schedule } from './schedule.ts';
 import { distanceToObject } from './smart-objects.ts';
 import type { SmartObject, SmartObjectRegistry } from './smart-objects.ts';
 
@@ -24,6 +26,8 @@ export interface UtilityContext {
   foodStock?: number;
   /** True when a shop that offers `buy` is open right now. */
   shopOpen?: boolean;
+  /** Today's routine. Omitted means "no routine", so old callers are unchanged. */
+  schedule?: Schedule;
 }
 
 interface Drive {
@@ -113,9 +117,12 @@ function scoreDrive(
   const target = nearestObject(objects, ctx.body.x, ctx.body.z);
   if (!target) return null;
   const dist = distanceToObject(target, ctx.body.x, ctx.body.z);
+  const bonus =
+    timeBonus(kind, ctx.clock) +
+    (ctx.schedule ? scheduleBonus(ctx.schedule, kind, ctx.clock.hour) : 0);
   const score =
     urgency(ctx.needs[drive.need]) * drive.weight +
-    timeBonus(kind, ctx.clock) -
+    bonus -
     dist * DISTANCE_PENALTY_PER_METRE;
   return { request: { kind, targetId: target.id }, score };
 }
