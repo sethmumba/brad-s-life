@@ -4,6 +4,7 @@ import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
 import { createBuildingMesh } from './house.ts';
+import { createLaneView } from './lanes.ts';
 import { createHud } from './hud.ts';
 import { createLifeLog } from './life-log.ts';
 import { createNeedsPanel } from './needs-panel.ts';
@@ -42,6 +43,12 @@ const map = world.map;
 const town = createTown(map);
 scene.add(town.group);
 (globalThis as { __town?: typeof town }).__town = town;
+
+// The road lane graph (step 5.1), drawn as directional lines with arrows on
+// every lane. Toggled with L.
+const laneView = createLaneView(world.lanes.graph);
+scene.add(laneView.group);
+(globalThis as { __lanes?: typeof world.lanes }).__lanes = world.lanes;
 
 // The character's house and workplace, rendered from the same headless box data
 // the sim uses to register their furniture as smart objects.

@@ -5,6 +5,7 @@ const LINES = [
   'F       free-fly: WASD move, Q/E down/up, Shift fast, drag look',
   'M       top-down: drag pan · scroll zoom',
   'G       toggle graph debug overlay',
+  'L       toggle lane graph overlay',
   'H       hide this hint',
 ];
 

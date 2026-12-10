@@ -19,11 +19,15 @@ import { createTownLocations } from './locations.ts';
 import type { LocationRegistry } from './location.ts';
 import { createDistrict } from './district.ts';
 import type { District } from './district.ts';
+import { createLaneNetwork } from './lanes.ts';
+import type { LaneNetwork } from './lanes.ts';
 import { SmartObjectRegistry } from './smart-objects.ts';
 
 export interface WorldData {
   map: TownMap;
   graph: Graph;
+  /** Directional roads for cars (step 5.1), separate from the walk graph. */
+  lanes: LaneNetwork;
   home: Home;
   office: Office;
   shop: Shop;
@@ -53,6 +57,7 @@ export function createWorld(): WorldData {
   return {
     map,
     graph: map.graph,
+    lanes: createLaneNetwork(),
     home,
     office,
     shop,

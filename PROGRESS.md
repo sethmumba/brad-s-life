@@ -1370,3 +1370,56 @@ one flat list.
 **Next:** Phase 5 — Step 5.1, the road lane graph.
 
 ---
+
+## Step 5.1 — Lane graph
+
+**Done:**
+
+- `sim/lanes.ts` — the directional road network for cars, separate from the
+  pedestrian graph (`world.md` §2.2). `LaneGraph` holds directed edges with a
+  `speed` (metres per real second at 1×, matching the walker's pace), a computed
+  `length` and a `kind` (`lane | turn | uturn`). Nodes are created from edge
+  endpoints, so the tables cannot contradict each other; duplicate or
+  self-looping edges throw. `outgoing(id)` gives a car its only legal moves.
+- `createLaneNetwork()` lays the lanes over the same three roads as `map.ts`:
+  right-hand traffic 2 m off the centre line (eastbound on the south lane,
+  westbound on the north, and the same for the cross street), 12 through lanes,
+  18 turn edges across two junctions, and 5 U-turns at the map edges so every
+  node has an exit and the network is one directed cycle.
+- Junctions are explicit `LaneJunction` records: a bounding box, every approach
+  node mapped to its axis (`main | cross | side`) and the two axes that will
+  take turns at a light (step 5.3). At a junction a car may leave on any other
+  arm (straight/left/right) but not U-turn.
+- `sim/world.ts` — `WorldData.lanes` next to the walk graph, built by
+  `createLaneNetwork()`.
+- `client/src/lanes.ts` — debug overlay: one line per directed lane, coloured by
+  kind (yellow lanes, cyan turns, pink U-turns), plus one instanced white arrow
+  per lane so direction reads without zooming. Toggled with **L**.
+- `client/src/hint.ts` — the L key listed.
+- `scripts/check-lanes.mjs` — manual headless-browser check (not in the suite).
+- `tests/lanes.test.ts` (8) — node creation and validation, directedness,
+  right-hand-traffic sides, both junctions and their approaches, every junction
+  approach has ≥ 2 exits, edge U-turns, full directed reachability by BFS,
+  reproducibility, world wiring.
+
+**Verify:**
+
+- `npm test` → 32 files, 238 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- `grep -rn three sim/` → no matches (lane data is headless).
+- Browser check (`scripts/check-lanes.mjs`, dev on :5180): 24 nodes, 35 edges
+  (12 lane, 18 turn, 5 uturn), both junctions reported. Overlay hidden renders
+  `calls 19 / tris 1,600`; shown `calls 23 / tris 1,880` — four draw calls for
+  the whole network.
+- Screenshot from above: yellow lane lines with white arrows on both sides of
+  every road, cyan turn edges fanning out inside each junction.
+
+**Known issues:** the lane graph is drawn for debugging only; no car uses it
+until Step 5.2. Lanes are straight segments with no lane-change moves. The
+U-turn edges are simple short hops at the map edge, not painted on the road.
+
+**Next:** Step 5.2 — 10 instanced AI cars driving random lane routes with
+car-following distance.
+
+---
