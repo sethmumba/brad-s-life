@@ -14,11 +14,46 @@ export const BOB_STRIDE_M = 1.4;
 const BOB_HEIGHT = 0.05; // metres
 const LEAN = 0.1; // radians forward lean while walking
 const BREATH = 0.012; // metres, idle only
+const POSE_DAMP = 8; // how fast a pose change eases in
+
+/** Coarse body pose for the current action. Cheap stand-ins for animation. */
+export type CharacterPose = 'stand' | 'sit' | 'lie' | 'eat';
+
+interface PoseTarget {
+  y: number;
+  rotX: number;
+}
+
+// Base transform per pose; bob/lean are added on top of it.
+const POSES: Record<CharacterPose, PoseTarget> = {
+  stand: { y: CHARACTER_Y, rotX: 0 },
+  sit: { y: CHARACTER_Y - 0.45, rotX: -0.1 },
+  lie: { y: RADIUS + GROUND_CLEARANCE, rotX: -Math.PI / 2 },
+  eat: { y: CHARACTER_Y, rotX: 0.25 },
+};
+
+const LABEL_FONT = 'bold 40px ui-monospace, Consolas, monospace';
+const LABEL_PAD = 12;
+const LABEL_HEIGHT_M = 0.9;
+// Fixed canvas size: resizing a canvas after its texture was first uploaded
+// leaves the GPU copy at the old size, so the label renders the previous text.
+const LABEL_CANVAS_W = 512;
+const LABEL_CANVAS_H = 64;
 
 export interface Character {
   group: THREE.Group;
-  /** dt in real seconds; distanceMoved in metres since the last frame. */
-  update(dtSeconds: number, moving: boolean, distanceMoved: number): void;
+  /**
+   * dt in real seconds; distanceMoved in metres since the last frame; pose is
+   * the body pose for the current action (defaults to standing).
+   */
+  update(
+    dtSeconds: number,
+    moving: boolean,
+    distanceMoved: number,
+    pose?: CharacterPose,
+  ): void;
+  /** Text shown above the head; '' hides the label. Repaints only on change. */
+  setActionLabel(text: string): void;
 }
 
 export function createCharacter(): Character {
@@ -31,11 +66,72 @@ export function createCharacter(): Character {
   const group = new THREE.Group();
   group.add(body);
 
+  // ---- Action label ----
+  // One fixed-size canvas + one sprite, repainted only when the text changes,
+  // so per-frame cost is zero. Skipped headless (unit tests import this module
+  // in Node, where there is no document).
+  const hasDom = typeof document !== 'undefined';
+  const canvas = hasDom ? document.createElement('canvas') : null;
+  if (canvas) {
+    canvas.width = LABEL_CANVAS_W;
+    canvas.height = LABEL_CANVAS_H;
+  }
+  const ctx = canvas?.getContext('2d') ?? null;
+  const texture = new THREE.CanvasTexture(canvas ?? undefined);
+  texture.minFilter = THREE.LinearFilter;
+  const labelMaterial = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: false,
+  });
+  const label = new THREE.Sprite(labelMaterial);
+  label.position.y = LENGTH + RADIUS * 2 + 0.35;
+  label.scale.set(1.4, LABEL_HEIGHT_M, 1);
+  label.visible = false;
+  group.add(label);
+  let labelText = '';
+
+  function setActionLabel(text: string): void {
+    if (text === labelText) return;
+    labelText = text;
+    if (!ctx || !canvas || text === '') {
+      label.visible = false;
+      return;
+    }
+    // Fill only as much of the canvas as the text needs; scale keeps the aspect.
+    ctx.font = LABEL_FONT;
+    const width = Math.min(
+      LABEL_CANVAS_W,
+      Math.ceil(ctx.measureText(text).width) + LABEL_PAD * 2,
+    );
+    ctx.clearRect(0, 0, LABEL_CANVAS_W, LABEL_CANVAS_H);
+    ctx.fillStyle = 'rgba(10, 20, 30, 0.65)';
+    ctx.fillRect(0, 0, width, LABEL_CANVAS_H);
+    ctx.fillStyle = '#eaf4ff';
+    ctx.font = LABEL_FONT;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, LABEL_PAD, LABEL_CANVAS_H / 2);
+    texture.needsUpdate = true;
+    label.userData.text = text; // read by debug checks
+    // Keep the sprite's aspect ratio so the text is not stretched.
+    label.scale.set((LABEL_HEIGHT_M * width) / LABEL_CANVAS_H, LABEL_HEIGHT_M, 1);
+    label.visible = true;
+  }
+  // ----------------------
+
   let phase = 0;
   let lean = 0; // damped, so stopping settles instead of snapping upright
   let idleTime = 0;
+  // Smoothed pose transform, so sitting/lying eases in instead of snapping.
+  let poseY = CHARACTER_Y;
+  let poseRotX = 0;
 
-  function update(dt: number, moving: boolean, distanceMoved: number): void {
+  function update(
+    dt: number,
+    moving: boolean,
+    distanceMoved: number,
+    pose: CharacterPose = 'stand',
+  ): void {
     if (moving && distanceMoved > 0) {
       // Clamp a teleport (a long frame) so the phase cannot jump wildly.
       phase += (Math.min(distanceMoved, 2) / BOB_STRIDE_M) * Math.PI * 2;
@@ -46,13 +142,18 @@ export function createCharacter(): Character {
     const targetLean = moving ? LEAN : 0;
     lean += (targetLean - lean) * (1 - Math.exp(-12 * dt));
 
+    const target = POSES[pose];
+    const k = 1 - Math.exp(-POSE_DAMP * dt);
+    poseY += (target.y - poseY) * k;
+    poseRotX += (target.rotX - poseRotX) * k;
+
     // One bob per stride; idle uses a slow breath instead.
     const bob = moving
       ? BOB_HEIGHT * Math.abs(Math.sin(phase))
       : BREATH * Math.sin(idleTime * 2);
-    body.position.y = CHARACTER_Y + bob;
-    body.rotation.x = lean;
+    body.position.y = poseY + bob;
+    body.rotation.x = poseRotX + lean;
   }
 
-  return { group, update };
+  return { group, update, setActionLabel };
 }

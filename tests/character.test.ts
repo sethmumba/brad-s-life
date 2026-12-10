@@ -36,4 +36,33 @@ describe('character procedural motion', () => {
     expect(a.group.children[0]!.position.y).toBe(b.group.children[0]!.position.y);
     expect(a.group.children[0]!.rotation.x).toBe(b.group.children[0]!.rotation.x);
   });
+
+  it('eases into a lying pose and back to standing', () => {
+    const character = createCharacter();
+    const body = character.group.children[0]!;
+    const standY = body.position.y;
+    for (let i = 0; i < 40; i += 1) character.update(0.05, false, 0, 'lie');
+    expect(body.position.y).toBeLessThan(0.5);
+    expect(body.rotation.x).toBeLessThan(-1.4);
+    for (let i = 0; i < 40; i += 1) character.update(0.05, false, 0, 'stand');
+    expect(body.position.y).toBeCloseTo(standY, 1);
+    expect(Math.abs(body.rotation.x)).toBeLessThan(0.1);
+  });
+
+  it('sits lower than it stands', () => {
+    const character = createCharacter();
+    const body = character.group.children[0]!;
+    for (let i = 0; i < 40; i += 1) character.update(0.05, false, 0, 'sit');
+    const sitY = body.position.y;
+    for (let i = 0; i < 40; i += 1) character.update(0.05, false, 0, 'stand');
+    expect(sitY).toBeLessThan(body.position.y);
+  });
+
+  it('skips the label headless instead of throwing', () => {
+    const character = createCharacter();
+    // No document in Node: setActionLabel must not throw and the sprite stays
+    // hidden, so the sim tests that import this module keep working.
+    expect(() => character.setActionLabel('eating')).not.toThrow();
+    expect(character.group.children[1]!.visible).toBe(false);
+  });
 });

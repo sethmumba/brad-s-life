@@ -1,25 +1,33 @@
-// Sim worker. Runs the clock at a fixed real-time tick rate, walks the
-// character to a clicked point, and posts a SimState to the client each tick.
-// No DOM, no Three.js.
-import { SimClock, type Speed } from '../../sim/clock.ts';
+// Sim worker. Runs the clock at a fixed real-time tick rate and drives the
+// character agent (needs + utility AI + actions), posting a SimState to the
+// client each tick. No DOM, no Three.js.
+import { CharacterAgent } from '../../sim/agent.ts';
+import type { AgentWorld } from '../../sim/agent.ts';
+import { SimClock, GAME_SECONDS_PER_TICK, type Speed } from '../../sim/clock.ts';
+import { createHome } from '../../sim/home.ts';
 import { createTestMap } from '../../sim/map.ts';
+import { NEED_START } from '../../sim/needs.ts';
 import { computeState } from '../../sim/state.ts';
-import { walkTo } from '../../sim/walker.ts';
-import type { Walker, WalkerSnapshot } from '../../sim/walker.ts';
+import type { ActionState } from '../../sim/state.ts';
+import type { WalkerSnapshot } from '../../sim/walker.ts';
 
 const map = createTestMap();
+const home = createHome();
 const clock = new SimClock({ startMinutes: 7 * 60 });
 
-// Start standing on the west end of the north sidewalk.
-const START: WalkerSnapshot = { x: -80, z: -5, heading: 0, moving: false };
-let body: WalkerSnapshot = START;
-let walker: Walker | null = null;
+// Start just inside the front door, facing north into the room.
+let body: WalkerSnapshot = { x: -45, z: -13, heading: Math.PI, moving: false };
+const agent = new CharacterAgent({ ...NEED_START }, { x: body.x, z: body.z });
+
+// Scratch objects so a tick allocates nothing in the hot path.
+const world: AgentWorld = { registry: home.registry, graph: map.graph, clock: clock.state };
+let actionState: ActionState | null = null;
 
 let lastTime = performance.now();
 let tick = 0;
 
 function post(): void {
-  postMessage(computeState(clock, tick, body));
+  postMessage(computeState(clock, tick, body, actionState));
 }
 
 function step(): void {
@@ -29,22 +37,34 @@ function step(): void {
 
   const ticksRun = clock.advance(dt);
   if (ticksRun > 0) {
-    // Advance the body once per fixed tick so its speed matches game time.
-    for (let i = 0; i < ticksRun; i += 1) walker?.tick(clock.speed);
-    if (walker) body = walker.snapshot;
+    // One fixed tick is GAME_SECONDS_PER_TICK * speed game seconds.
+    const gameMinutes = (GAME_SECONDS_PER_TICK * clock.speed) / 60;
+    world.clock = clock.state;
+    for (let i = 0; i < ticksRun; i += 1) {
+      agent.tick(gameMinutes, world);
+    }
+    const walking = agent.current?.bodySnapshot;
+    if (walking) {
+      body = walking;
+    } else {
+      // Standing still: keep the last heading so the body does not snap to face
+      // north when a walk finishes.
+      const pos = agent.position;
+      body = { x: pos.x, z: pos.z, heading: body.heading, moving: false };
+    }
+    const current = agent.current;
+    actionState = current
+      ? {
+          kind: current.kind,
+          ...(current.targetId === undefined ? {} : { targetId: current.targetId }),
+        }
+      : null;
     tick += ticksRun;
     post();
   }
 
   // Poll at ~60 Hz so we catch each sim tick promptly.
   setTimeout(step, 16);
-}
-
-// Route to a clicked target node. Replaces any current route, starting from
-// where the body stands now, so repeated clicks reroute without a snap.
-function walkToNode(targetId: string): void {
-  walker = walkTo(map.graph, body.x, body.z, targetId) ?? walker;
-  post();
 }
 
 post();
@@ -58,7 +78,9 @@ self.addEventListener('message', (event: MessageEvent<ClientMessage>) => {
   const data = event.data;
   if (!data || typeof data !== 'object') return;
   if ('walkTo' in data) {
-    if (typeof data.walkTo === 'string') walkToNode(data.walkTo);
+    // A click becomes a queued `go_to`; the agent runs it after its current
+    // action, so a click never cancels what the character is doing.
+    if (typeof data.walkTo === 'string') agent.queue.enqueue({ kind: 'go_to', targetId: data.walkTo });
     return;
   }
   if ('speed' in data) {

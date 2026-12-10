@@ -18,6 +18,7 @@ import { DEFAULT_REACH, distanceToObject } from './smart-objects.ts';
 import type { Offer, SmartObjectRegistry } from './smart-objects.ts';
 import type { Path } from './pathfinding.ts';
 import { Walker, walkTo } from './walker.ts';
+import type { WalkerSnapshot } from './walker.ts';
 
 /** The fixed action list the LLM may choose from (never any other). */
 export const ACTION_KINDS = [
@@ -131,6 +132,11 @@ export class ActiveAction {
     if (!this.walker) return null;
     const s = this.walker.snapshot;
     return { x: s.x, z: s.z };
+  }
+
+  /** Full body pose while a travel action runs (renderer heading/motion). */
+  get bodySnapshot(): WalkerSnapshot | null {
+    return this.walker ? this.walker.snapshot : null;
   }
 
   start(): void {

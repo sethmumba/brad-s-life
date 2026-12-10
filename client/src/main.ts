@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createCameraRig } from './camera.ts';
 import { createCharacter } from './character.ts';
+import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
 import { createHomeMesh } from './house.ts';
 import { createHud } from './hud.ts';
@@ -8,6 +9,7 @@ import { createStatsOverlay } from './stats.ts';
 import { createTown } from './town.ts';
 import { createHome } from '../../sim/home.ts';
 import { createTestMap } from '../../sim/map.ts';
+import type { ActionKind } from '../../sim/actions.ts';
 import type { SimState } from '../../sim/state.ts';
 
 const app = document.querySelector<HTMLDivElement>('#app');
@@ -72,6 +74,57 @@ scene.add(character.group);
 (globalThis as { __character?: THREE.Group }).__character = character.group;
 
 const rig = createCameraRig(camera, character.group, renderer.domElement);
+
+// ---- Action pose + label ----
+// Visuals are skins over sim data: the sim posts the action kind and target id,
+// the client only decides how to draw it. Cheap stand-in poses for Step 3.6.
+const ACTION_LABELS: Record<ActionKind, string> = {
+  go_to: 'walking',
+  drive_to: 'driving',
+  eat: 'eating',
+  sleep: 'sleeping',
+  shower: 'showering',
+  use_toilet: 'toilet',
+  relax: 'relaxing',
+  work: 'working',
+  buy: 'shopping',
+  talk_to: 'talking',
+  wait: 'waiting',
+};
+const ACTION_POSES: Partial<Record<ActionKind, CharacterPose>> = {
+  sleep: 'lie',
+  relax: 'sit',
+  eat: 'eat',
+  work: 'sit',
+};
+// Target ids read "bed_home", "fridge_home": the first token names the thing.
+function targetName(targetId: string | undefined): string {
+  return targetId ? (targetId.split('_')[0] ?? '') : '';
+}
+
+let labelFor = '';
+let poseNow: CharacterPose = 'stand';
+
+function applyAction(state: SimState): void {
+  const action = state.action;
+  const name = targetName(action?.targetId);
+  const verb = action ? ACTION_LABELS[action.kind] : '';
+  // "walking to bed", "eating" — the target only adds meaning when travelling.
+  const text =
+    action && name && action.kind === 'go_to'
+      ? `${verb} to ${name}`
+      : action
+        ? verb
+        : '';
+  poseNow = (action && ACTION_POSES[action.kind]) || 'stand';
+
+  // The label repaints only when the text changes.
+  if (text !== labelFor) {
+    labelFor = text;
+    character.setActionLabel(text);
+  }
+}
+// ---------------------------
 
 // ---- Click to move ----
 // A click (pointer down + up with little movement, so camera drags do not move
@@ -196,10 +249,13 @@ function applyState(state: SimState): void {
   prevState = currState ?? state;
   currState = state;
   stateReceivedAt = performance.now();
+  // Debug handle (same pattern as __cam) so a headless check can read the sim.
+  (globalThis as { __state?: SimState }).__state = state;
 }
 
 worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   applyState(event.data);
+  applyAction(event.data);
   hud.update(event.data);
 });
 
@@ -265,7 +321,7 @@ renderer.setAnimationLoop((nowMs) => {
   lastX = pos.x;
   lastZ = pos.z;
   hasLast = true;
-  character.update(dt, currState?.character.moving ?? false, moved);
+  character.update(dt, currState?.character.moving ?? false, moved, poseNow);
 
   if (currState) {
     applyDayNight(currState.totalSeconds % DAY_SECONDS);

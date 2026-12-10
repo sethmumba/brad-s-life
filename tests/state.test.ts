@@ -48,4 +48,11 @@ describe('computeState', () => {
     expect(s.weekday).toBe(winter.state.weekday);
     expect(s.season).toBe('winter');
   });
+
+  it('carries the current action and defaults it to null', () => {
+    const clock = new SimClock({ startMinutes: 0 });
+    expect(computeState(clock, 0, still).action).toBeNull();
+    const state = computeState(clock, 0, still, { kind: 'eat', targetId: 'fridge_home' });
+    expect(state.action).toEqual({ kind: 'eat', targetId: 'fridge_home' });
+  });
 });

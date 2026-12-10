@@ -846,6 +846,64 @@ Step 3.6.
 **Next:** Step 3.6 — visual actions (walk to the fridge, eat, lie down, action
 text above the character).
 
+---
+
+## Step 3.6 — Visual actions
+
+**Done:**
+
+- `client/src/worker.ts` — the worker now runs the real `CharacterAgent` (needs
+  + utility AI + actions) instead of the hard-coded walk. One fixed tick is
+  `GAME_SECONDS_PER_TICK * speed` game seconds, so actions and needs track the
+  clock at every speed. A click enqueues `{ kind: 'go_to', targetId }` on the
+  agent's queue, so it never cancels what the character is doing. The body
+  snapshot keeps the last heading when a walk finishes, so there is no snap.
+- `sim/state.ts` — `SimState` gained `action: { kind, targetId? } | null` and
+  `computeState` takes it as an optional 4th argument (defaults to null, so the
+  existing tests are unchanged).
+- `sim/actions.ts` — `ActiveAction.bodySnapshot` exposes the walker snapshot
+  (heading + moving) for travel actions, so the renderer gets heading too.
+- `client/src/character.ts` — pose system: `stand` / `sit` / `lie` / `eat`
+  transforms, damped so they ease in instead of snapping. Walking bob/lean stays
+  on top of the pose. Action label: **one fixed-size canvas (512×64) + one
+  sprite**, repainted only when the text changes; fixed size matters because
+  resizing a canvas after its texture upload leaves the GPU copy at the old size
+  (that bug showed the previous action's text). Skipped headless (no `document`),
+  so the unit tests still import the module in Node.
+- `client/src/main.ts` — maps action kind → pose and label text. `go_to` reads
+  "walking to <target>", other actions read their verb ("eating", "sleeping",
+  "relaxing"…). Idle hides the label. The label repaint happens on state
+  messages, not in the frame loop.
+- `client/src/hint.ts` — the CLICK line now says "queue a walk".
+- Tests: `tests/character.test.ts` +3 (lie/stand ease, sit lower than stand,
+  label is a no-op headless); `tests/state.test.ts` +1 (action carried, null
+  default). 136 tests total.
+
+**Verify:**
+
+- `npm test` → 15 files, 136 tests passed.
+- `npm run lint` → no issues.
+- `npm run build` → clean (only the pre-existing Three chunk-size note).
+- `grep -rn three sim/` → no matches (only the word "three" in comments).
+- Headless Chrome + CDP, one game day at 20×: actions ran
+  `go_to:fridge_home → eat:fridge_home → relax:sofa_home → go_to:shower_home →
+  shower → sleep:bed_home`, matching the headless sim. Sample poses: eating
+  `bodyY 0.86, rotX +0.25`; sleeping `bodyY 0.33, rotX −1.56` (lying flat).
+- Label: `userData.text` tracked the action (`"eating"`, `"sleeping"`), sprite
+  visible, and a frozen-frame screenshot at 10:19 reads **"eating"** above the
+  character beside the fridge. Idle hides it.
+- Render cost with the agent + label: `calls 12`, `tris 532` (was 11/530), so
+  the label costs one sprite draw call.
+
+**Known issues:** still no toilet object, so the bladder drive has no target and
+drains over a day (Phase 4). The walk to furniture is a straight leg through the
+wall (location graph/entrances are Step 4.1) — the character visibly walks
+through the west wall to reach the bed. Poses are coarse capsule stand-ins (real
+animation is Step 11.3). Click-to-move now queues behind the current action, so
+a click while the character is eating does nothing until it finishes.
+
+**Next:** Step 3.7 — needs bars panel and life log.
+
 
 
 

@@ -4,7 +4,15 @@
 // client interpolates between the last two states for smooth 60 fps rendering.
 
 import type { Season, SimClock } from './clock.ts';
+import type { ActionKind } from './actions.ts';
 import type { WalkerSnapshot } from './walker.ts';
+
+/** What the character is doing right now, for the renderer (Step 3.6). */
+export interface ActionState {
+  kind: ActionKind;
+  /** Graph node, smart object or person the action targets. */
+  targetId?: string;
+}
 
 export interface CharacterState {
   x: number;
@@ -25,14 +33,17 @@ export interface SimState {
   season: Season;
   speed: number;
   character: CharacterState;
+  /** Null when the character is idle with nothing worth doing. */
+  action: ActionState | null;
 }
 
-// The character's body comes from the Walker (which walked an A* path). The
-// clock supplies time and the speed the body already advanced at.
+// The character's body comes from the Walker (which walked an A* path) or the
+// agent's current position. The clock supplies time and speed.
 export function computeState(
   clock: SimClock,
   tick: number,
   body: WalkerSnapshot,
+  action: ActionState | null = null,
 ): SimState {
   const s = clock.state;
   return {
@@ -51,5 +62,6 @@ export function computeState(
       heading: body.heading,
       moving: body.moving,
     },
+    action,
   };
 }
