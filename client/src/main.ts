@@ -3,16 +3,15 @@ import { createCameraRig } from './camera.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
-import { createHomeMesh } from './house.ts';
+import { createBuildingMesh } from './house.ts';
 import { createHud } from './hud.ts';
 import { createLifeLog } from './life-log.ts';
 import { createNeedsPanel } from './needs-panel.ts';
 import { createStatsOverlay } from './stats.ts';
 import { createTown } from './town.ts';
-import { createHome } from '../../sim/home.ts';
-import { createTestMap } from '../../sim/map.ts';
 import type { ActionKind } from '../../sim/actions.ts';
 import type { SimState } from '../../sim/state.ts';
+import { createWorld } from '../../sim/world.ts';
 
 const app = document.querySelector<HTMLDivElement>('#app');
 if (!app) throw new Error('#app not found');
@@ -34,21 +33,26 @@ const ground = new THREE.Mesh(groundGeometry, groundMaterial);
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
 
+// The whole world (map + buildings) built once from headless sim data, so the
+// client draws exactly what the sim reasons about.
+const world = createWorld();
+
 // Tiny test map: roads, sidewalks, crossings, plus a graph debug toggle (G).
-const map = createTestMap();
+const map = world.map;
 const town = createTown(map);
 scene.add(town.group);
 (globalThis as { __town?: typeof town }).__town = town;
 
-// The character's house, rendered from the same headless data the sim uses to
-// register its furniture as smart objects.
-const home = createHome();
-const homeMesh = createHomeMesh(home);
+// The character's house and workplace, rendered from the same headless box data
+// the sim uses to register their furniture as smart objects.
+const homeMesh = createBuildingMesh(world.home.boxes);
 scene.add(homeMesh.group);
-(globalThis as { __home?: { home: typeof home; mesh: typeof homeMesh } }).__home = {
-  home,
-  mesh: homeMesh,
-};
+const officeMesh = createBuildingMesh(world.office.boxes);
+scene.add(officeMesh.group);
+(globalThis as { __home?: { home: typeof world.home; mesh: typeof homeMesh } }).__home =
+  { home: world.home, mesh: homeMesh };
+(globalThis as { __office?: { office: typeof world.office; mesh: typeof officeMesh } }).__office =
+  { office: world.office, mesh: officeMesh };
 
 // The HemisphereLight is created once and held by reference, so the frame loop
 // never searches the scene or allocates to find it.

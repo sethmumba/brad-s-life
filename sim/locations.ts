@@ -3,11 +3,11 @@
 // snapped to a real pedestrian graph node, so a walk can start from a door.
 
 import type { Graph } from './graph.ts';
-import { ALWAYS_OPEN, LocationRegistry } from './location.ts';
+import { ALWAYS_OPEN, LocationRegistry, weekdayHours } from './location.ts';
 import type { Location } from './location.ts';
 import { HOME_ID, createHome } from './home.ts';
-
-export const HOME_ROLE = 'home';
+import { OFFICE_ID, createOffice } from './office.ts';
+import { WORK_END_HOUR, WORK_START_HOUR } from './job.ts';
 
 /**
  * The home location: always open (it is the character's own house), one front
@@ -30,9 +30,32 @@ export function createHomeLocation(graph: Graph): Location {
   };
 }
 
-/** Every location in the town so far, with the home snapped to the map. */
+/**
+ * Brightwater Logistics office: open for work Monday–Friday, closed at weekends.
+ * The hours mirror the paid window in `job.ts`, so "open" and "paid" agree.
+ */
+export function createOfficeLocation(graph: Graph): Location {
+  const office = createOffice();
+  const { door } = office.footprint;
+  const node = graph.nearest(door.x, door.z);
+  return {
+    id: OFFICE_ID,
+    name: 'Brightwater Logistics',
+    type: 'office',
+    district: 'industrial',
+    openingHours: weekdayHours([WORK_START_HOUR * 60, WORK_END_HOUR * 60]),
+    roles: ['office_worker'],
+    entrances: [
+      { id: 'front_door', x: door.x, z: door.z, nodeId: node ? node.id : '' },
+    ],
+    smartObjectIds: office.registry.all().map((object) => object.id),
+  };
+}
+
+/** Every location in the town so far, with entrances snapped to the map. */
 export function createTownLocations(graph: Graph): LocationRegistry {
   const locations = new LocationRegistry();
   locations.add(createHomeLocation(graph));
+  locations.add(createOfficeLocation(graph));
   return locations;
 }

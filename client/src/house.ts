@@ -1,20 +1,20 @@
-// Renders the main character's house from its headless box data (sim/home.ts).
-// Instanced per colour so the whole house is a handful of draw calls. Three.js
+// Renders a building from its headless box data (sim/home.ts, sim/office.ts).
+// Instanced per colour so a whole building is a handful of draw calls. Three.js
 // lives only in /client.
 import * as THREE from 'three';
-import type { Home, HouseBox } from '../../sim/home.ts';
+import type { HouseBox } from '../../sim/home.ts';
 
-export interface HomeMesh {
+export interface BuildingMesh {
   group: THREE.Group;
 }
 
-export function createHomeMesh(home: Home): HomeMesh {
+export function createBuildingMesh(boxes: readonly HouseBox[]): BuildingMesh {
   const group = new THREE.Group();
 
   // Bucket boxes by colour: one InstancedMesh per colour keeps draw calls low
   // without needing a material per box (CLAUDE.md §5).
   const byColour = new Map<number, HouseBox[]>();
-  for (const b of home.boxes) {
+  for (const b of boxes) {
     const list = byColour.get(b.colour);
     if (list) list.push(b);
     else byColour.set(b.colour, [b]);

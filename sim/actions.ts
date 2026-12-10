@@ -134,6 +134,12 @@ export class ActiveAction {
     return { x: s.x, z: s.z };
   }
 
+  /** Game minutes left before an object/timed action finishes (0 for travel). */
+  get remainingMinutes(): number {
+    if (this.walker || this.duration === 0) return 0;
+    return Math.max(0, this.duration - this.progress);
+  }
+
   /** Full body pose while a travel action runs (renderer heading/motion). */
   get bodySnapshot(): WalkerSnapshot | null {
     return this.walker ? this.walker.snapshot : null;

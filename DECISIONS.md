@@ -121,6 +121,27 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **One `InstancedMesh` per colour** — the house is 7 draw calls and adds no new
   material per box (keeps the under-15-material budget achievable).
 
+## Step 4.2
+
+- **Pay window in `sim/job.ts`, not the location** — the paid window
+  (Mon–Fri 09:00–17:00) and `PAY_PER_GAME_HOUR` live beside the pay maths so
+  Step 4.5's bills can reuse the same constants; the office location's opening
+  hours are built from those constants, so "open" and "paid" can never diverge.
+- **`work` scores off the money need, no new drive** — the utility AI already
+  had a `work` drive on `money`; Step 4.2 only gave it a desk object to target.
+- **Office is data in `sim/office.ts`, rendered by the shared box builder** —
+  `client/src/house.ts` became `createBuildingMesh(boxes)` so home and office
+  share one instancing path; furniture boxes stay in `/sim`.
+- **One flat smart-object registry in `sim/world.ts`** — the home and office
+  each own a registry; `createWorld()` merges them into one for the brain, so
+  offer lookup spans the whole world while locations keep per-building object
+  lists.
+- **Door-first routing for far objects** — when the chosen object is in a
+  building more than 20 m away, the agent walks to that building's door node
+  first, then approaches the object; the door is refused when it snapped to a
+  node more than 15 m away (possible on the tiny test map) so a wrong-node
+  detour never beats walking straight.
+
 
 
 

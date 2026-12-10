@@ -11,9 +11,11 @@ import type { ActionContext, ActiveAction, ActionKind, ActionRequest } from './a
 import type { ClockState } from './clock.ts';
 import { ActionQueue } from './action-queue.ts';
 import type { Graph } from './graph.ts';
-import { advanceNeeds } from './needs.ts';
+import { payForWork } from './job.ts';
+import { advanceNeeds, applyNeedEffects } from './needs.ts';
 import type { Needs } from './needs.ts';
 import type { SmartObjectRegistry } from './smart-objects.ts';
+import type { LocationRegistry } from './location.ts';
 import { chooseAction } from './utility.ts';
 import type { UtilityContext } from './utility.ts';
 
@@ -21,7 +23,14 @@ export interface AgentWorld {
   registry: SmartObjectRegistry;
   graph: Graph;
   clock: ClockState;
+  /** Optional: lets the agent route to a building's door before going inside. */
+  locations?: LocationRegistry;
 }
+
+/** Beyond this many metres, walking to an object first heads for its building door. */
+const ENTRANCE_ROUTE_DISTANCE = 20;
+/** The door node must be this close to the door, or the map is too coarse to use it. */
+const ENTRANCE_NODE_MAX_GAP = 15;
 
 /** One action start, with the game time it happened at (for the life log). */
 export interface ActionRecord {
@@ -63,7 +72,17 @@ export class CharacterAgent {
     advanceNeeds(this.needs, gameMinutes / 60);
 
     if (this.currentAction) {
+      const kind = this.currentAction.kind;
+      // Pay for only the part of this tick actually spent working.
+      const workedMinutes =
+        kind === 'work'
+          ? Math.min(gameMinutes, this.currentAction.remainingMinutes)
+          : 0;
       this.currentAction.update(gameMinutes);
+      if (workedMinutes > 0) {
+        const pay = payForWork(world.clock, workedMinutes);
+        if (pay > 0) applyNeedEffects(this.needs, { money: pay });
+      }
       const pos = this.currentAction.position;
       if (pos) {
         this.bodyX = pos.x;
@@ -109,15 +128,57 @@ export class CharacterAgent {
       return;
     }
 
-    const approach = request.targetId
-      ? approachObjectAction(request.targetId, this.context(world))
-      : null;
+    // Too far from the object: walk to its building's door first (only for
+    // buildings far enough away that the detour is worth it), else approach the
+    // object directly. Either way the request is retried on arrival.
+    if (!request.targetId) {
+      this.pending = null;
+      return; // cannot run it at all; drop it
+    }
+    const doorNode = this.entranceNodeFor(request.targetId, world);
+    if (doorNode) {
+      const walk = beginAction(
+        { kind: 'go_to', targetId: doorNode },
+        this.context(world),
+      );
+      if (walk) {
+        this.pending = request;
+        this.begin(walk, world);
+        return;
+      }
+    }
+    const approach = approachObjectAction(request.targetId, this.context(world));
     if (approach) {
       this.pending = request; // retry once we stand at the object
       this.begin(approach, world);
       return;
     }
     this.pending = null; // cannot run it at all; drop it
+  }
+
+  /**
+   * The pedestrian-graph node of the door of the building an object sits in,
+   * when the body is far enough away that routing through the door pays off.
+   */
+  private entranceNodeFor(targetId: string, world: AgentWorld): string | null {
+    const object = world.registry.get(targetId);
+    const locations = world.locations;
+    if (!object || !locations) return null;
+    const location = locations.get(object.location);
+    const entrance = location?.entrances[0];
+    if (!entrance || !world.graph.hasNode(entrance.nodeId)) return null;
+    // Already standing on the door node: the approach leg is the next step, or
+    // routing here again would start a zero-length walk and loop.
+    const node = world.graph.getNode(entrance.nodeId);
+    if (Math.hypot(node.x - this.bodyX, node.z - this.bodyZ) < 0.5) return null;
+    // A sparse test map can snap a door to a node far away; a detour through it
+    // would be worse than walking straight at the object.
+    const doorToNode = Math.hypot(node.x - entrance.x, node.z - entrance.z);
+    if (doorToNode > ENTRANCE_NODE_MAX_GAP) return null;
+    const farEnough =
+      Math.hypot(entrance.x - this.bodyX, entrance.z - this.bodyZ) >
+        ENTRANCE_ROUTE_DISTANCE;
+    return farEnough ? entrance.nodeId : null;
   }
 
   private begin(action: ActiveAction, world: AgentWorld): void {

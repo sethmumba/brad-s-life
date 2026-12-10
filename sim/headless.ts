@@ -2,12 +2,10 @@
 // renderer, for smoke checks and the "one lived day" proof (step 3.5).
 import { CharacterAgent } from './agent.ts';
 import { SimClock, WEEKDAYS } from './clock.ts';
-import { createHome } from './home.ts';
-import { createTestMap } from './map.ts';
 import { NEED_START } from './needs.ts';
+import { createWorld } from './world.ts';
 
-const map = createTestMap();
-const home = createHome();
+const world = createWorld();
 const clock = new SimClock({ startMinutes: 7 * 60 });
 const needs = { ...NEED_START, hunger: 30, energy: 10 };
 // Start in the house, but out of reach of any furniture.
@@ -23,7 +21,12 @@ const ticksPerDay = SECONDS_PER_DAY / GAME_SECONDS_PER_TICK;
 
 for (let i = 0; i < ticksPerDay; i += 1) {
   clock.tick();
-  agent.tick(minutesPerTick, { registry: home.registry, graph: map.graph, clock: clock.state });
+  agent.tick(minutesPerTick, {
+    registry: world.registry,
+    graph: world.graph,
+    clock: clock.state,
+    locations: world.locations,
+  });
 }
 
 for (const record of agent.history) {

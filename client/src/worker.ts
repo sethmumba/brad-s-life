@@ -4,15 +4,13 @@
 import { CharacterAgent } from '../../sim/agent.ts';
 import type { AgentWorld } from '../../sim/agent.ts';
 import { SimClock, GAME_SECONDS_PER_TICK, type Speed } from '../../sim/clock.ts';
-import { createHome } from '../../sim/home.ts';
-import { createTestMap } from '../../sim/map.ts';
 import { NEED_START } from '../../sim/needs.ts';
 import { computeState } from '../../sim/state.ts';
 import type { ActionState } from '../../sim/state.ts';
 import type { WalkerSnapshot } from '../../sim/walker.ts';
+import { createWorld } from '../../sim/world.ts';
 
-const map = createTestMap();
-const home = createHome();
+const world0 = createWorld();
 const clock = new SimClock({ startMinutes: 7 * 60 });
 
 // Start just inside the front door, facing north into the room.
@@ -20,7 +18,12 @@ let body: WalkerSnapshot = { x: -45, z: -13, heading: Math.PI, moving: false };
 const agent = new CharacterAgent({ ...NEED_START }, { x: body.x, z: body.z });
 
 // Scratch objects so a tick allocates nothing in the hot path.
-const world: AgentWorld = { registry: home.registry, graph: map.graph, clock: clock.state };
+const world: AgentWorld = {
+  registry: world0.registry,
+  graph: world0.graph,
+  clock: clock.state,
+  locations: world0.locations,
+};
 let actionState: ActionState | null = null;
 
 let lastTime = performance.now();

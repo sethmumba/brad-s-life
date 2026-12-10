@@ -22,6 +22,9 @@ coverage
 notifications.log
 *.log
 
+# local step screenshots
+shots/
+
 # editor / OS
 .DS_Store
 Thumbs.db

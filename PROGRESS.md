@@ -992,6 +992,73 @@ summary. No toilet object yet, so `bladder` and `social` drain to 0 over a day
 places arrive in Steps 4.2/4.3 and the utility AI/schedule does not consult
 opening hours yet (Step 4.4). `capacity` is stored but not enforced.
 
+---
+
+## Step 4.2 — Workplace
+
+**Done:**
+
+- `sim/office.ts` — Brightwater Logistics office as **data**: a 10×8 m box
+  building at x 10..20, z −19..−11 (north of the main street, clear of every
+  road and sidewalk node), floor, five wall boxes with the south wall split
+  around a door, and three smart objects: `desk_office` (offers `work`,
+  `study`, 120 game min), `coffee_office` (`drink`, `rest`) and
+  `meeting_office` (`social`).
+- `sim/job.ts` — the paid window: `isPaidTime(clock)` (Mon–Fri, 09:00 ≤ hour <
+  17:00) and `payForWork(clock, minutes)` with `PAY_PER_GAME_HOUR = 2.5` money
+  (financial-security points) per game hour. Pure, headless, no clock mutation.
+- `sim/agent.ts` — pays on the `work` action each tick for **only the part of
+  the tick actually spent working** (`ActiveAction.remainingMinutes`), so the
+  last partial tick does not over-credit. Added **door-first routing**: an
+  object chosen in a building more than 20 m away is reached by walking to the
+  building's door node first, then approaching the object; the door is refused
+  when it snapped to a node more than 15 m away, so the tiny test map's sparse
+  nodes never make a wrong-node detour beat walking straight.
+- `sim/actions.ts` — `ActiveAction.remainingMinutes` (game minutes left on an
+  object/timed action; 0 for travel).
+- `sim/locations.ts` — the office is now a location (weekday 09:00–17:00 hours
+  built from the `job.ts` constants, role `office_worker`, door snapped to the
+  nearest node) alongside the home.
+- `sim/world.ts` — `createWorld()` builds the map, home, office, one **merged**
+  flat smart-object registry for the brain, and the location registry. Worker,
+  headless run and tests all build the world the same way.
+- `client/src/house.ts` — `createHomeMesh` became `createBuildingMesh(boxes)`;
+  the client renders the office with the same instancing path. `main.ts` builds
+  `createWorld()`, adds the office mesh, `__office` debug handle.
+- `client/src/worker.ts` — uses `createWorld()` and passes `locations` to the
+  agent, so door-first routing runs in the live app.
+- `tests/office.test.ts` (6) — box inventory, desk/coffee/meeting offers, every
+  object inside the footprint, full-height walls, a clear door gap, no overlap
+  with roads/nodes, reproducible.
+- `tests/job.test.ts` (3) — paid window edges (09:00 in, 17:00 out, weekends
+  and evenings off), full/partial-hour pay, zero off-window and for bad
+  durations.
+- `tests/office-work.test.ts` (3) — a rested Monday 09:30 agent walks to the
+  desk and money rises; the same desk work on a Saturday earns nothing;
+  deterministic across two runs.
+
+**Verify:**
+
+- `npm test` → 21 files, 169 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three
+  chunk-size note only). `npm run sim:headless` → a lived day that now includes
+  office hours.
+- Headless Chrome + CDP (`scripts/check-office.mjs`, dev on :5174): at 20× the
+  character walked into the office, sat at the desk (`work desk_office` at
+  09:47) and money rose 40 → 48.9 over the work stretch. Screenshot from above
+  shows the office interior with the desk, coffee machine and meeting table, the
+  character at the desk and the label "working"; stats `calls 11–12`,
+  `tris ~520`.
+
+**Known issues:** the office has no roof (same as the home — Step 11.1) and no
+interior entrance graph, so the walk from door to desk is a straight leg through
+the wall (real indoor nodes are a later step). `work`'s `stress +5` effect and
+the coffee/meeting objects exist but the utility AI does not yet score
+`drink`/`rest`/`social` at the office. Money is still the 0..100 security
+scale; real salary/rent numbers are Step 4.5. `scripts/check-office.mjs` and
+`scripts/screenshot.mjs` are manual dev tools (not in the test suite); `shots/`
+is git-ignored.
+
 
 
 
