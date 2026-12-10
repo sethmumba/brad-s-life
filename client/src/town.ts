@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import type { Graph } from '../../sim/graph.ts';
 import type { TownMap } from '../../sim/map.ts';
 import { CROSSING_WIDTH, SIDEWALK_WIDTH } from '../../sim/map.ts';
+import { materialFor } from './palette.ts';
 
 const ROAD_Y = 0.01;
 const WALK_Y = 0.02;
@@ -80,16 +81,6 @@ function walkSegments(graph: Graph): Segment[] {
 
 // Unit box; per-instance scale/rotation/translation place each segment flat.
 const unitBox = new THREE.BoxGeometry(1, 0.1, 1);
-const flatMaterial = new Map<number, THREE.MeshLambertMaterial>();
-
-function materialFor(colour: number): THREE.MeshLambertMaterial {
-  let mat = flatMaterial.get(colour);
-  if (!mat) {
-    mat = new THREE.MeshLambertMaterial({ color: colour });
-    flatMaterial.set(colour, mat);
-  }
-  return mat;
-}
 
 const scratchPos = new THREE.Vector3();
 const scratchQuat = new THREE.Quaternion();

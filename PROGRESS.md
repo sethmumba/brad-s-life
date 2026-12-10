@@ -1308,3 +1308,65 @@ clinic by boxes, instanced).
 
 
 
+## Step 4.7 — Mini town layout
+
+**Done:**
+
+- `sim/district.ts` — the first pass of the town from `world.md` §2.1, as box
+  data only (no Three.js, no DOM): four houses on the west residential row,
+  one terrace house on the cross street, the Corner Café, Main Street Bakery,
+  Brightwater Clinic and Brightwater Primary School. Each building is a
+  `DistrictBuilding` (`id`, `name`, `type`, `district`, footprint with a door
+  point, `boxes`), so a new building is one data entry, not new render code.
+  - Every building is built by one shared layout function: floor, four walls
+    with the door wall split around a 1.2 m gap, a door panel, a flat roof slab
+    with a 1 m overhang, street-facing glass panels, and a sign band over the
+    entrance on shops/cafés/clinic.
+  - Deterministic: a fixed spec table, no randomness, so two builds are equal.
+- `sim/world.ts` — `WorldData.district`, built by `createDistrict()`, exposed
+  next to the home/office/shop/park. The buildings have **no** locations or
+  smart objects yet (later steps), so behaviour is unchanged.
+- `client/src/palette.ts` — one town palette (10 colours) and
+  `materialFor(colour)`, which snaps any box colour to the nearest palette
+  entry and caches one `MeshLambertMaterial` per entry. The whole town (roads,
+  pavements, all buildings) now renders in **12 materials / 12 meshes**.
+- `client/src/house.ts` — uses the shared palette materials, the shared unit
+  box geometry, and scratch vectors (no per-box allocation at build time).
+- `client/src/main.ts` — the district is drawn with the existing
+  `createBuildingMesh(world.district.boxes)` (instanced per palette colour) and
+  exposed as `__district` for headless checks.
+- `scripts/check-town.mjs` — manual headless-browser check (not in the test
+  suite) reporting building count, box count, draw calls, triangles, materials
+  and a walk across the town.
+- `tests/district.test.ts` (7) — building types and districts, every building
+  has a floor/four walls/door/roof and a name, nothing overlaps a road, a
+  pedestrian node, the home, office, shop or park, or another district
+  building, every door sits on its footprint edge with a matching door panel,
+  every district door reaches the home door by A*, and home ↔ work ↔ shop ↔ park
+  are all walkable, plus reproducibility.
+
+**Verify:**
+
+- `npm test` → 31 files, 227 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (only the pre-existing
+  Three chunk-size note).
+- `grep -rn three sim/` → no matches (district data is headless).
+- Headless Chrome + CDP (`scripts/check-town.mjs`, dev on :5180): 9 buildings,
+  93 boxes, 10 instanced children, **12 materials**, `calls 19`, `tris 1,600`,
+  fps 48 (headless software GL). Walking to the far east node still moves the
+  character with the new buildings in the scene.
+- Screenshots from above and at street level: the residential row (cream/sage
+  walls, brown/slate roofs, blue windows) north of Main Street, the café,
+  bakery and school facing the cross/side streets, the clinic east of the park,
+  all sitting behind a sidewalk and clear of the roads.
+
+**Known issues:** these nine buildings are scenery only — they have no
+locations, entrances on the graph or smart objects (later steps). Shapes are
+one-box shells with flat roofs; roof shapes, gardens, fences and signs are
+Phase 14. The district boxes also cost draw calls only through the shared
+palette, so a bigger town will need chunk streaming (Step 12.2) rather than
+one flat list.
+
+**Next:** Phase 5 — Step 5.1, the road lane graph.
+
+---

@@ -17,6 +17,8 @@ import { createPark } from './park.ts';
 import type { Park } from './park.ts';
 import { createTownLocations } from './locations.ts';
 import type { LocationRegistry } from './location.ts';
+import { createDistrict } from './district.ts';
+import type { District } from './district.ts';
 import { SmartObjectRegistry } from './smart-objects.ts';
 
 export interface WorldData {
@@ -26,6 +28,8 @@ export interface WorldData {
   office: Office;
   shop: Shop;
   park: Park;
+  /** Houses, shops, school and clinic that round out the town (step 4.7). */
+  district: District;
   /** Every smart object in the world, one flat registry for the brain. */
   registry: SmartObjectRegistry;
   locations: LocationRegistry;
@@ -45,6 +49,7 @@ export function createWorld(): WorldData {
   const office = createOffice();
   const shop = createShop();
   const park = createPark();
+  const district = createDistrict();
   return {
     map,
     graph: map.graph,
@@ -52,6 +57,7 @@ export function createWorld(): WorldData {
     office,
     shop,
     park,
+    district,
     registry: mergeObjects(home.registry, office.registry, shop.registry, park.registry),
     locations: createTownLocations(map.graph),
   };

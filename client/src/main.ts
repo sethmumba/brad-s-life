@@ -67,6 +67,15 @@ scene.add(parkMesh.group);
 (globalThis as { __park?: { park: typeof world.park; mesh: typeof parkMesh } }).__park =
   { park: world.park, mesh: parkMesh };
 
+// The rest of the town (houses, shops, school, clinic), drawn from the same box
+// data as everything else so a new building is one data entry, not new render
+// code. One instanced mesh per colour covers the whole district.
+const districtMesh = createBuildingMesh(world.district.boxes);
+scene.add(districtMesh.group);
+(globalThis as {
+  __district?: { district: typeof world.district; mesh: typeof districtMesh };
+}).__district = { district: world.district, mesh: districtMesh };
+
 // The HemisphereLight is created once and held by reference, so the frame loop
 // never searches the scene or allocates to find it.
 const hemi = new THREE.HemisphereLight(0xbfd9ee, 0x46603a, 0.9);
