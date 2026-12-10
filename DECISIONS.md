@@ -193,6 +193,27 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **Broke stress scales with the shortfall** — a wallet of ¤0 hurts more than
   one at ¤70, so the consequence has a slope instead of a cliff.
 
+## Step 4.6
+
+- **The park is data like every other building** — boxes plus a smart-object
+  registry, rendered by the same `createBuildingMesh`, so replacing it with a
+  model later touches nothing in `/sim`.
+- **The "friend visit" is a bench that offers `social`** — there is no person
+  store until Phase 8; a bench sit already restores social and stress, and the
+  action list gains nothing that must be thrown away when people arrive.
+- **Every object is scored, not just the nearest** — a park bench 60 m away can
+  only win if its bonus is compared against the sofa's, and scoring the nearest
+  object alone made the outing impossible.
+- **A positive routine bonus is capped at the drive it doubles** — an uncapped
+  schedule bonus let a full character eat a second breakfast and shower for an
+  hour; capping keeps the routine a nudge.
+- **The outing reverses after it is done, rather than switching off** — a zero
+  bonus left the character idling on a bench until bedtime; a −1.5 penalty gives
+  the sofa the win and the character walks home.
+- **Walking home uses the door, not the nearest node** — home's nearest graph
+  node is on the street and the direct door leg is the shorter, more honest
+  walk.
+
 
 
 

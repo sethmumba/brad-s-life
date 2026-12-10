@@ -8,6 +8,7 @@ import type { Location } from './location.ts';
 import { HOME_ID, createHome } from './home.ts';
 import { OFFICE_ID, createOffice } from './office.ts';
 import { SHOP_ID, createShop } from './shop.ts';
+import { PARK_ID, createPark } from './park.ts';
 import { WORK_END_HOUR, WORK_START_HOUR } from './job.ts';
 
 /**
@@ -76,11 +77,31 @@ export function createShopLocation(graph: Graph): Location {
   };
 }
 
+/** The neighbourhood park, open all day every day. Benches inside offer rest. */
+export function createParkLocation(graph: Graph): Location {
+  const park = createPark();
+  const { door } = park.footprint;
+  const node = graph.nearest(door.x, door.z);
+  return {
+    id: PARK_ID,
+    name: 'Central Park',
+    type: 'park',
+    district: 'residential',
+    openingHours: ALWAYS_OPEN,
+    roles: [],
+    entrances: [
+      { id: 'west_gate', x: door.x, z: door.z, nodeId: node ? node.id : '' },
+    ],
+    smartObjectIds: park.registry.all().map((object) => object.id),
+  };
+}
+
 /** Every location in the town so far, with entrances snapped to the map. */
 export function createTownLocations(graph: Graph): LocationRegistry {
   const locations = new LocationRegistry();
   locations.add(createHomeLocation(graph));
   locations.add(createOfficeLocation(graph));
   locations.add(createShopLocation(graph));
+  locations.add(createParkLocation(graph));
   return locations;
 }

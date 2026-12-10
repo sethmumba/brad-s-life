@@ -61,6 +61,12 @@ scene.add(shopMesh.group);
 (globalThis as { __shop?: { shop: typeof world.shop; mesh: typeof shopMesh } }).__shop =
   { shop: world.shop, mesh: shopMesh };
 
+// The park, rendered from the same box data the sim registers its benches from.
+const parkMesh = createBuildingMesh(world.park.boxes);
+scene.add(parkMesh.group);
+(globalThis as { __park?: { park: typeof world.park; mesh: typeof parkMesh } }).__park =
+  { park: world.park, mesh: parkMesh };
+
 // The HemisphereLight is created once and held by reference, so the frame loop
 // never searches the scene or allocates to find it.
 const hemi = new THREE.HemisphereLight(0xbfd9ee, 0x46603a, 0.9);

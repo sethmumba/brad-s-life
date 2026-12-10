@@ -6,7 +6,7 @@
 // piece of furniture the agent first walks straight to it (beginApproach), then
 // retries the same request once it arrives.
 
-import { approachObjectAction, beginAction } from './actions.ts';
+import { approachObjectAction, beginAction, walkToPointAction } from './actions.ts';
 import type { ActionContext, ActiveAction, ActionKind, ActionRequest } from './actions.ts';
 import type { ClockState } from './clock.ts';
 import { ActionQueue } from './action-queue.ts';
@@ -172,6 +172,7 @@ export class CharacterAgent {
       this.pending ?? this.queue.shift() ?? chooseAction(this.utilityContext(world));
     if (!request) {
       this.pending = null;
+      this.headHome(world);
       return; // nothing worth doing yet
     }
 
@@ -233,6 +234,25 @@ export class CharacterAgent {
       Math.hypot(entrance.x - this.bodyX, entrance.z - this.bodyZ) >
         ENTRANCE_ROUTE_DISTANCE;
     return farEnough ? entrance.nodeId : null;
+  }
+
+  /**
+   * Nothing worth doing where the character stands. A character sitting on a
+   * park bench with every need met should not idle there until bedtime, so walk
+   * home first (Step 4.6); at home, idling is fine.
+   */
+  private headHome(world: AgentWorld): void {
+    const entrance = world.locations?.get('home_alex')?.entrances[0];
+    if (!entrance) return;
+    const atHome =
+      Math.hypot(entrance.x - this.bodyX, entrance.z - this.bodyZ) <=
+      ENTRANCE_ROUTE_DISTANCE;
+    if (atHome) return;
+    // Walk at the door itself, not a map node: home is close to the street, so
+    // the nearest node's walk can be shorter than the trip to the door.
+    const walk =
+      walkToPointAction(entrance.nodeId, entrance.x, entrance.z, this.context(world));
+    if (walk) this.begin(walk, world);
   }
 
   private begin(action: ActiveAction, world: AgentWorld): void {

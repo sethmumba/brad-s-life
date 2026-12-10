@@ -1237,5 +1237,74 @@ placeholder, rest).
 
 ---
 
+## Step 4.6 — Weekend behaviour
+
+**Done:**
+
+- `sim/park.ts` — `park_central`, a 24×18 m grass area south-east of the main
+  street (x 8..32, z 6..24), with a pond slab and **two benches** registered as
+  smart objects. Benches offer `relax`, `social` and `rest`, so the "friend
+  visit placeholder" is the character walking to the park and sitting down: a
+  40-minute relax that restores fun, social and stress. There is no person store
+  until Phase 8.
+- `sim/outing.ts` — the weekend scoring rules, kept small and testable:
+  - `outingBonus(clock, kind, location, fun)` — +1.5 for relaxing at the park on
+    Sat/Sun between 09:00 and 12:00 while fun is under 80; −1.5 for the park at
+    any other time (weekday, evening, or after the outing is done), which sends
+    the character **home** instead of camping on a bench.
+  - `ERRAND_BONUS` (0.9) — a weekend daytime grocery run while the pantry is at
+    `LOW_FOOD_STOCK` or below, so "shopping" happens at the weekend without
+    needing an empty pantry first.
+- `sim/utility.ts` — every object of a drive is now scored, not just the nearest
+  one, so a bonus can make a far bench worth the walk; a positive routine bonus
+  is capped at the drive it doubles (`min(bonus, needScore)`), so a full need
+  never wins on schedule alone. `scoreDrive` is exported for tests.
+- `sim/agent.ts` — when nothing scores, the character walks **home** if it is
+  more than 20 m from the door (`walkToPointAction`, a direct leg to the door
+  rather than a map node, because the nearest node can be a shorter walk than
+  the trip), then idles there.
+- `sim/schedule.ts` — `WEEKEND_SCHEDULE` morning block starts at 07:00 (was
+  08:00) so the weekend day is not one long gap with no preference.
+- `sim/locations.ts` — `createParkLocation` (always open, west gate snapped to
+  the nearest node), registered in `createTownLocations`; `sim/world.ts` exposes
+  `world.park` and merges its registry.
+- `client/src/main.ts` — park rendered from its box data with the shared
+  `createBuildingMesh`, debug handle `__park`, four buildings total.
+- Tests:
+  - `tests/park.test.ts` (5) — floor/pond/benches, offers and effects, clear of
+    the road, gate snaps to a node, reproducible.
+  - `tests/outing.test.ts` (5) — weekend daylight bonus only, other actions and
+    places unaffected, weekday/evening penalty, stop after enough fun, outside
+    hours.
+  - `tests/weekend.test.ts` (6) — one simulated Saturday and Sunday at 20×: park
+    visit happens, no park on Monday, no work at the weekend but work on Monday,
+    action mix differs, the day is deterministic, the park location is open.
+
+**Verify:**
+
+- `npm test` → 30 files, 220 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean.
+- Headless comparison (20×, same start): **Saturday** — breakfast, park
+  `relax bench_park` 09:56–11:43, then `buy till_supermarket` (grocery errand),
+  home, bed 18:00. **Monday** — shower, desk `work` 10:13–16:23, sofa `relax`,
+  bed 20:46. Different places, different time use, no work at the weekend.
+- Headless Chrome + CDP (`scripts/check-park.mjs`, dev on :5180): park renders
+  from its 4 boxes with 3 instanced children and both benches registered;
+  four buildings cost `calls 12`, `tris 532`, fps 48 in headless software GL.
+- Re-ran the earlier browser checks after the 4.6 changes: shop check still
+  buys at 13:40 and eats (stock 6), money check still pays at the desk
+  (¤300 → ¤455). No 4.3/4.4/4.5 regressions.
+
+**Known issues:** the park is a grass slab with a pond, no paths or props yet
+(Step 11.2). The "friend visit" is a bench sit, not a conversation, until Phase
+8 adds people. The outing is a fixed 09:00–12:00 window, not a plan the LLM can
+move. `assets/raw`/models untouched.
+
+**Next:** Step 4.7 — mini town layout (houses, shops, office, park, school,
+clinic by boxes, instanced).
+
+---
+
+
 
 

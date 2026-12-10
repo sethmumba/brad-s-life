@@ -235,6 +235,29 @@ export function approachObjectAction(
   });
 }
 
+/**
+ * A direct `go_to` to a point that has no graph node (a building door, a piece
+ * of furniture's approach spot), used when the map is too coarse to route.
+ */
+export function walkToPointAction(
+  targetId: string,
+  x: number,
+  z: number,
+  ctx: ActionContext,
+): ActiveAction | null {
+  const dist = Math.hypot(x - ctx.body.x, z - ctx.body.z);
+  if (dist < 0.5) return null; // already there; a zero-length walk would loop
+  const path: Path = { nodes: [{ id: targetId, x, z }], steps: [], cost: dist };
+  return new ActiveAction({
+    kind: 'go_to',
+    targetId,
+    needs: ctx.needs,
+    duration: 0,
+    effects: {},
+    walker: new Walker(path, { x: ctx.body.x, z: ctx.body.z }),
+  });
+}
+
 export function beginAction(
   request: ActionRequest,
   ctx: ActionContext,

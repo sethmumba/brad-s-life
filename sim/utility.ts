@@ -10,7 +10,9 @@
 import { offerFor } from './actions.ts';
 import type { ActionKind, ActionRequest } from './actions.ts';
 import type { ClockState } from './clock.ts';
+import { LOW_FOOD_STOCK } from './food.ts';
 import type { NeedKey, Needs } from './needs.ts';
+import { ERRAND_BONUS, outingBonus } from './outing.ts';
 import { scheduleBonus } from './schedule.ts';
 import type { Schedule } from './schedule.ts';
 import { distanceToObject } from './smart-objects.ts';
@@ -105,7 +107,12 @@ function nearestObject(
   return best;
 }
 
-function scoreDrive(
+/**
+ * The best-scoring object for one drive. Every object is scored, not just the
+ * nearest, because a bonus can make a far one worth the walk (the weekend park
+ * bench, Step 4.6). Ties keep insertion order.
+ */
+export function scoreDrive(
   kind: ActionKind,
   drive: Drive,
   ctx: UtilityContext,
@@ -114,17 +121,27 @@ function scoreDrive(
   if (!offer) return null;
   const objects = ctx.registry.byOffer(offer);
   if (objects.length === 0) return null;
-  const target = nearestObject(objects, ctx.body.x, ctx.body.z);
-  if (!target) return null;
-  const dist = distanceToObject(target, ctx.body.x, ctx.body.z);
-  const bonus =
-    timeBonus(kind, ctx.clock) +
-    (ctx.schedule ? scheduleBonus(ctx.schedule, kind, ctx.clock.hour) : 0);
-  const score =
-    urgency(ctx.needs[drive.need]) * drive.weight +
-    bonus -
-    dist * DISTANCE_PENALTY_PER_METRE;
-  return { request: { kind, targetId: target.id }, score };
+  const fallback = nearestObject(objects, ctx.body.x, ctx.body.z);
+  if (!fallback) return null;
+
+  const base = urgency(ctx.needs[drive.need]) * drive.weight + timeBonus(kind, ctx.clock);
+  const needScore = urgency(ctx.needs[drive.need]) * drive.weight;
+  let best: ScoredAction = {
+    request: { kind, targetId: fallback.id },
+    score: -Infinity,
+  };
+  for (const object of objects) {
+    const dist = distanceToObject(object, ctx.body.x, ctx.body.z);
+    // A routine nudge may double a drive that exists, never invent one: with a
+    // full need a preferred action must not win, or a full character eats a
+    // second breakfast just because the schedule says "breakfast".
+    let routine = ctx.schedule ? scheduleBonus(ctx.schedule, kind, ctx.clock.hour) : 0;
+    if (routine > 0) routine = Math.min(routine, needScore);
+    const bonus = routine + outingBonus(ctx.clock, kind, object.location, ctx.needs.fun);
+    const score = base + bonus - dist * DISTANCE_PENALTY_PER_METRE;
+    if (score > best.score) best = { request: { kind, targetId: object.id }, score };
+  }
+  return best;
 }
 
 /**
@@ -142,11 +159,24 @@ export function scoreActions(ctx: UtilityContext): ScoredAction[] {
     if (entry) scored.push(entry);
   }
 
-  if (emptyPantry && ctx.shopOpen) {
+  if (ctx.shopOpen && (emptyPantry || weekendErrand(ctx))) {
     const shop = scoreDrive('buy', { need: 'hunger', weight: 1.0 }, ctx);
-    if (shop) scored.push(shop);
+    if (shop) {
+      // An errand is a deliberate weekend trip, not a hunger emergency, so the
+      // hunger drive is added rather than replaced by it.
+      const bonus = emptyPantry ? 0 : ERRAND_BONUS;
+      scored.push({ request: shop.request, score: shop.score + bonus });
+    }
   }
   return scored;
+}
+
+/** A weekend daytime grocery run while the pantry is running low (Step 4.6). */
+function weekendErrand(ctx: UtilityContext): boolean {
+  const stock = ctx.foodStock;
+  if (stock === undefined || stock > LOW_FOOD_STOCK) return false;
+  const { weekday, hour } = ctx.clock;
+  return weekday >= 5 && hour >= 9 && hour < 18;
 }
 
 /**

@@ -41,11 +41,12 @@ export const WEEKDAY_SCHEDULE: Schedule = {
   ],
 };
 
-/** The default weekend: later start, daytime out and about, rest, early night. */
+/** The default weekend: same night as a weekday, a long slow morning, the
+ * middle of the day out (Step 4.6 adds the park), rest, early night. */
 export const WEEKEND_SCHEDULE: Schedule = {
   blocks: [
-    { startHour: 23, endHour: 32, label: 'night', prefer: ['sleep'], bonus: 0.6 },
-    { startHour: 8, endHour: 10, label: 'morning', prefer: ['shower', 'eat'], bonus: 0.25 },
+    { startHour: 23, endHour: 31, label: 'night', prefer: ['sleep'], bonus: 0.6 },
+    { startHour: 7, endHour: 10, label: 'morning', prefer: ['shower', 'eat'], bonus: 0.25 },
     { startHour: 12, endHour: 14, label: 'lunch', prefer: ['eat'], bonus: 0.2 },
     { startHour: 15, endHour: 19, label: 'afternoon', prefer: ['relax'], bonus: 0.2 },
     { startHour: 19, endHour: 23, label: 'evening', prefer: ['relax'], bonus: 0.2 },
