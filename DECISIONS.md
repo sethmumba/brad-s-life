@@ -111,6 +111,17 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **Rates are per game hour, advanced by a `gameHours` parameter** — the clock
   owns time; needs stay pure and testable, no clock import in `sim/needs.ts`.
 
+## Step 3.3
+
+- **Home layout is data in `sim/home.ts`, rendering is `client/src/house.ts`** —
+  the same boxes feed the smart-object registry and the instanced mesh, so the
+  visible furniture can never drift from what the AI can use.
+- **Open roof** — interiors are Step 11.1; until then the follow/top camera can
+  see inside with no load/unload logic, which is cheaper and debuggable.
+- **One `InstancedMesh` per colour** — the house is 7 draw calls and adds no new
+  material per box (keeps the under-15-material budget achievable).
+
+
 
 
 

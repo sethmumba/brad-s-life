@@ -644,7 +644,54 @@ arrives with actions (Step 3.4) and the utility AI (Step 3.5). The headless run
 therefore shows a pure decline, not a lived day. Needs are not yet in
 `SimState` or the HUD (Step 3.7).
 
-**Next:** Step 3.3 — first house.
+**Next:** Step 3.4 — action system (`go_to`, `eat`, `sleep`, …).
+
+---
+
+## Step 3.3 — First house
+
+**Done:**
+
+- `sim/home.ts` — the home as **data** (no Three.js): an 8×8 m footprint at
+  x −49..−41, z −19..−11 (north of the main street, clear of roads and every
+  sidewalk node), a floor, four walls (the south wall split into two pieces
+  around a 1.2 m door), a door panel, and four furniture boxes: bed, fridge,
+  shower, sofa. Each furniture box is also registered as a `SmartObject` at the
+  same position:
+  - `bed_home` → sleep/nap, 480 game min, energy +70, stress −15
+  - `fridge_home` → eat/cook, 30 min, hunger +45
+  - `shower_home` → hygiene, 20 min, hygiene +55, stress −5
+  - `sofa_home` → relax/fun/social, 45 min, range 2 m
+- `client/src/house.ts` — renders those boxes as one `InstancedMesh` per colour
+  (7 draw calls for the house), so furniture geometry stays in `/sim` and
+  Three.js stays in `/client`.
+- `client/src/main.ts` — builds the home once, adds the mesh, keeps a `__home`
+  debug handle (data + mesh) for headless checks; added `__renderer`/`__scene`
+  handles so a check can render a fixed viewpoint.
+- `tests/home.test.ts` — 7 tests: box inventory (1 floor, 5 wall segments, 1
+  door, 4 furniture), registry contents and offers, furniture positions match
+  their smart objects, all furniture inside the footprint, full-height walls and
+  a clear door gap, no footprint overlap with any road or pedestrian node, and
+  reproducible output.
+
+**Verify:**
+
+- `npm test` → 13 files, 102 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- Headless Chrome + CDP: `__home` reports 11 boxes, 4 registered objects at the
+  expected positions, door at (−45, −11), 7 instanced children. Fixed-camera
+  render shows the open-roof house with bed, fridge, shower and sofa inside and
+  the door gap in the south wall; render stats `calls 10`, `tris 386`.
+
+**Known issues:** the house has no roof (deliberate, so the camera sees inside —
+Step 11.1 adds real interiors/load-on-demand). No entrance link from the door to
+the pedestrian graph yet, and the character can walk through walls; both belong
+to the location graph (Step 4.1) and the action system's `go_to` (Step 3.4).
+`capacity` is not enforced until Step 3.4.
+
+**Next:** Step 3.4 — action system.
+
 
 ---
 

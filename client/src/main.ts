@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { createCameraRig } from './camera.ts';
 import { createCharacter } from './character.ts';
 import { createHint } from './hint.ts';
+import { createHomeMesh } from './house.ts';
 import { createHud } from './hud.ts';
 import { createStatsOverlay } from './stats.ts';
 import { createTown } from './town.ts';
+import { createHome } from '../../sim/home.ts';
 import { createTestMap } from '../../sim/map.ts';
 import type { SimState } from '../../sim/state.ts';
 
@@ -34,6 +36,16 @@ const town = createTown(map);
 scene.add(town.group);
 (globalThis as { __town?: typeof town }).__town = town;
 
+// The character's house, rendered from the same headless data the sim uses to
+// register its furniture as smart objects.
+const home = createHome();
+const homeMesh = createHomeMesh(home);
+scene.add(homeMesh.group);
+(globalThis as { __home?: { home: typeof home; mesh: typeof homeMesh } }).__home = {
+  home,
+  mesh: homeMesh,
+};
+
 // The HemisphereLight is created once and held by reference, so the frame loop
 // never searches the scene or allocates to find it.
 const hemi = new THREE.HemisphereLight(0xbfd9ee, 0x46603a, 0.9);
@@ -53,6 +65,9 @@ const character = createCharacter();
 scene.add(character.group);
 // Debug handle so the headless check can read the camera; harmless in prod.
 (globalThis as { __cam?: THREE.PerspectiveCamera }).__cam = camera;
+// Same reason, for rendering a one-off frame from a fixed viewpoint.
+(globalThis as { __renderer?: THREE.WebGLRenderer }).__renderer = renderer;
+(globalThis as { __scene?: THREE.Scene }).__scene = scene;
 // Same reason: lets the headless check read the walking character's transform.
 (globalThis as { __character?: THREE.Group }).__character = character.group;
 
