@@ -43,6 +43,9 @@ export interface SimState {
   history?: readonly ActionRecord[];
   /** Meals in the pantry (Step 4.3). */
   foodStock?: number;
+  /** Real currency and what is owed (Step 4.5). */
+  cash?: number;
+  debt?: number;
 }
 
 // The character's body comes from the Walker (which walked an A* path) or the
@@ -55,6 +58,7 @@ export function computeState(
   needs?: Needs,
   history?: readonly ActionRecord[],
   foodStock?: number,
+  ledger?: { cash: number; debt: number },
 ): SimState {
   const s = clock.state;
   return {
@@ -77,5 +81,6 @@ export function computeState(
     ...(needs ? { needs } : {}),
     ...(history ? { history } : {}),
     ...(foodStock === undefined ? {} : { foodStock }),
+    ...(ledger ? { cash: ledger.cash, debt: ledger.debt } : {}),
   };
 }

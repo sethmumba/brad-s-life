@@ -6,7 +6,6 @@
 import { SmartObjectRegistry } from './smart-objects.ts';
 import { DOOR_WIDTH, WALL_THICKNESS, WALL_HEIGHT } from './home.ts';
 import type { HomeFootprint, HouseBox } from './home.ts';
-import { GROCERY_COST } from './food.ts';
 
 export const SHOP_ID = 'supermarket_main';
 
@@ -101,7 +100,7 @@ export function createShop(): Shop {
       colour: 0x9fb59a,
       offers: ['buy'],
       useTime: 10,
-      effects: { money: -GROCERY_COST },
+      effects: {},
       capacity: 2,
     },
     {
@@ -115,7 +114,7 @@ export function createShop(): Shop {
       colour: 0x7b7460,
       offers: ['buy'],
       useTime: 8,
-      effects: { money: -GROCERY_COST },
+      effects: {},
       capacity: 1,
     },
   ];

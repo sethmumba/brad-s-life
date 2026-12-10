@@ -3,11 +3,11 @@
 // needs model so bills (Step 4.5) can reuse the same window.
 
 import type { ClockState } from './clock.ts';
+import { SALARY_PER_GAME_HOUR, salaryForWork } from './money.ts';
 
 export const WORK_START_HOUR = 9;
 export const WORK_END_HOUR = 17;
-/** Money (financial-security points, 0..100) earned per game hour worked. */
-export const PAY_PER_GAME_HOUR = 2.5;
+export { SALARY_PER_GAME_HOUR };
 
 export type WorkClock = Pick<ClockState, 'weekday' | 'hour'>;
 
@@ -20,10 +20,8 @@ export function isPaidTime(clock: WorkClock): boolean {
   );
 }
 
-/** Money earned for `gameMinutes` of work at this clock moment; 0 off hours. */
+/** Real salary earned for `gameMinutes` of work at this clock moment; 0 off hours. */
 export function payForWork(clock: WorkClock, gameMinutes: number): number {
-  if (!isPaidTime(clock) || !Number.isFinite(gameMinutes) || gameMinutes <= 0) {
-    return 0;
-  }
-  return (PAY_PER_GAME_HOUR * gameMinutes) / 60;
+  if (!isPaidTime(clock)) return 0;
+  return salaryForWork(gameMinutes);
 }

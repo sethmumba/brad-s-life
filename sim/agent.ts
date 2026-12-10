@@ -10,12 +10,21 @@ import { approachObjectAction, beginAction } from './actions.ts';
 import type { ActionContext, ActiveAction, ActionKind, ActionRequest } from './actions.ts';
 import type { ClockState } from './clock.ts';
 import { ActionQueue } from './action-queue.ts';
-import { GROCERY_MEALS, START_FOOD_STOCK } from './food.ts';
+import { GROCERY_COST, GROCERY_MEALS, START_FOOD_STOCK } from './food.ts';
 import type { Graph } from './graph.ts';
-import { payForWork } from './job.ts';
+import { isPaidTime } from './job.ts';
 import { isOpen } from './location.ts';
+import {
+  chargeRent,
+  createLedger,
+  earnSalary,
+  moneyStressDelta,
+  payFor,
+  securityFrom,
+} from './money.ts';
+import type { Ledger } from './money.ts';
 import { scheduleFor } from './schedule.ts';
-import { advanceNeeds, applyNeedEffects } from './needs.ts';
+import { advanceNeeds } from './needs.ts';
 import type { Needs } from './needs.ts';
 import type { SmartObjectRegistry } from './smart-objects.ts';
 import type { LocationRegistry } from './location.ts';
@@ -48,6 +57,8 @@ export class CharacterAgent {
   readonly history: ActionRecord[] = [];
   /** Meals left in the pantry. Zero means the character must shop to eat. */
   foodStock: number;
+  /** Real currency: salary in, groceries and rent out, plus the debt. */
+  readonly ledger: Ledger;
 
   private bodyX: number;
   private bodyZ: number;
@@ -59,11 +70,16 @@ export class CharacterAgent {
     needs: Needs,
     body: { x: number; z: number },
     foodStock = START_FOOD_STOCK,
+    ledger: Ledger = createLedger(),
   ) {
     this.needs = needs;
     this.bodyX = body.x;
     this.bodyZ = body.z;
     this.foodStock = foodStock;
+    this.ledger = ledger;
+    // The money need is the security view of the ledger, so the brain starts
+    // seeing the same number the wallet holds.
+    this.needs.money = securityFrom(this.ledger);
   }
 
   get current(): ActiveAction | null {
@@ -81,6 +97,17 @@ export class CharacterAgent {
   tick(gameMinutes: number, world: AgentWorld): void {
     advanceNeeds(this.needs, gameMinutes / 60);
 
+    // Money: rent on the 1st, then broke/comfortable stress, then the security
+    // need is re-derived from the wallet so the brain sees the real number.
+    if (chargeRent(this.ledger, world.clock)) {
+      this.needs.money = securityFrom(this.ledger);
+    }
+    this.needs.stress = Math.min(
+      100,
+      Math.max(0, this.needs.stress + moneyStressDelta(this.ledger, gameMinutes / 60)),
+    );
+    this.needs.money = securityFrom(this.ledger);
+
     if (this.currentAction) {
       const kind = this.currentAction.kind;
       // Pay for only the part of this tick actually spent working.
@@ -89,9 +116,9 @@ export class CharacterAgent {
           ? Math.min(gameMinutes, this.currentAction.remainingMinutes)
           : 0;
       this.currentAction.update(gameMinutes);
-      if (workedMinutes > 0) {
-        const pay = payForWork(world.clock, workedMinutes);
-        if (pay > 0) applyNeedEffects(this.needs, { money: pay });
+      if (workedMinutes > 0 && isPaidTime(world.clock)) {
+        earnSalary(this.ledger, workedMinutes);
+        this.needs.money = securityFrom(this.ledger);
       }
       const pos = this.currentAction.position;
       if (pos) {
@@ -99,10 +126,14 @@ export class CharacterAgent {
         this.bodyZ = pos.z;
       }
       if (!this.currentAction.done) return;
-      // A finished grocery run restocks the pantry (the cost was in the object's
-      // effects and the meals are the point of the trip). A finished meal uses
-      // one up, so the pantry drains as the character eats.
-      if (this.currentAction.kind === 'buy') this.foodStock += GROCERY_MEALS;
+      // A finished grocery run restocks the pantry and pays for the food. A
+      // finished meal uses one meal up, so the pantry drains as the character
+      // eats.
+      if (this.currentAction.kind === 'buy') {
+        this.foodStock += GROCERY_MEALS;
+        payFor(this.ledger, 'groceries', GROCERY_COST);
+        this.needs.money = securityFrom(this.ledger);
+      }
       if (this.currentAction.kind === 'eat') {
         this.foodStock = Math.max(0, this.foodStock - 1);
       }

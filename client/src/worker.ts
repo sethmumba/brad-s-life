@@ -38,6 +38,7 @@ function post(): void {
       agent.needs,
       agent.history,
       agent.foodStock,
+      agent.ledger,
     ),
   );
 }

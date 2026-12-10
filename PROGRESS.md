@@ -1169,4 +1169,73 @@ stress).
 
 ---
 
+## Step 4.5 — Money and bills
+
+**Done:**
+
+- `sim/money.ts` — one real currency in a `Ledger { cash, debt, rentDay }`,
+  starting at `¤900` cash with `¤900` debt (a student loan, so the security
+  bar does not open at 100).
+  - `earnSalary(ledger, minutes)` pays `SALARY_PER_GAME_HOUR` =
+    `MONTHLY_SALARY (1800) / PAID_HOURS_PER_MONTH (40)`. 40, not 160, because
+    the routine actually works about two paid hours a workday; 1800 over 40 h
+    is a liveable wage and matches what the day loop really earns.
+  - `payFor(ledger, 'groceries' | 'rent', amount)` never leaves cash negative:
+    any shortfall rolls into debt.
+  - `chargeRent(ledger, clock)` charges `RENT_PER_MONTH` (600) once on the 1st
+    of each fixed-28-day month (`rentDay` guard), so a tick pass never
+    double-charges.
+  - `securityFrom(ledger)` maps cash and debt onto the existing 0..100 `money`
+    need (¤600 cash = 100, ¤90 debt = −1 point), so the brain, the utility AI
+    and the needs panel keep their old scale.
+  - `moneyStressDelta(ledger, hours)` adds stress while broke (up to 3/h,
+    scaling with the shortfall) and eases it slightly when comfortable.
+- `sim/job.ts` — now the paid window only (`isPaidTime`, 09:00–17:00
+  Mon–Fri); `payForWork` returns real salary from `money.ts`, so pay and bills
+  use one rate.
+- `sim/agent.ts` — owns a `ledger`; sets `needs.money = securityFrom(ledger)` at
+  construction, each tick, on salary and on a grocery bill; charges rent on the
+  tick it is due; applies money stress; a finished `buy` pays `GROCERY_COST`
+  once. Grocery cost left the shop objects' `effects`, because a cost is paid
+  from the wallet, not from a need.
+- `sim/state.ts` / `client/src/worker.ts` — `SimState.cash` and `SimState.debt`,
+  posted from the worker (7th/8th optional args of `computeState`).
+- `client/src/hud.ts` — wallet line under the date: `¤455 cash · ¤900 debt`.
+- Tests:
+  - `tests/money.test.ts` (9) — starting wallet, salary credit, no negative
+    cash, rent once a month only, unpaid rent becomes debt, first-of-month on
+    the 28-day calendar, broke vs comfortable stress, bad payment rejected,
+    a month of salary covers the rent.
+  - `tests/money-curve.test.ts` (4) — a real 30-day headless run: rent is
+    charged when the month turns over, cash moves between a believable min and
+    max, the security need stays in 0..100, and the whole month is
+    deterministic.
+  - `tests/job.test.ts` rewritten for the salary rate; `tests/office-work.test.ts`
+    now asserts cash rises while at the desk and stays flat on a Saturday.
+  - `tests/shop.test.ts` no longer expects a money effect on the shelf/till.
+
+**Verify:**
+
+- `npm test` → 27 files, 204 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean.
+- 30-day headless trace: cash 300 after the day-1 rent, climbs to ~1470 by
+  day 27 on salary, drops 600 on day 29 (next rent) — a sawtooth a month would
+  actually look like.
+- Headless Chrome + CDP (`scripts/check-money.mjs`, dev on :5180): HUD shows
+  the wallet line from the first frame (`¤300 cash · ¤900 debt` after rent),
+  the desk is reached at 10:07 and cash is `¤455` by 13:37, climbing steadily.
+
+**Known issues:** salary is credited per worked minute, not as a monthly
+payslip (a payslip event would be nicer but nothing needs it yet). Debt never
+repays itself; there is no loan action. Grocery cost is a constant, not a
+price that varies with the pantry. Money is not persisted yet (saves are Step
+7.6). Rent is charged on the 1st; a game started mid-month sees the first
+charge only on the next 1st.
+
+**Next:** Step 4.6 — weekend behaviour (park walk, shopping, friend visit
+placeholder, rest).
+
+---
+
+
 

@@ -173,6 +173,26 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   — time-of-day stays in one place for the plain night rule, and the schedule
   only makes it routine-shaped.
 
+## Step 4.5
+
+- **One real currency (`Ledger`), with the 0..100 `money` need derived from it**
+  — the brain, the utility AI and the HUD already speak the need's scale, and
+  deriving it keeps the wallet the single source of truth instead of two
+  money numbers that drift apart.
+- **Salary is per paid game hour, not a monthly payslip** — the agent already
+  pays by the worked minute and a payslip would need a bank-day calendar;
+  `SALARY_PER_GAME_HOUR` keeps one rate for work and bills.
+- **`PAID_HOURS_PER_MONTH` is 40, not 160** — measured against the actual day
+  loop (the character works about two paid hours a day), so 1800/month is a
+  wage the routine really earns instead of one it never touches.
+- **Unpaid rent becomes debt, cash never goes negative** — a negative wallet
+  would break `securityFrom`'s clamping and read as a bug in the HUD.
+- **Grocery cost moved out of the shop objects' `effects` into the agent** —
+  a price is paid from the wallet, not applied to a need; keeping it in both
+  places would charge twice.
+- **Broke stress scales with the shortfall** — a wallet of ¤0 hurts more than
+  one at ¤70, so the consequence has a slope instead of a cliff.
+
 
 
 

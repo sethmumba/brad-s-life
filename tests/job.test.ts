@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  PAY_PER_GAME_HOUR,
-  isPaidTime,
-  payForWork,
-} from '../sim/job.ts';
+import { PAID_HOURS_PER_MONTH, SALARY_PER_GAME_HOUR } from '../sim/money.ts';
+import { isPaidTime, payForWork } from '../sim/job.ts';
 
 const at = (weekday: number, hour: number) => ({ weekday, hour });
 
@@ -17,9 +14,9 @@ describe('paid work window', () => {
     expect(isPaidTime(at(6, 12))).toBe(false); // Sunday
   });
 
-  it('earns a full game hour of pay for 60 paid minutes', () => {
-    expect(payForWork(at(1, 10), 60)).toBeCloseTo(PAY_PER_GAME_HOUR);
-    expect(payForWork(at(1, 10), 30)).toBeCloseTo(PAY_PER_GAME_HOUR / 2);
+  it('earns a full game hour of salary for 60 paid minutes', () => {
+    expect(payForWork(at(1, 10), 60)).toBeCloseTo(SALARY_PER_GAME_HOUR);
+    expect(payForWork(at(1, 10), 30)).toBeCloseTo(SALARY_PER_GAME_HOUR / 2);
   });
 
   it('pays nothing outside the window or for bad durations', () => {
@@ -28,5 +25,11 @@ describe('paid work window', () => {
     expect(payForWork(at(1, 10), 0)).toBe(0);
     expect(payForWork(at(1, 10), -5)).toBe(0);
     expect(payForWork(at(1, 10), Number.NaN)).toBe(0);
+  });
+
+  it('pays the monthly salary over a month of paid hours', () => {
+    // 20 workdays × the ~2 paid hours the routine actually works = PAID_HOURS_PER_MONTH.
+    const month = payForWork(at(0, 10), PAID_HOURS_PER_MONTH * 60);
+    expect(month).toBeCloseTo(SALARY_PER_GAME_HOUR * PAID_HOURS_PER_MONTH);
   });
 });

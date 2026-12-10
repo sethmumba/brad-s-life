@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { SHOP_ID, createShop } from '../sim/shop.ts';
 import { createTestMap } from '../sim/map.ts';
 import { WALL_HEIGHT } from '../sim/home.ts';
-import { GROCERY_COST } from '../sim/food.ts';
 
 describe('createShop', () => {
   const shop = createShop();
@@ -26,7 +25,6 @@ describe('createShop', () => {
     ]);
     for (const object of shop.registry.all()) {
       expect(object.location).toBe(SHOP_ID);
-      expect(object.effects.money).toBe(-GROCERY_COST);
     }
   });
 

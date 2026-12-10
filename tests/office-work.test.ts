@@ -23,7 +23,7 @@ describe('work earns money', () => {
     const clock = new SimClock({ startMinutes: 9 * 60 + 30 }); // Monday 09:30
     clock.setSpeed(20);
     const world = createWorld();
-    const needs: Needs = { ...NEED_START, ...RESTED, money: 20 };
+    const needs: Needs = { ...NEED_START, ...RESTED };
     const agent = new CharacterAgent(needs, { x: -45, z: -13 });
     const w: AgentWorld = {
       registry: world.registry,
@@ -32,15 +32,22 @@ describe('work earns money', () => {
       locations: world.locations,
     };
 
+    // Run until the desk is reached, then measure pay from there (rent on the
+    // 1st would otherwise mask the salary in the total).
+    let cashAtWorkStart: number | null = null;
     for (let i = 0; i < 200; i += 1) {
       clock.tick();
       w.clock = clock.state;
       agent.tick(MINUTES_PER_TICK, w);
+      if (cashAtWorkStart === null && agent.current?.kind === 'work') {
+        cashAtWorkStart = agent.ledger.cash;
+      }
     }
 
     expect(agent.history.some((h) => h.kind === 'work')).toBe(true);
     expect(agent.history.some((h) => h.targetId === 'desk_office')).toBe(true);
-    expect(needs.money).toBeGreaterThan(20); // paid, so it went up
+    expect(cashAtWorkStart).not.toBeNull();
+    expect(agent.ledger.cash).toBeGreaterThan(cashAtWorkStart!); // paid
   });
 
   it('earns nothing for the same desk work on a Saturday', () => {
@@ -50,8 +57,9 @@ describe('work earns money', () => {
     }); // Saturday
     clock.setSpeed(20);
     const world = createWorld();
-    const needs: Needs = { ...NEED_START, ...RESTED, money: 30 };
+    const needs: Needs = { ...NEED_START, ...RESTED };
     const agent = new CharacterAgent(needs, { x: 15, z: -15.6 }); // at the desk
+    const startingCash = agent.ledger.cash;
     agent.queue.enqueue({ kind: 'work', targetId: 'desk_office' });
     const w: AgentWorld = {
       registry: world.registry,
@@ -66,15 +74,15 @@ describe('work earns money', () => {
       agent.tick(MINUTES_PER_TICK, w);
     }
     expect(agent.history[0]?.kind).toBe('work');
-    expect(needs.money).toBeCloseTo(30); // weekday-only pay
+    expect(agent.ledger.cash).toBeCloseTo(startingCash); // weekday-only pay
   });
 
   it('is deterministic across two identical runs', () => {
     const run = () => {
-      const clock = new SimClock({ startMinutes: 9 * 60 + 30 });
+      const clock = new SimClock({ startMinutes: 9 * 60 + 30, startDayOfYear: 8 });
       clock.setSpeed(20);
       const world = createWorld();
-      const needs: Needs = { ...NEED_START, ...RESTED, money: 20 };
+      const needs: Needs = { ...NEED_START, ...RESTED };
       const agent = new CharacterAgent(needs, { x: -45, z: -13 });
       const w: AgentWorld = {
         registry: world.registry,
@@ -87,7 +95,7 @@ describe('work earns money', () => {
         w.clock = clock.state;
         agent.tick(MINUTES_PER_TICK, w);
       }
-      return { history: agent.history, money: needs.money };
+      return { history: agent.history, cash: agent.ledger.cash };
     };
     expect(run()).toEqual(run());
   });

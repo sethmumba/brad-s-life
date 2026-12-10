@@ -43,6 +43,11 @@ export function createHud(worker: Worker): {
   dateLine.style.opacity = '0.85';
   panel.appendChild(dateLine);
 
+  // Wallet line: real money, not the 0..100 security bar (Step 4.5).
+  const walletLine = document.createElement('div');
+  walletLine.style.opacity = '0.85';
+  panel.appendChild(walletLine);
+
   const bar = document.createElement('div');
   bar.style.marginTop = '8px';
   bar.style.display = 'flex';
@@ -89,6 +94,11 @@ export function createHud(worker: Worker): {
 
     const dayOfYear = Math.floor(state.totalSeconds / 86400) + 1;
     dateLine.textContent = `${WEEKDAYS[state.weekday]} · day ${dayOfYear} · ${state.season}`;
+
+    walletLine.textContent =
+      state.cash === undefined
+        ? ''
+        : `¤${Math.round(state.cash)} cash${state.debt ? ` · ¤${Math.round(state.debt)} debt` : ''}`;
 
     for (const [speed, btn] of buttons) {
       const active = speed === state.speed;
