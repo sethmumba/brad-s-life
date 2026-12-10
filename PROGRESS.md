@@ -948,6 +948,50 @@ repeat for the same action kind because each records a new action start, not a
 summary. No toilet object yet, so `bladder` and `social` drain to 0 over a day
 (same as Step 3.6).
 
+---
+
+## Step 4.1 — Location graph
+
+**Done:**
+
+- `sim/location.ts` — `Location` nodes from `world.md` §9: `id`, `name`, `type`,
+  optional `district`, `openingHours`, `roles`, `entrances`, `smartObjectIds`,
+  optional `capacity`. An `Entrance` carries `{ id, x, z, nodeId }` and is
+  checked against the pedestrian graph by the data builder. No Three.js, no DOM.
+- Opening hours: `OpeningHours.week` is **7 entries, Monday first**, each a
+  `[open, close]` window in minutes after midnight or `null` (closed). `close`
+  may exceed 24:00, so a bar open 18:00–02:00 is `[1080, 1560]`. `isOpen(hours,
+  { weekday, hour, minute })` walks the week into absolute minutes and also
+  checks the next week, so a Sunday-night window spilling into Monday is open.
+  Close is exclusive. `dailyHours` / `weekdayHours` helpers, `ALWAYS_OPEN`, and
+  `assertOpeningHours` (Monday-first week, integer minutes, close > open,
+  close ≤ 2880).
+- `LocationRegistry` — `add` (validates + deep-copies week/entrances/roles/
+  smartObjectIds so callers can't mutate state), `get`, `require` (throws like
+  `Graph.getNode`), `all`, `isOpen(id, time)`, `byRole(role)`, and
+  `objectsAt(id, smartObjectRegistry)`.
+- `sim/locations.ts` — town location data. `createHomeLocation(graph)` snaps the
+  home's front door to the nearest pedestrian node and lists the house furniture
+  as the home's smart objects; `createTownLocations(graph)` builds the registry.
+- `tests/location.test.ts` (13) — open/closed inside/outside a window, a
+  past-midnight bar, a Saturday-night spill into Sunday, a Sunday-night window
+  wrapping to Monday, weekday-only office closed at weekends, all-null week,
+  minutes-into-week, malformed-hours rejection, registry add/read/duplicate,
+  entrance validation, `isOpen`/`byRole`, `objectsAt`, and no internal-state leak.
+- `tests/locations.test.ts` (3) — the home's always-open hours, its entrance
+  snapped to a real graph node, and its furniture listed as smart objects.
+
+**Verify:**
+
+- `npm test` → 18 files, 157 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three chore
+  chunk-size note only).
+- No Three.js in `/sim` (`location.ts` / `locations.ts` import only sim data).
+
+**Known issues:** only the home is a location so far; the office, shop and other
+places arrive in Steps 4.2/4.3 and the utility AI/schedule does not consult
+opening hours yet (Step 4.4). `capacity` is stored but not enforced.
+
 
 
 
