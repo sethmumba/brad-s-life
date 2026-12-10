@@ -114,6 +114,11 @@ export class SimClock {
     return this.totalSeconds;
   }
 
+  /** Game seconds since midnight, fractional; signals and traffic use this. */
+  get secondsOfDay(): number {
+    return this.totalSeconds % SECONDS_PER_DAY;
+  }
+
   get state(): ClockState {
     const dayIndex = Math.floor(this.totalSeconds / SECONDS_PER_DAY);
     const secondsOfDay = this.totalSeconds % SECONDS_PER_DAY;

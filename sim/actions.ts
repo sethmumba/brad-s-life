@@ -18,7 +18,7 @@ import { DEFAULT_REACH, distanceToObject } from './smart-objects.ts';
 import type { Offer, SmartObjectRegistry } from './smart-objects.ts';
 import type { Path } from './pathfinding.ts';
 import { Walker, walkTo } from './walker.ts';
-import type { WalkerSnapshot } from './walker.ts';
+import type { CrossingGate, WalkerSnapshot } from './walker.ts';
 
 /** The fixed action list the LLM may choose from (never any other). */
 export const ACTION_KINDS = [
@@ -49,6 +49,8 @@ export interface ActionContext {
   graph: Graph;
   /** Where the body stands now. A walking body is on the graph. */
   body: { x: number; z: number };
+  /** Optional crossing gate, so a walk waits at a red pedestrian light. */
+  gate?: CrossingGate;
 }
 
 interface ActionDefinition {
@@ -283,7 +285,7 @@ export function beginAction(
 
   if (def.travel) {
     if (!request.targetId || !ctx.graph.hasNode(request.targetId)) return null;
-    const walker = walkTo(ctx.graph, x, z, request.targetId);
+    const walker = walkTo(ctx.graph, x, z, request.targetId, ctx.gate);
     if (!walker) return null;
     return new ActiveAction({
       kind: request.kind,

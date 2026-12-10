@@ -6,6 +6,8 @@ import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
 import { createBuildingMesh } from './house.ts';
 import { createLaneView } from './lanes.ts';
+import { createTrafficLights, createZebraStripes } from './traffic-lights.ts';
+import { CROSSING_WIDTH } from '../../sim/map.ts';
 import { createHud } from './hud.ts';
 import { createLifeLog } from './life-log.ts';
 import { createNeedsPanel } from './needs-panel.ts';
@@ -51,6 +53,23 @@ scene.add(town.group);
 const laneView = createLaneView(world.lanes.graph);
 scene.add(laneView.group);
 (globalThis as { __lanes?: typeof world.lanes }).__lanes = world.lanes;
+
+// Traffic lights (step 5.3): one instanced head per lane approach, coloured by
+// the same signal function the cars obey.
+const trafficLights = createTrafficLights(world.lanes.junctions);
+scene.add(trafficLights.group);
+(globalThis as { __signals?: typeof trafficLights }).__signals = trafficLights;
+
+// Zebra crossings: white stripes over every crossing edge in the walk graph.
+const crossings = map.graph
+  .edges()
+  .filter((e) => e.type === 'crossing')
+  .map((e) => {
+    const a = map.graph.getNode(e.from);
+    const b = map.graph.getNode(e.to);
+    return { ax: a.x, az: a.z, bx: b.x, bz: b.z, width: CROSSING_WIDTH };
+  });
+scene.add(createZebraStripes(crossings));
 
 // The character's house and workplace, rendered from the same headless box data
 // the sim uses to register their furniture as smart objects.
@@ -338,6 +357,9 @@ const renderCars = Array.from({ length: CAR_COUNT }, () => ({
   z: 0,
   heading: 0,
   speed: 0,
+  from: '',
+  to: '',
+  t: 0,
 }));
 const carCount = { value: 0 };
 
@@ -369,6 +391,9 @@ function interpolatedCars(): { cars: typeof renderCars; count: number } {
       out.heading = lerpAngle(from.heading, to.heading, alpha);
     }
     out.speed = to.speed;
+    out.from = to.from;
+    out.to = to.to;
+    out.t = to.t;
   }
   carCount.value = count;
   return { cars: renderCars, count };
@@ -420,7 +445,15 @@ renderer.setAnimationLoop((nowMs) => {
   character.update(dt, currState?.character.moving ?? false, moved, poseNow);
 
   if (currState) {
-    applyDayNight(currState.totalSeconds % DAY_SECONDS);
+    const daySeconds = currState.totalSeconds % DAY_SECONDS;
+    applyDayNight(daySeconds);
+    // Lights switch on the sim clock, not the render frame, so they agree with
+    // what the traffic sim was obeying.
+    trafficLights.update({
+      hour: Math.floor(daySeconds / 3600),
+      minute: Math.floor((daySeconds % 3600) / 60),
+      second: Math.floor(daySeconds % 60),
+    });
   }
 
   // Cars: interpolated from the sim snapshots, drawn as instanced boxes.

@@ -1476,3 +1476,64 @@ two-box shapes until Phase 14.
 **Next:** Step 5.3 — traffic lights and zebra crossings; cars stop on red.
 
 ---
+
+## Step 5.3 — Traffic lights and zebra crossings
+
+**What changed:**
+
+- `sim/signals.ts` — deterministic light cycle, no state to desync: 12 s green
+  per axis plus 2 s all-red, 28 s cycle. Each junction has a phase offset
+  (`JUNCTION_PHASE`) so back-to-back junctions rarely show green twice. The
+  cycle is a pure function of game seconds, so the worker, tests and the
+  renderer all compute the same answer.
+  - `signalFor(t, axis)`, `signalAtApproach(junction, approachNode, secondsOfDay)`.
+  - `crossingIsOpen(junction, crossesRoadAlongX, s)` — a zebra opens only while
+    the road it spans is red **and** the crossing traffic has green, so the two
+    directions are never open at once (all-red is closed for pedestrians too).
+  - `createCrossingGate(graph, junctions, getSeconds)` — the walker's gate; a
+    crossing away from any junction is always open.
+- `sim/traffic.ts` — cars obey the lights. Braking uses the physical stop
+  distance `sqrt(2·a·d)` to the stop line, plus a hard hold at
+  `edge.length - 0.05`, so a car cannot cross its stop line on red. The
+  one-car-per-junction gate stays for turning conflicts. Two self-check
+  counters, `redLightEntries` (must stay 0) and `greenLightEntries`, let a test
+  prove it rather than eyeball it. `tick(gameSeconds, secondsOfDay?)` pins the
+  signal phase to the sim clock; `GreenLight`/clock stays authoritative.
+- `sim/clock.ts` — `secondsOfDay` getter (fractional game seconds since
+  midnight), used by the worker.
+- `sim/walker.ts` — optional `CrossingGate`: a walker asked to step onto a
+  `crossing` edge waits when the gate says no, reports `holding`, and resumes
+  on the next tick. `walkTo(...)` takes and forwards the gate.
+- `sim/agent.ts`, `sim/actions.ts` — pass `AgentWorld.gate` through to every
+  walk, so a pedestrian waits at a red crossing like the cars do.
+- `client/src/traffic-lights.ts` — one instanced pole and one instanced,
+  per-instance-coloured lamp per lane approach (14 heads), driven straight from
+  `junctionSignals`, so the drawn light is the obeyed light. Colours only
+  update when a light actually changes. Plus `createZebraStripes`, one instanced
+  mesh of white stripes over every `crossing` edge in the walk graph.
+- `client/src/main.ts` — adds both groups, updates lamp colours from the sim
+  clock each frame.
+- `scripts/check-signals.mjs`, `scripts/shot-signals.mjs` — manual checks.
+- `tests/signals.test.ts` (14) — cycle shape, periodicity, never two greens, no
+  negative crash; per-junction signals; junction lookup; crossing never open in
+  both directions at once; the gate follows the clock on the real graph;
+  far-away crossing always open; **no red-light entry in a 10-minute run** from
+  four different seed/time offsets, and cars still stay apart.
+
+**Verify:**
+
+- `npm test` → 34 files, 262 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing chunk note).
+- Headless browser (`scripts/check-signals.mjs`, dev :5180): 10 cars,
+  lamp states over time `RRGGRRG → GGRRGGR → RRGGRRR` (they change and both
+  axes never show green together), character walked to a click target at 20×
+  and reached it. Render `calls 43 / tris 3,348`; fixed-camera shot over the
+  main junction shows red lamps on the stopped axis and zebra stripes at both
+  junctions (`shots/signals.png`).
+
+**Known issues:** lights are one lamp per approach (no amber), which is exactly
+what the sim models. Pedestrians hold at a crossing but do not yet yield to a
+car that entered on green while the light turned; the all-red window covers it
+in practice. Screenshot FPS is headless software GL, not real-hardware.
+
+**Next:** Step 5.4 — player car in the driveway and `drive_to`.

@@ -5,6 +5,7 @@ import { CharacterAgent } from '../../sim/agent.ts';
 import type { AgentWorld } from '../../sim/agent.ts';
 import { SimClock, GAME_SECONDS_PER_TICK, type Speed } from '../../sim/clock.ts';
 import { NEED_START } from '../../sim/needs.ts';
+import { createCrossingGate } from '../../sim/signals.ts';
 import { computeState } from '../../sim/state.ts';
 import type { ActionState } from '../../sim/state.ts';
 import { Traffic } from '../../sim/traffic.ts';
@@ -18,6 +19,9 @@ let body: WalkerSnapshot = { x: -45, z: -13, heading: Math.PI, moving: false };
 const agent = new CharacterAgent({ ...NEED_START }, { x: body.x, z: body.z });
 // Rule-based traffic on the lane graph (step 5.2), same seeded route every run.
 const traffic = new Traffic(world0.lanes.graph, world0.lanes.junctions, 1);
+// The pedestrian crossing gate reads the same clock the signals use, so a walk
+// across a zebra waits for its light (step 5.3).
+const gate = createCrossingGate(world0.graph, world0.lanes.junctions, () => traffic.clockSeconds);
 
 // Scratch objects so a tick allocates nothing in the hot path.
 const world: AgentWorld = {
@@ -25,6 +29,7 @@ const world: AgentWorld = {
   graph: world0.graph,
   clock: clock.state,
   locations: world0.locations,
+  gate,
 };
 let actionState: ActionState | null = null;
 
@@ -60,7 +65,9 @@ function step(): void {
     for (let i = 0; i < ticksRun; i += 1) {
       agent.tick(gameMinutes, world);
       // Traffic keeps its own seeded random route; it is pure visual flavour.
-      traffic.tick(GAME_SECONDS_PER_TICK * clock.speed);
+      // Its signals follow the sim clock, so what the client draws is what the
+      // cars obeyed.
+      traffic.tick(GAME_SECONDS_PER_TICK * clock.speed, clock.secondsOfDay);
     }
     const walking = agent.current?.bodySnapshot;
     if (walking) {

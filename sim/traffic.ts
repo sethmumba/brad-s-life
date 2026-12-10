@@ -6,6 +6,7 @@
 import type { LaneEdge, LaneGraph, LaneJunction } from './lanes.ts';
 import { createRng, pickIndex } from './rng.ts';
 import type { Rng } from './rng.ts';
+import { signalAtApproach } from './signals.ts';
 
 export const CAR_COUNT = 10;
 export const CAR_LENGTH = 4;
@@ -16,8 +17,8 @@ export const CAR_ACCEL = 6;
 export const CAR_DECEL = 10;
 /** Gap at which a car already runs at its lane's speed limit. */
 export const CAR_LOOKAHEAD = 22;
-/** Largest slice of real time one physics step covers, so a 20× tick stays stable. */
-const MAX_STEP_REAL_SECONDS = 0.05;
+/** Game seconds per signal/physics slice: 0.05 real s at 1× keeps it stable. */
+const SIGNAL_STEP_GAME_SECONDS = 0.05 * 60;
 
 export interface CarSnapshot {
   id: number;
@@ -26,6 +27,10 @@ export interface CarSnapshot {
   heading: number;
   /** Metres per real second at 1×, for the HUD/debug. */
   speed: number;
+  /** The lane edge the car is on, and metres along it (for checks). */
+  from: string;
+  to: string;
+  t: number;
 }
 
 interface Car {
@@ -62,18 +67,27 @@ function edgeKey(edge: LaneEdge): string {
 export class Traffic {
   private readonly graph: LaneGraph;
   private readonly junctionOfTurn: Map<string, string>;
+  private readonly junctionById: Map<string, LaneJunction>;
   private readonly rng: Rng;
   private readonly cars: Car[] = [];
+  /** Seconds of game time since midnight; signals are a function of this. */
+  private secondsOfDay = 7 * 3600;
+  /** Self-check counters: junction entries made on green, and (must stay 0) on red. */
+  private greenEntries = 0;
+  private redEntries = 0;
 
   constructor(
     graph: LaneGraph,
     junctions: readonly LaneJunction[],
     seed = 1,
     count = CAR_COUNT,
+    startSecondsOfDay = 7 * 3600,
   ) {
     this.graph = graph;
     this.junctionOfTurn = turnOwners(graph, junctions);
+    this.junctionById = new Map(junctions.map((j) => [j.id, j]));
     this.rng = createRng(seed);
+    this.secondsOfDay = startSecondsOfDay % 86400;
     // Spread the cars along the through lanes, evenly, so no two start on top
     // of each other. Lane edges come from the network's fixed table order.
     const lanes = graph.edges().filter((e) => e.kind === 'lane');
@@ -91,22 +105,46 @@ export class Traffic {
     }
   }
 
-  /** Advance `gameSeconds` of game time. Deterministic for a given seed. */
-  tick(gameSeconds: number): void {
+  /** Advance `gameSeconds` of game time. Deterministic for a given seed.
+   * `secondsOfDay` (the sim clock) pins the signal phase to the real game time,
+   * so the lights drawn in the client are the ones the cars obeyed. */
+  tick(gameSeconds: number, secondsOfDay?: number): void {
     if (!Number.isFinite(gameSeconds) || gameSeconds < 0) {
       throw new Error(`invalid traffic seconds: ${gameSeconds}`);
     }
+    if (secondsOfDay !== undefined) {
+      if (!Number.isFinite(secondsOfDay)) {
+        throw new Error(`invalid seconds of day: ${secondsOfDay}`);
+      }
+      this.secondsOfDay = ((secondsOfDay % 86400) + 86400) % 86400;
+    }
     // A headless tick can cover many game seconds (200 at 20×); stepping the
     // real-time physics in small slices keeps car-following stable.
-    let remaining = gameSeconds / 60;
+    let remaining = gameSeconds;
     while (remaining > 0) {
-      const step = Math.min(remaining, MAX_STEP_REAL_SECONDS);
-      this.step(step);
-      remaining -= step;
+      const slice = Math.min(remaining, SIGNAL_STEP_GAME_SECONDS);
+      this.secondsOfDay = (this.secondsOfDay + slice) % 86400;
+      this.step(slice / 60, this.secondsOfDay);
+      remaining -= slice;
     }
   }
 
-  private step(realSeconds: number): void {
+  /** Game time of day the signals are showing (for the HUD/debug). */
+  get clockSeconds(): number {
+    return this.secondsOfDay;
+  }
+
+  /** Times a car entered a junction while its light was green (self-check). */
+  get greenLightEntries(): number {
+    return this.greenEntries;
+  }
+
+  /** Times a car entered a junction while its light was red (must stay 0). */
+  get redLightEntries(): number {
+    return this.redEntries;
+  }
+
+  private step(realSeconds: number, secondsOfDay: number): void {
     // Occupied junctions: a car on any of a junction's turn edges is inside it.
     // The set is updated as cars cross, so only one car enters a junction per
     // step and two cars never meet in the middle.
@@ -137,12 +175,21 @@ export class Traffic {
       );
       let target = limit * followFactor;
 
-      // A junction is a one-car resource until the lights exist (step 5.3).
-      const nextJunction = this.junctionOfTurn.get(edgeKey(car.next));
+      // A junction is a one-car resource; a car also obeys its red light and
+      // holds at the stop line when the signal is red for its axis.
+      const nextJunctionId = this.junctionOfTurn.get(edgeKey(car.next));
+      const junction = nextJunctionId
+        ? this.junctionById.get(nextJunctionId)
+        : undefined;
       const toEnd = car.edge.length - car.t;
-      if (nextJunction !== undefined && busy.has(nextJunction)) {
-        // Brake to a stop at the stop line; the hold below makes it exact.
-        target = Math.min(target, Math.max(0, toEnd));
+      const red =
+        junction !== undefined &&
+        signalAtApproach(junction, car.edge.to, secondsOfDay) === 'red';
+      const blocked = nextJunctionId !== undefined && busy.has(nextJunctionId);
+      if (red || blocked) {
+        // Brake for the stop line: the fastest speed from which the car can
+        // still stop before it (v = sqrt(2 a d)), so it never overshoots.
+        target = Math.min(target, Math.sqrt(2 * CAR_DECEL * Math.max(0, toEnd - 0.3)));
       }
 
       const delta = target - car.speed;
@@ -157,26 +204,43 @@ export class Traffic {
       // Hard stop before the bumper ahead: the smooth target can still creep
       // into a queue at low speed.
       const aheadT = ahead.get(car.id) ?? Infinity;
-      const maxT = aheadT - CAR_LENGTH - 0.2;
+      let maxT = aheadT - CAR_LENGTH - 0.2;
+      // Hard stop at a red too: a car must never cross its stop line on red.
+      if (red) maxT = Math.min(maxT, car.edge.length - 0.05);
       if (car.t > maxT) {
         car.t = Math.max(0, maxT);
         car.speed = 0;
       }
 
       // Cross onto the next edge, carrying any overshoot into it. A turn edge
-      // into a busy junction is held at the stop line.
+      // into a busy junction, or one behind a red, is held at the stop line.
       let guard = 0;
       while (car.t >= car.edge.length && guard < 3) {
         guard += 1;
         const next = car.next;
         if (!next) break; // unreachable: every node has an exit
         const nextJunctionId = this.junctionOfTurn.get(edgeKey(next));
-        if (nextJunctionId !== undefined && busy.has(nextJunctionId)) {
+        const nextJunction = nextJunctionId
+          ? this.junctionById.get(nextJunctionId)
+          : undefined;
+        const nextRed =
+          nextJunction !== undefined &&
+          nextJunctionId !== undefined &&
+          signalAtApproach(nextJunction, car.edge.to, secondsOfDay) === 'red';
+        if (
+          (nextJunctionId !== undefined && busy.has(nextJunctionId)) ||
+          nextRed
+        ) {
           car.t = car.edge.length - 0.01;
           car.speed = 0;
           break;
         }
         const overshoot = Math.min(car.t - car.edge.length, car.edge.length);
+        // Record the light state at the moment the car crosses the stop line.
+        if (nextJunction !== undefined) {
+          if (nextRed) this.redEntries += 1;
+          else this.greenEntries += 1;
+        }
         car.edge = next;
         car.next = this.chooseNext(next);
         car.t = Math.min(overshoot, car.edge.length);
@@ -200,6 +264,9 @@ export class Traffic {
         z: a.z + (dz * car.t) / length,
         heading: Math.atan2(dx, dz),
         speed: car.speed,
+        from: car.edge.from,
+        to: car.edge.to,
+        t: car.t,
       };
     });
   }

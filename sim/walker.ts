@@ -30,26 +30,48 @@ interface Point {
   z: number;
 }
 
+/** Lets a walker hold at a zebra crossing until the light lets people cross. */
+export type CrossingGate = (fromNodeId: string, toNodeId: string) => boolean;
+
 export class Walker {
   private readonly points: Point[];
+  /** Node ids alongside `points`, for the crossing gate (a prepended start is ''). */
+  private readonly pointIds: string[];
+  /** Edge kind of the segment arriving at points[i]; undefined on a prepended start. */
+  private readonly edgeKinds: (string | undefined)[];
+  /** Optional crossing gate, asked before stepping onto a crossing segment. */
+  private readonly gate: CrossingGate | undefined;
   private index: number;
   private px: number;
   private pz: number;
   private headingValue: number;
   private movingValue: boolean;
+  private holdingValue = false;
 
   /**
    * `startAt` is where the body already stands. When it is off the path's first
    * node (mid-edge), it is prepended so the body walks from where it is rather
    * than snapping onto the node.
    */
-  constructor(path: Path, startAt?: Point) {
+  constructor(path: Path, startAt?: Point, gate?: CrossingGate) {
     const first = path.nodes[0];
     if (!first) throw new Error('path has no nodes');
     const nodes: Point[] = path.nodes.map((n) => ({ x: n.x, z: n.z }));
+    const kinds: (string | undefined)[] = path.nodes.map(
+      (_, i) => path.steps[i]?.edge?.type,
+    );
+    const ids = path.nodes.map((n) => n.id);
     const offNode =
       startAt !== undefined && (startAt.x !== first.x || startAt.z !== first.z);
-    this.points = offNode ? [{ x: startAt.x, z: startAt.z }, ...nodes] : nodes;
+    if (offNode) {
+      nodes.unshift({ x: startAt.x, z: startAt.z });
+      kinds.unshift(undefined);
+      ids.unshift('');
+    }
+    this.points = nodes;
+    this.edgeKinds = kinds;
+    this.pointIds = ids;
+    this.gate = gate;
     this.px = this.points[0]!.x;
     this.pz = this.points[0]!.z;
     this.index = 1;
@@ -69,6 +91,11 @@ export class Walker {
 
   get moving(): boolean {
     return this.movingValue;
+  }
+
+  /** True while the walker is waiting at a red crossing light. */
+  get holding(): boolean {
+    return this.holdingValue;
   }
 
   /** One fixed sim tick. `speed` is the clock's speed multiplier. */
@@ -110,8 +137,18 @@ export class Walker {
   }
 
   private advanceDistance(budget: number): void {
+    this.holdingValue = false;
     while (budget > 0 && this.index < this.points.length) {
       const target = this.points[this.index]!;
+      // A zebra crossing is walked only while its light lets people across.
+      if (
+        this.gate &&
+        this.edgeKinds[this.index] === 'crossing' &&
+        !this.gate(this.pointIds[this.index - 1]!, this.pointIds[this.index]!)
+      ) {
+        this.holdingValue = true;
+        break;
+      }
       const dx = target.x - this.px;
       const dz = target.z - this.pz;
       const dist = Math.hypot(dx, dz);
@@ -143,6 +180,7 @@ export function walkTo(
   fromX: number,
   fromZ: number,
   targetId: string,
+  gate?: CrossingGate,
 ): Walker | null {
   if (!graph.hasNode(targetId)) return null;
 
@@ -165,7 +203,11 @@ export function walkTo(
   }
   if (!best || !bestNode) return null;
   const offNode = bestNode.x !== fromX || bestNode.z !== fromZ;
-  return new Walker(best, offNode ? { x: fromX, z: fromZ } : undefined);
+  return new Walker(
+    best,
+    offNode ? { x: fromX, z: fromZ } : undefined,
+    gate,
+  );
 }
 
 function headingTo(fromX: number, fromZ: number, toX: number, toZ: number): number {

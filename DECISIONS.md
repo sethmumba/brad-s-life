@@ -246,3 +246,23 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **`frustumCulled = false` on the fleet** — each instanced mesh has a fixed
   bounding sphere from its base geometry; a car driving across the map would be
   culled by a stale bound, so the fleet opts out (10-25 instances, negligible).
+
+## Step 5.3
+
+- **Lights are a pure function of game time, not stored state** — `signalFor(seconds, axis)`
+  has no mutable phase, so worker, tests and renderer cannot drift, a test can
+  ask for any moment directly, and a save/reload reproduces the same lights.
+- **Signals are driven by the sim clock, not a frame counter** — the worker
+  passes `clock.secondsOfDay` into `Traffic.tick`, so the lamps the client draws
+  are the exact phase the cars obeyed. A frame-driven light would visibly
+  disagree with the cars at high speed.
+- **Cars brake with the physical stop distance `sqrt(2·a·d)`** — a naive
+  "brake if within 0.6 m" check let a 13 m/s car sail through a red at 20×.
+  Following the physics means a car arrives at the stop line at zero speed from
+  any approach speed.
+- **A zebra opens only while its road is red AND the crossing flow is green** —
+  "road is red" alone made both directions open during the all-red clearance;
+  requiring the other axis green keeps pedestrians off the junction box in the
+  gap, exactly when a late car might still be clearing.
+- **One lamp per approach, no amber** — the sim only models go vs stop; adding
+  amber would be a state the cars do not obey, i.e. a lie in the visuals.

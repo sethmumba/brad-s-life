@@ -28,6 +28,7 @@ import { advanceNeeds } from './needs.ts';
 import type { Needs } from './needs.ts';
 import type { SmartObjectRegistry } from './smart-objects.ts';
 import type { LocationRegistry } from './location.ts';
+import type { CrossingGate } from './walker.ts';
 import { chooseAction } from './utility.ts';
 import type { UtilityContext } from './utility.ts';
 
@@ -37,6 +38,8 @@ export interface AgentWorld {
   clock: ClockState;
   /** Optional: lets the agent route to a building's door before going inside. */
   locations?: LocationRegistry;
+  /** Optional: makes the body wait at red zebra crossings (step 5.3). */
+  gate?: CrossingGate;
 }
 
 /** Beyond this many metres, walking to an object first heads for its building door. */
@@ -149,6 +152,7 @@ export class CharacterAgent {
       registry: world.registry,
       graph: world.graph,
       body: { x: this.bodyX, z: this.bodyZ },
+      ...(world.gate ? { gate: world.gate } : {}),
     };
   }
 
