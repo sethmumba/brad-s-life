@@ -1,0 +1,53 @@
+import { describe, expect, it } from 'vitest';
+import { describeRecord } from '../client/src/life-log.ts';
+import { computeState } from '../sim/state.ts';
+import { SimClock } from '../sim/clock.ts';
+import { NEED_START } from '../sim/needs.ts';
+import type { ActionRecord } from '../sim/agent.ts';
+
+describe('life log lines', () => {
+  it('reads as a sentence per action kind', () => {
+    expect(describeRecord({ at: '08:12', kind: 'eat' })).toBe('is hungry and eats');
+    expect(describeRecord({ at: '09:00', kind: 'sleep' })).toBe('is tired and sleeps');
+    expect(describeRecord({ at: '07:03', kind: 'go_to', targetId: 'bed_home' })).toBe(
+      'goes to the bed',
+    );
+  });
+
+  it('drops a graph-node target and never produces "goes to the "', () => {
+    expect(describeRecord({ at: '07:03', kind: 'go_to', targetId: '80,-5' })).toBe(
+      'goes for a walk',
+    );
+    expect(describeRecord({ at: '07:03', kind: 'go_to' })).toBe('goes for a walk');
+  });
+
+  it('names a target for a drive too', () => {
+    expect(describeRecord({ at: '07:03', kind: 'drive_to', targetId: 'car_home' })).toBe(
+      'drives to the car',
+    );
+  });
+});
+
+describe('SimState carries needs and history', () => {
+  const body = { x: 0, z: 0, heading: 0, moving: false };
+
+  it('defaults both to undefined so old callers are unchanged', () => {
+    const state = computeState(new SimClock({ startMinutes: 0 }), 0, body);
+    expect(state.needs).toBeUndefined();
+    expect(state.history).toBeUndefined();
+  });
+
+  it('passes the needs and history through', () => {
+    const history: ActionRecord[] = [{ at: '08:12', kind: 'eat', targetId: 'fridge_home' }];
+    const state = computeState(
+      new SimClock({ startMinutes: 0 }),
+      1,
+      body,
+      null,
+      { ...NEED_START },
+      history,
+    );
+    expect(state.needs?.hunger).toBe(NEED_START.hunger);
+    expect(state.history).toEqual(history);
+  });
+});

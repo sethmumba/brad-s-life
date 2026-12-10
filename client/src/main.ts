@@ -5,6 +5,8 @@ import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
 import { createHomeMesh } from './house.ts';
 import { createHud } from './hud.ts';
+import { createLifeLog } from './life-log.ts';
+import { createNeedsPanel } from './needs-panel.ts';
 import { createStatsOverlay } from './stats.ts';
 import { createTown } from './town.ts';
 import { createHome } from '../../sim/home.ts';
@@ -240,6 +242,8 @@ const worker = new Worker(new URL('./worker.ts', import.meta.url), {
 // Debug handle, same pattern as __cam: lets the headless check drive the sim.
 (globalThis as { __worker?: Worker }).__worker = worker;
 const hud = createHud(worker);
+const needsPanel = createNeedsPanel();
+const lifeLog = createLifeLog();
 
 let prevState: SimState | null = null;
 let currState: SimState | null = null;
@@ -257,6 +261,8 @@ worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   applyState(event.data);
   applyAction(event.data);
   hud.update(event.data);
+  needsPanel.update(event.data);
+  lifeLog.update(event.data);
 });
 
 function lerp(a: number, b: number, t: number): number {

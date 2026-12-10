@@ -5,6 +5,8 @@
 
 import type { Season, SimClock } from './clock.ts';
 import type { ActionKind } from './actions.ts';
+import type { ActionRecord } from './agent.ts';
+import type { Needs } from './needs.ts';
 import type { WalkerSnapshot } from './walker.ts';
 
 /** What the character is doing right now, for the renderer (Step 3.6). */
@@ -35,6 +37,10 @@ export interface SimState {
   character: CharacterState;
   /** Null when the character is idle with nothing worth doing. */
   action: ActionState | null;
+  /** Current need values, for the needs panel (Step 3.7). */
+  needs?: Needs;
+  /** Action log so far, for the life log (Step 3.7). */
+  history?: readonly ActionRecord[];
 }
 
 // The character's body comes from the Walker (which walked an A* path) or the
@@ -44,6 +50,8 @@ export function computeState(
   tick: number,
   body: WalkerSnapshot,
   action: ActionState | null = null,
+  needs?: Needs,
+  history?: readonly ActionRecord[],
 ): SimState {
   const s = clock.state;
   return {
@@ -63,5 +71,7 @@ export function computeState(
       moving: body.moving,
     },
     action,
+    ...(needs ? { needs } : {}),
+    ...(history ? { history } : {}),
   };
 }

@@ -904,6 +904,50 @@ a click while the character is eating does nothing until it finishes.
 
 **Next:** Step 3.7 — needs bars panel and life log.
 
+---
+
+## Step 3.7 — Needs panel and life log
+
+**Done:**
+
+- `sim/state.ts` — `SimState` gained optional `needs` and `history`; `computeState`
+  takes them as 5th/6th arguments. Optional, so every existing call and test is
+  unchanged; the worker passes `agent.needs` and `agent.history`.
+- `client/src/needs-panel.ts` — one row per `NEED_KEYS` entry, each a track +
+  fill bar. Rows are built once; `update` only mutates fill width and colour
+  (green ≥60, amber ≥30, red below) at ~4 Hz. Stress inverts its colour scale so
+  a high stress bar reads red, not green.
+- `client/src/life-log.ts` — appends one line per new `ActionRecord`
+  (`"08:12 — Alex is hungry and eats"`), reading straight from the history the
+  sim posts, so it survives speed changes and never double-logs (it tracks how
+  many records it has seen). Caps at 100 lines and auto-scrolls to the newest.
+  `describeRecord` is pure and unit-tested; a clicked graph-node target
+  (`80,-5`) reads "goes for a walk" instead of "goes to the 80".
+- `client/src/main.ts` — both panels wired into the worker message handler.
+  Panel ids `#needs` (under the stats box) and `#lifelog` (bottom right).
+
+**Verify:**
+
+- `npm test` → 16 files, 141 tests passed (new `tests/life-log.test.ts`: line
+  text per kind, node-target fallback, needs + history carried in `SimState`,
+  both still optional).
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- Headless Chrome + CDP, one game day at 20×: the panel shows ten bars with live
+  widths/colours (e.g. `energy 100% green`, `hunger 0% red`, `stress 9% green`),
+  and the log reads top to bottom
+  `07:00 goes to the fridge → 07:03 is hungry and eats → 10:37 relaxes →
+  16:17 relaxes → 17:37 goes to the shower → 17:44 takes a shower → 18:04 goes
+  to the bed → 18:07 is tired and sleeps → 02:11 is tired and sleeps`.
+- Screenshot: both panels over the scene, log auto-scrolled, render cost
+  unchanged at `calls 12`, `tris 532`.
+
+**Known issues:** the bars show no numeric value (colour + width only). The log
+has no scrollback/interaction and is not persisted (saves are Step 7.6). Entries
+repeat for the same action kind because each records a new action start, not a
+summary. No toilet object yet, so `bladder` and `social` drain to 0 over a day
+(same as Step 3.6).
+
 
 
 

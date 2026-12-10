@@ -27,7 +27,7 @@ let lastTime = performance.now();
 let tick = 0;
 
 function post(): void {
-  postMessage(computeState(clock, tick, body, actionState));
+  postMessage(computeState(clock, tick, body, actionState, agent.needs, agent.history));
 }
 
 function step(): void {
