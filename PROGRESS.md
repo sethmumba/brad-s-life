@@ -2192,3 +2192,64 @@ backup is Step 7.6. Step 7.6 also replaces the server-default life id with a
 real per-game one.
 
 **Next:** Step 7.2 — event to memory (turn notable sim events into memories).
+
+## Step 7.2 — Event to memory
+
+**Done:**
+
+- `sim/memory-events.ts` (new, headless, no Three.js) — `MemoryWatcher` turns the
+  sim's raw events into `SimMemory` drafts (the shape `client/src/memory-sync.ts`
+  already queues):
+  - **Actions** — only the notable kinds become memories: `work` (importance 2),
+    `eat` (2), `buy` (3), with " at <place>" when the body is standing at a
+    location door. `actionMemory(kind, place)` is pure and exported. Walking,
+    sleeping, relaxing, driving and washing are routine and produce nothing.
+  - **Rent** — one memory per charge (`importance 6`), keyed on the ledger's
+    `rentDay` guard, so a tick pass never logs the same rent twice.
+  - **Breakdown** — stress crossing `OVERWHELMED_STRESS` (85) logs once
+    (`importance 7`); staying high is silent, recovering and crossing again
+    logs again.
+  - **Money worry** — cash falling below `LOW_CASH` (80), once per crossing
+    (`importance 5`).
+  - **Skipped meal** — hunger ≤ `HUNGRY_NO_FOOD` (15) with an empty pantry, once
+    per crossing (`importance 4`).
+  - Consumes the agent's grow-only `history` by index (`seenHistory`), so it
+    only reads new entries; if the history shrinks (a fresh game) it resets
+    instead of replaying an old log. Deterministic, no `Math.random`.
+- `client/src/worker.ts` — owns one `MemoryWatcher`, fed once per sim tick
+  after the agent runs; produced memories go straight into the existing
+  `MemorySync` queue (step 7.1), which batches and pushes them to
+  `/api/memories` once per game-hour. Timestamps are game time
+  (`clock.totalSecondsElapsed * 1000`), not wall clock, so memory order matches
+  the sim. The " at <place>" label reuses a new `placeAt` helper.
+- `mind/world-view.ts` — `locationNameAt` now delegates to a new
+  `placeAt(view, x, z)` that returns `{ id, name }` (or undefined past 25 m), so
+  the memory can record the place id as well as the readable name.
+- `sim/headless.ts` — runs the same watcher over the headless day and prints a
+  `--- memories ---` list, so "a day of play produces a sensible memory list" is
+  provable from the CLI.
+- `tests/memory-events.test.ts` (7) — notable kinds only (with place text);
+  entries not double-logged as the log grows; rent once per charge (not per
+  tick, next month logs again); breakdown once per crossing (+ importances);
+  money-low and skipped-meal once; a shrunk history (fresh game) never replays;
+  and a full headless day where `Worked`/`Had a meal` counts match the action log
+  and the list stays short (<40) instead of one line per tick.
+
+**Verify:**
+
+- `npm test` → 49 files, 430 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three
+  chunk-size note only). `npx tsc --noEmit` → no errors.
+- `npm run sim:headless` → the day's `--- memories ---` reads
+  `07:03 [6] Rent was charged: ¤600. / 07:10 [2] Had a meal. /
+  16:40 [2] Worked. / 19:23 [2] Had a meal.` — a short, believable list.
+
+**Known issues:** importance values are fixed per event type, not yet scaled by
+context (surprise, relationship, repetition) — that tuning is a later polish.
+The place label only appears when the body is within 25 m of a location door
+(the same threshold `locationNameAt` uses), so a memory made mid-walk gets no
+place. No reflection/consolidation yet (Step 7.5). The watcher lives in the
+worker, so a headless test drives it directly (as `sim/headless.ts` does).
+
+**Next:** Step 7.3 — retrieval (rank memories by recency + importance +
+relevance from a bounded candidate set).

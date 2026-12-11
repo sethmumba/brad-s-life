@@ -20,9 +20,10 @@ import type { PlanOutcome } from '../../mind/planner.ts';
 import { TriggerMind } from '../../mind/decision.ts';
 import { NeedTriggerDetector, planBlockedTrigger } from '../../mind/triggers.ts';
 import type { Trigger } from '../../mind/triggers.ts';
-import { targetWorld, nearbyObjects, openPlaces, locationNameAt } from '../../mind/world-view.ts';
+import { targetWorld, nearbyObjects, openPlaces, locationNameAt, placeAt } from '../../mind/world-view.ts';
 import type { PlanState } from '../../sim/state.ts';
 import { MemorySync } from './memory-sync.ts';
+import { MemoryWatcher } from '../../sim/memory-events.ts';
 const world0 = createWorld();
 const clock = new SimClock({ startMinutes: 7 * 60 });
 // Start just inside the front door, facing north into the room.
@@ -80,6 +81,9 @@ const memorySync = new MemorySync({
   getPassword: () => appPassword,
 });
 let lastMemoryHour = -1;
+// Turns notable sim events into memories (step 7.2). Fed once per sim tick
+// after the agent has run, so the action log it sees is current.
+const memoryWatcher = new MemoryWatcher();
 
 /** Called when the host hands over the app password. */
 function enableMind(password: string): void {
@@ -282,6 +286,26 @@ function step(): void {
         }
       : null;
     tick += ticksRun;
+    // Notable events → memories (step 7.2). The watcher only reads the state the
+    // tick just produced, so it adds no cost to the frame loop.
+    {
+      const pos = agent.position;
+      const place = placeAt(VIEW, pos.x, pos.z);
+      for (const memory of memoryWatcher.observe({
+        // Game time, not wall clock, so memory order matches the sim and a
+        // headless day produces the same timestamps as the live app.
+        now: clock.totalSecondsElapsed * 1000,
+        clock: clock.state,
+        needs: agent.needs,
+        cash: agent.ledger.cash,
+        foodStock: agent.foodStock,
+        history: agent.history,
+        ...(agent.ledger.rentDay === undefined ? {} : { rentDay: agent.ledger.rentDay }),
+        ...(place ? { place } : {}),
+      })) {
+        memorySync.add(memory);
+      }
+    }
     // Once per game-hour, push collected memories (step 7.1). Nothing produces
     // them until step 7.2; the flush is a no-op while the queue is empty.
     const hour = Math.floor(clock.totalSecondsElapsed / 3600);

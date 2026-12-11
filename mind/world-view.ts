@@ -62,12 +62,23 @@ export function openPlaces(view: WorldView, clock: ClockState): OpenPlace[] {
 
 /** The nearest place's name, or "out in town" when no door is close. */
 export function locationNameAt(view: WorldView, x: number, z: number): string {
-  let best: { name: string; distance: number } | null = null;
+  return placeAt(view, x, z)?.name ?? 'out in town';
+}
+
+/** The nearest place (id + name) whose door is close, else undefined. */
+export function placeAt(
+  view: WorldView,
+  x: number,
+  z: number,
+): { id: string; name: string } | undefined {
+  let best: { id: string; name: string; distance: number } | null = null;
   for (const location of view.locations.all()) {
     for (const entrance of location.entrances) {
       const distance = Math.hypot(entrance.x - x, entrance.z - z);
-      if (!best || distance < best.distance) best = { name: location.name, distance };
+      if (!best || distance < best.distance) {
+        best = { id: location.id, name: location.name, distance };
+      }
     }
   }
-  return best && best.distance <= 25 ? best.name : 'out in town';
+  return best && best.distance <= 25 ? { id: best.id, name: best.name } : undefined;
 }

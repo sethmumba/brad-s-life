@@ -3,6 +3,7 @@
 import { CharacterAgent } from './agent.ts';
 import { SimClock, WEEKDAYS } from './clock.ts';
 import { NEED_START } from './needs.ts';
+import { MemoryWatcher } from './memory-events.ts';
 import { createWorld } from './world.ts';
 
 const world = createWorld();
@@ -10,6 +11,8 @@ const clock = new SimClock({ startMinutes: 7 * 60 });
 const needs = { ...NEED_START, hunger: 30, energy: 10 };
 // Start in the house, but out of reach of any furniture.
 const agent = new CharacterAgent(needs, { x: -46, z: -13 });
+const watcher = new MemoryWatcher();
+const memories: string[] = [];
 
 const SECONDS_PER_DAY = 24 * 60 * 60;
 // One game day at 20x, run instantly and deterministically: 200 game seconds a
@@ -27,11 +30,27 @@ for (let i = 0; i < ticksPerDay; i += 1) {
     clock: clock.state,
     locations: world.locations,
   });
+  // Memories use the game clock as their timestamp, so a headless day is
+  // reproducible and reads like a diary rather than a wall clock.
+  for (const memory of watcher.observe({
+    now: clock.totalSecondsElapsed * 1000,
+    clock: clock.state,
+    needs: agent.needs,
+    cash: agent.ledger.cash,
+    foodStock: agent.foodStock,
+    history: agent.history,
+    ...(agent.ledger.rentDay === undefined ? {} : { rentDay: agent.ledger.rentDay }),
+  })) {
+    memories.push(`${clock.formatTime()}  [${memory.importance}] ${memory.text}`);
+  }
 }
 
 for (const record of agent.history) {
   console.log(`${record.at}  ${record.kind}${record.targetId ? ` ${record.targetId}` : ''}`);
 }
+
+console.log('--- memories ---');
+for (const line of memories) console.log(line);
 
 const s = clock.state;
 console.log(
