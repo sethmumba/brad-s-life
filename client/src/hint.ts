@@ -1,4 +1,7 @@
-// Small on-screen controls card. H toggles it so the view can be clean.
+// Small on-screen controls card. Collapsed to a "?" button by default; click it
+// or press H to toggle.
+import { hudButton, hudPanel } from './hud-root.ts';
+
 const LINES = [
   'CLICK   queue a walk to the nearest path node',
   'FOLLOW  drag orbit · scroll zoom',
@@ -6,29 +9,28 @@ const LINES = [
   'M       top-down: drag pan · scroll zoom',
   'G       toggle graph debug overlay',
   'L       toggle lane graph overlay',
-  'H       hide this hint',
+  'H       toggle this help',
+  'F3      toggle the debug panel',
 ];
 
-export function createHint(): void {
-  const panel = document.createElement('div');
-  panel.id = 'hint';
-  Object.assign(panel.style, {
-    position: 'fixed',
-    left: '8px',
-    bottom: '8px',
-    padding: '6px 10px',
-    font: '11px/1.5 ui-monospace, Consolas, monospace',
-    color: '#dfefff',
-    background: 'rgba(10, 20, 30, 0.55)',
-    borderRadius: '4px',
-    pointerEvents: 'none',
-    whiteSpace: 'pre',
-  } satisfies Partial<CSSStyleDeclaration>);
-  panel.textContent = LINES.join('\n');
-  document.body.appendChild(panel);
+export function createHint(host: HTMLElement): void {
+  const card = hudPanel();
+  card.id = 'hint';
+  card.style.whiteSpace = 'pre';
+  card.style.display = 'none';
+  card.textContent = LINES.join('\n');
+  host.appendChild(card);
 
+  const button = hudButton('?');
+  button.title = 'Controls (H)';
+  host.appendChild(button);
+
+  function toggle(): void {
+    card.style.display = card.style.display === 'none' ? 'block' : 'none';
+  }
+  button.addEventListener('click', toggle);
   window.addEventListener('keydown', (event) => {
     if (event.key.toLowerCase() !== 'h') return;
-    panel.style.display = panel.style.display === 'none' ? '' : 'none';
+    toggle();
   });
 }

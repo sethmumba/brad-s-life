@@ -1,11 +1,11 @@
-// Cost log panel (instruction.md step 6.3): calls per game-hour and average
-// latency from /api/cost-log, plus a "store offline" flag. DOM only; no
-// Three.js. The app password is typed once and held for the session only.
+// Cost log (instruction.md step 6.3): calls per game-hour and average latency
+// from /api/cost-log, plus a "store offline" flag. DOM only; no Three.js. It is
+// a section of the debug panel, not its own floating box, and the app password
+// is typed into the modal once per session and held in memory only.
 
 import type { CostLogRow } from '../../server/store.ts';
-import { requestAppPassword } from './app-password.ts';
+import { getAppPassword } from './app-password.ts';
 
-const PANEL_ID = 'cost-log';
 const REFRESH_MS = 5000;
 
 interface CostLogPayload {
@@ -53,9 +53,6 @@ export function summariseCostLog(
 }
 
 export interface CostLogPanel {
-  readonly element: HTMLDivElement;
-  /** Set the password once per session; no storage. */
-  setPassword(password: string): void;
   /** Refetch now (called after a call, or on a timer by the host). */
   refresh(): Promise<void>;
   /** Game-hours elapsed since the life began, for calls-per-hour. */
@@ -63,53 +60,36 @@ export interface CostLogPanel {
   dispose(): void;
 }
 
-export function createCostLogPanel(): CostLogPanel {
+export function createCostLogPanel(host: HTMLElement): CostLogPanel {
   const panel = document.createElement('div');
-  panel.id = PANEL_ID;
-  Object.assign(panel.style, {
-    position: 'fixed',
-    right: '8px',
-    bottom: '170px',
-    padding: '8px 10px',
-    font: '11px/1.5 ui-monospace, Consolas, monospace',
-    color: '#eaf4ff',
-    background: 'rgba(10, 20, 30, 0.6)',
-    borderRadius: '6px',
-    minWidth: '190px',
-    pointerEvents: 'auto',
-    cursor: 'pointer',
-    whiteSpace: 'pre',
-  } satisfies Partial<CSSStyleDeclaration>);
-  panel.title = 'Click to enter the app password';
-  document.body.appendChild(panel);
+  panel.id = 'cost-log';
+  panel.style.whiteSpace = 'pre';
+  panel.textContent = 'cost log: locked';
+  host.appendChild(panel);
 
-  let password = '';
   let gameHours = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
-
-  panel.addEventListener('click', () => {
-    const entered = requestAppPassword();
-    if (entered) {
-      password = entered;
-      void refresh();
-      if (!timer) timer = setInterval(() => void refresh(), REFRESH_MS);
-    }
-  });
 
   function render(text: string): void {
     panel.textContent = text;
   }
-  render('cost log: click to enter app password');
 
   async function refresh(): Promise<void> {
+    // Read the password at call time: it is entered through the top-right lock
+    // button, which may be pressed after this panel was created.
+    const password = getAppPassword();
     if (!password) {
-      render('cost log: enter app password to view');
+      render('cost log: locked (use 🔒)');
       return;
     }
     try {
       const response = await fetch(`/api/cost-log?limit=200`, {
         headers: { 'x-app-password': password },
       });
+      if (response.status === 401) {
+        render('cost log: wrong password');
+        return;
+      }
       const payload = (await response.json()) as CostLogPayload;
       if (payload.storeOffline) {
         render('cost log: store offline (queued)');
@@ -118,8 +98,8 @@ export function createCostLogPanel(): CostLogPanel {
       const s = summariseCostLog(payload.rows, gameHours);
       render(
         [
-          `calls ${s.calls}  ${s.perGameHour.toFixed(1)}/game-h`,
-          `latency avg ${s.avgLatencyMs} ms  fail ${s.failures}`,
+          `cost log: ${s.calls} calls · ${s.perGameHour.toFixed(1)}/game-h`,
+          `latency avg ${s.avgLatencyMs} ms · fail ${s.failures}`,
           `tokens ${s.tokensIn} in / ${s.tokensOut} out`,
           `quota ${s.quotaRemaining ?? '—'}`,
         ].join('\n'),
@@ -129,13 +109,12 @@ export function createCostLogPanel(): CostLogPanel {
     }
   }
 
+  function ensureTimer(): void {
+    if (!timer) timer = setInterval(() => void refresh(), REFRESH_MS);
+  }
+  ensureTimer();
+
   return {
-    element: panel,
-    setPassword(value: string) {
-      password = value;
-      void refresh();
-      if (!timer) timer = setInterval(() => void refresh(), REFRESH_MS);
-    },
     setGameHours(hours: number) {
       gameHours = hours;
     },

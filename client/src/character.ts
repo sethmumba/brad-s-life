@@ -32,13 +32,19 @@ const POSES: Record<CharacterPose, PoseTarget> = {
   eat: { y: CHARACTER_Y, rotX: 0.25 },
 };
 
-const LABEL_FONT = 'bold 40px ui-monospace, Consolas, monospace';
+// The label is a small pill: a rounded translucent capsule with 12 px-scale
+// text, so it stays readable at any zoom instead of a big square block.
+const LABEL_FONT = '600 22px ui-monospace, Consolas, monospace';
 const LABEL_PAD = 12;
-const LABEL_HEIGHT_M = 0.9;
+const LABEL_HEIGHT_M = 0.7;
 // Fixed canvas size: resizing a canvas after its texture was first uploaded
 // leaves the GPU copy at the old size, so the label renders the previous text.
 const LABEL_CANVAS_W = 512;
 const LABEL_CANVAS_H = 64;
+
+// Above this camera distance the label fades out, so a far view is uncluttered.
+const LABEL_FADE_NEAR = 22;
+const LABEL_FADE_FAR = 30;
 
 export interface Character {
   group: THREE.Group;
@@ -54,6 +60,8 @@ export interface Character {
   ): void;
   /** Text shown above the head; '' hides the label. Repaints only on change. */
   setActionLabel(text: string): void;
+  /** Camera distance in metres; the label fades out when the view is far. */
+  setLabelDistance(distance: number): void;
 }
 
 export function createCharacter(): Character {
@@ -90,6 +98,26 @@ export function createCharacter(): Character {
   label.visible = false;
   group.add(label);
   let labelText = '';
+  let labelOpacity = 1;
+  let labelDistance = 0;
+
+  // A rounded translucent pill behind the text: one path, no blur, so it
+  // composites cheaply and reads as a badge rather than a block.
+  function drawPill(ctx: CanvasRenderingContext2D, width: number): void {
+    const r = LABEL_CANVAS_H / 2 - 2;
+    ctx.beginPath();
+    ctx.moveTo(2 + r, 2);
+    ctx.lineTo(width - 2 - r, 2);
+    ctx.arcTo(width - 2, 2, width - 2, 2 + r, r);
+    ctx.lineTo(width - 2, LABEL_CANVAS_H - 2 - r);
+    ctx.arcTo(width - 2, LABEL_CANVAS_H - 2, width - 2 - r, LABEL_CANVAS_H - 2, r);
+    ctx.lineTo(2 + r, LABEL_CANVAS_H - 2);
+    ctx.arcTo(2, LABEL_CANVAS_H - 2, 2, LABEL_CANVAS_H - 2 - r, r);
+    ctx.lineTo(2, 2 + r);
+    ctx.arcTo(2, 2, 2 + r, 2, r);
+    ctx.closePath();
+    ctx.fill();
+  }
 
   function setActionLabel(text: string): void {
     if (text === labelText) return;
@@ -105,17 +133,37 @@ export function createCharacter(): Character {
       Math.ceil(ctx.measureText(text).width) + LABEL_PAD * 2,
     );
     ctx.clearRect(0, 0, LABEL_CANVAS_W, LABEL_CANVAS_H);
-    ctx.fillStyle = 'rgba(10, 20, 30, 0.65)';
-    ctx.fillRect(0, 0, width, LABEL_CANVAS_H);
+    ctx.fillStyle = 'rgba(8, 16, 24, 0.78)';
+    drawPill(ctx, width);
     ctx.fillStyle = '#eaf4ff';
     ctx.font = LABEL_FONT;
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, LABEL_PAD, LABEL_CANVAS_H / 2);
+    ctx.fillText(text, LABEL_PAD, LABEL_CANVAS_H / 2 + 1);
     texture.needsUpdate = true;
     label.userData.text = text; // read by debug checks
     // Keep the sprite's aspect ratio so the text is not stretched.
     label.scale.set((LABEL_HEIGHT_M * width) / LABEL_CANVAS_H, LABEL_HEIGHT_M, 1);
     label.visible = true;
+    applyLabelOpacity();
+  }
+
+  function applyLabelOpacity(): void {
+    labelMaterial.opacity = labelOpacity;
+    label.visible = labelText !== '' && labelOpacity > 0.01;
+  }
+
+  function setLabelDistance(distance: number): void {
+    if (distance === labelDistance) return;
+    labelDistance = distance;
+    const next =
+      distance <= LABEL_FADE_NEAR
+        ? 1
+        : distance >= LABEL_FADE_FAR
+          ? 0
+          : 1 - (distance - LABEL_FADE_NEAR) / (LABEL_FADE_FAR - LABEL_FADE_NEAR);
+    if (Math.abs(next - labelOpacity) < 0.02) return;
+    labelOpacity = next;
+    if (labelText) applyLabelOpacity();
   }
   // ----------------------
 
@@ -155,5 +203,5 @@ export function createCharacter(): Character {
     body.rotation.x = poseRotX + lean;
   }
 
-  return { group, update, setActionLabel };
+  return { group, update, setActionLabel, setLabelDistance };
 }

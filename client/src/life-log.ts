@@ -1,11 +1,13 @@
 // Life log (instruction.md step 3.7): a scrolling feed of what the character
 // did, e.g. "08:12 — Alex is hungry and eats". Reads the action history the sim
-// posts in SimState and appends only the entries it has not seen yet.
+// posts in SimState and appends only the entries it has not seen yet. Keeps the
+// last 8 lines so the panel stays a glance, not a wall.
 import type { ActionRecord } from '../../sim/agent.ts';
 import type { SimState } from '../../sim/state.ts';
+import { hudPanel } from './hud-root.ts';
 
 const NAME = 'Alex';
-const MAX_LINES = 100;
+const MAX_LINES = 8;
 
 // "bed_home" → "bed"; a clicked graph node id like "80,-5" has no letters and
 // reads badly, so it is dropped.
@@ -44,25 +46,19 @@ export function describeRecord(record: ActionRecord): string {
   }
 }
 
-export function createLifeLog(): { update(state: SimState): void } {
-  const panel = document.createElement('div');
+export function createLifeLog(host: HTMLElement): { update(state: SimState): void } {
+  const panel = hudPanel();
   panel.id = 'lifelog';
-  Object.assign(panel.style, {
-    position: 'fixed',
-    right: '8px',
-    bottom: '8px',
-    width: '300px',
-    maxHeight: '190px',
-    overflowY: 'auto',
-    padding: '8px 10px',
-    font: '11px/1.45 ui-monospace, Consolas, monospace',
-    color: '#dfefff',
-    background: 'rgba(10, 20, 30, 0.55)',
-    borderRadius: '4px',
-    pointerEvents: 'none',
-    userSelect: 'none',
-  } satisfies Partial<CSSStyleDeclaration>);
-  document.body.appendChild(panel);
+  panel.style.width = '300px';
+  panel.style.maxHeight = '180px';
+  panel.style.overflowY = 'auto';
+
+  const title = document.createElement('div');
+  title.textContent = 'life log';
+  title.className = 'hud-muted';
+  title.style.marginBottom = '4px';
+  panel.appendChild(title);
+  host.appendChild(panel);
 
   let seen = 0;
 
@@ -71,15 +67,29 @@ export function createLifeLog(): { update(state: SimState): void } {
     if (!history || history.length <= seen) return;
     for (let i = seen; i < history.length; i += 1) {
       const record = history[i];
-      if (!record) continue;
-      const line = document.createElement('div');
-      line.textContent = `${record.at} — ${NAME} ${describeRecord(record)}`;
-      panel.appendChild(line);
+      if (record) panel.appendChild(lineFor(record));
     }
     seen = history.length;
-    // Trim the oldest lines so the DOM cannot grow without bound.
-    while (panel.childElementCount > MAX_LINES) panel.firstElementChild?.remove();
+    // Keep only the newest MAX_LINES; the title is the first child.
+    while (panel.childElementCount > MAX_LINES + 1) {
+      panel.children[1]?.remove();
+    }
     panel.scrollTop = panel.scrollHeight;
+  }
+
+  function lineFor(record: ActionRecord): HTMLDivElement {
+    const line = document.createElement('div');
+    line.className = 'lifelog-line';
+    line.style.display = 'flex';
+    line.style.gap = '6px';
+    const time = document.createElement('span');
+    time.className = 'hud-muted';
+    time.style.flexShrink = '0';
+    time.textContent = record.at;
+    const text = document.createElement('span');
+    text.textContent = `${NAME} ${describeRecord(record)}`;
+    line.append(time, text);
+    return line;
   }
 
   return { update };

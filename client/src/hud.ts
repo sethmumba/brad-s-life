@@ -1,9 +1,12 @@
-// Clock HUD: date/time display and speed controls. Driven by SimState messages
-// from the sim worker. No Three.js here — just DOM updates and worker messages.
+// Clock HUD: date/time display, speed controls and the app-password lock.
+// Driven by SimState messages from the sim worker. No Three.js here — just DOM
+// updates and worker messages.
 //
 // The HUD is cheap to touch (~4 Hz) so it never competes with the frame loop.
 import { SPEEDS } from '../../sim/clock.ts';
 import type { SimState } from '../../sim/state.ts';
+import { getAppPassword, hasAppPassword, onAppPassword, openPasswordModal } from './app-password.ts';
+import { hudButton, hudPanel } from './hud-root.ts';
 
 const SPEED_LABELS: Record<number, string> = {
   0: 'Pause',
@@ -15,37 +18,43 @@ const SPEED_LABELS: Record<number, string> = {
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 
-export function createHud(worker: Worker): {
+const ACTIVE_BG = 'rgba(255,215,107,0.28)';
+const ACTIVE_BORDER = '#ffd76b';
+const IDLE_BG = 'rgba(255,255,255,0.08)';
+const IDLE_BORDER = 'rgba(255,255,255,0.3)';
+
+export function createHud(
+  worker: Worker,
+  host: HTMLElement,
+): {
   update(state: SimState): void;
   dispose(): void;
 } {
-  const panel = document.createElement('div');
+  const panel = hudPanel();
   panel.id = 'hud';
-  Object.assign(panel.style, {
-    position: 'fixed',
-    top: '8px',
-    right: '8px',
-    padding: '10px 14px',
-    font: '13px/1.5 ui-monospace, Consolas, monospace',
-    color: '#eaf4ff',
-    background: 'rgba(10, 20, 30, 0.6)',
-    borderRadius: '6px',
-    pointerEvents: 'auto',
-    userSelect: 'none',
-  } satisfies Partial<CSSStyleDeclaration>);
 
-  const timeLine = document.createElement('div');
+  const header = document.createElement('div');
+  header.style.display = 'flex';
+  header.style.alignItems = 'center';
+  header.style.justifyContent = 'space-between';
+  header.style.gap = '10px';
+
+  const timeLine = document.createElement('span');
   timeLine.style.fontSize = '16px';
   timeLine.style.fontWeight = '600';
-  panel.appendChild(timeLine);
+  header.appendChild(timeLine);
+
+  const lock = hudButton('🔒');
+  lock.title = 'App password';
+  header.appendChild(lock);
+  panel.appendChild(header);
 
   const dateLine = document.createElement('div');
-  dateLine.style.opacity = '0.85';
+  dateLine.className = 'hud-muted';
   panel.appendChild(dateLine);
 
   // Wallet line: real money, not the 0..100 security bar (Step 4.5).
   const walletLine = document.createElement('div');
-  walletLine.style.opacity = '0.85';
   panel.appendChild(walletLine);
 
   const bar = document.createElement('div');
@@ -56,24 +65,27 @@ export function createHud(worker: Worker): {
 
   const buttons = new Map<number, HTMLButtonElement>();
   for (const speed of SPEEDS) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    const label = SPEED_LABELS[speed] ?? String(speed);
-    btn.textContent = label;
+    const btn = hudButton(SPEED_LABELS[speed] ?? String(speed));
     btn.title = `Set speed ${SPEED_LABELS[speed]}`;
-    btn.style.padding = '4px 10px';
-    btn.style.font = 'inherit';
-    btn.style.cursor = 'pointer';
-    btn.style.borderRadius = '4px';
-    btn.style.border = '1px solid rgba(255,255,255,0.35)';
-    btn.style.background = 'rgba(255,255,255,0.08)';
-    btn.style.color = '#eaf4ff';
     btn.addEventListener('click', () => worker.postMessage({ speed }));
     bar.appendChild(btn);
     buttons.set(speed, btn);
   }
 
-  document.body.appendChild(panel);
+  host.appendChild(panel);
+
+  function setLockState(unlocked: boolean): void {
+    lock.textContent = unlocked ? '🔓' : '🔒';
+    lock.title = unlocked ? 'Password set for this session' : 'Enter app password';
+  }
+  setLockState(hasAppPassword());
+  onAppPassword((password) => setLockState(password.length > 0));
+
+  lock.addEventListener('click', () => {
+    // Already unlocked: keep the button as a status light, no re-prompt.
+    if (getAppPassword()) return;
+    void openPasswordModal('App password');
+  });
 
   let lastUpdate = -1;
   let lastSpeed = -1;
@@ -103,8 +115,8 @@ export function createHud(worker: Worker): {
     for (const [speed, btn] of buttons) {
       const active = speed === state.speed;
       btn.style.opacity = active ? '1' : '0.55';
-      btn.style.borderColor = active ? '#ffd76b' : 'rgba(255,255,255,0.35)';
-      btn.style.background = active ? 'rgba(255,215,107,0.25)' : 'rgba(255,255,255,0.08)';
+      btn.style.borderColor = active ? ACTIVE_BORDER : IDLE_BORDER;
+      btn.style.background = active ? ACTIVE_BG : IDLE_BG;
     }
   }
 

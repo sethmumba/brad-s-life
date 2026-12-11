@@ -9,6 +9,7 @@ import { createBuildingMesh } from './house.ts';
 import { createLaneView } from './lanes.ts';
 import { createTrafficLights, createZebraStripes } from './traffic-lights.ts';
 import { CROSSING_WIDTH } from '../../sim/map.ts';
+import { createHudRoot } from './hud-root.ts';
 import { createHud } from './hud.ts';
 import { createLifeLog } from './life-log.ts';
 import { createNeedsPanel } from './needs-panel.ts';
@@ -181,12 +182,12 @@ function applyAction(state: SimState): void {
   const action = state.action;
   const name = targetName(action?.targetId);
   const verb = action ? ACTION_LABELS[action.kind] : '';
-  // "walking to bed", "eating" — the target only adds meaning when travelling.
+  // "Alex · walking to bed", "Alex · eating" — the pill names who and what.
   const text =
     action && name && action.kind === 'go_to'
-      ? `${verb} to ${name}`
+      ? `Alex · ${verb} to ${name}`
       : action
-        ? verb
+        ? `Alex · ${verb}`
         : '';
   poseNow = (action && ACTION_POSES[action.kind]) || 'stand';
 
@@ -317,10 +318,39 @@ const worker = new Worker(new URL('./worker.ts', import.meta.url), {
 ) => worker.postMessage({ foodStock: meals });
 (globalThis as { __foodStock?: () => number | undefined }).__foodStock = () =>
   currState?.foodStock;
-const hud = createHud(worker);
-const needsPanel = createNeedsPanel();
-const lifeLog = createLifeLog();
-const mindPanel = createMindPanel();
+const hudRoot = createHudRoot();
+const hud = createHud(worker, hudRoot['top-right']);
+const needsPanel = createNeedsPanel(hudRoot['top-left']);
+const lifeLog = createLifeLog(hudRoot['bottom-right']);
+const stats = createStatsOverlay(renderer, hudRoot['top-left']);
+const mindPanel = createMindPanel(stats.debug);
+const plannerPanel = document.createElement('div');
+plannerPanel.style.whiteSpace = 'pre';
+plannerPanel.textContent = 'planner: off';
+stats.debug.appendChild(plannerPanel);
+let lastPlannerText = 'planner: off';
+function updatePlanner(state: SimState): void {
+  const plan = state.plan;
+  const text = plan
+    ? `planner: ${plan.source}${plan.reason ? ` (${plan.reason})` : ''}` +
+      (plan.blocks && plan.blocks.length > 0
+        ? `\n${plan.blocks
+            .slice(0, 4)
+            .map((b) => `${b.startHour}-${b.endHour} ${b.label}`)
+            .join('\n')}`
+        : '')
+    : 'planner: off';
+  if (text !== lastPlannerText) {
+    lastPlannerText = text;
+    plannerPanel.textContent = text;
+  }
+}
+createHint(hudRoot['bottom-left']);
+
+// Cost log (step 6.3) lives inside the debug panel; it reads /api/cost-log once
+// the app password is entered via the top-right lock button.
+const costLogPanel = createCostLogPanel(stats.debug);
+(globalThis as { __costLog?: typeof costLogPanel }).__costLog = costLogPanel;
 
 // The sim worker holds the mind (step 6.6). When the app password is entered
 // (once per session), hand it over so the planner can call the proxy. The
@@ -347,6 +377,7 @@ worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   needsPanel.update(event.data);
   lifeLog.update(event.data);
   mindPanel.update(event.data);
+  updatePlanner(event.data);
 });
 
 function lerp(a: number, b: number, t: number): number {
@@ -470,14 +501,6 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-const stats = createStatsOverlay(renderer);
-createHint();
-
-// Cost log panel (step 6.3): click it once to enter the app password for this
-// session; it then reads /api/cost-log. Hidden while the brain is off (no calls).
-const costLogPanel = createCostLogPanel();
-(globalThis as { __costLog?: typeof costLogPanel }).__costLog = costLogPanel;
-
 let gameHoursLogged = -1;
 
 let lastMs = -1;
@@ -524,6 +547,8 @@ renderer.setAnimationLoop((nowMs) => {
   playerCar.update(interpolatedPlayerCar());
 
   rig.update(dt);
+  // Fade the action label when the camera is far (one cheap distance check).
+  character.setLabelDistance(camera.position.distanceTo(character.group.position));
   stats.setMode(rig.mode);
   renderer.render(scene, camera);
   stats.update(nowMs);
