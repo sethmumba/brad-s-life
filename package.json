@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:api": "node --env-file-if-exists=.env server/dev-server.ts",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "lint": "eslint .",

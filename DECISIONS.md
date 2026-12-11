@@ -266,3 +266,28 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   gap, exactly when a late car might still be clearing.
 - **One lamp per approach, no amber** — the sim only models go vs stop; adding
   amber would be a state the cars do not obey, i.e. a lie in the visuals.
+
+## Step 6.2
+
+- **All provider-specific code lives in `server/llm-adapter.ts`** — URL, model,
+  headers, error codes, `x-quota-remaining` and JSON parsing. A provider swap
+  rewrites one file; the handler and the mind layer only see typed `LLMError`s.
+- **The handler does not retry** — retry/backoff belongs to the mind layer
+  (step 6.1), which must also switch to the fallback AI. Retrying inside the
+  serverless function would multiply latency and burn the concurrency budget.
+- **The server never reads in-memory state for correctness** — the per-IP and
+  per-day counters are best effort only (serverless instances do not share
+  memory); the real budget is `LLM_CALL_BUDGET_PER_GAME_HOUR` in the mind layer.
+- **Provider error messages are redacted, not just headers** — a provider can
+  echo the key it was sent in its error body (seen in tests), so the handler
+  masks the API key and the app password in every message it returns.
+- **Mind-layer client only knows `/api/llm`** — `ProxyLLMClient` keeps the app
+  password in memory for the session and enforces `LLM_MAX_CONCURRENT` with a
+  queue; it remembers the daily-quota reset and stops calling until then.
+- **Vercel function timeout (for the owner):** Hobby truncates serverless
+  functions at 60 s (2024+), Pro 300 s. `LLM_TIMEOUT_MS=20000` is safely below
+  both; the mind layer's client timeout defaults to 18 s so it fires first and
+  the fallback AI takes over while the server request is still pending.
+- **Dev wiring:** `npm run dev:api` runs `server/dev-server.ts` (the same
+  handler), and Vite proxies `/api` to it, so the browser stays same-origin and
+  no CORS is needed. `APP_ACCESS_PASSWORD` must be set in `.env` for it.

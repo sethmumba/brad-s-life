@@ -1663,3 +1663,69 @@ server proxy lands (Step 6.2). `mind/` is new; the worker does not import it yet
 **Next:** Step 6.2 — LLM proxy + app access password.
 
 ---
+
+---
+
+## Step 6.2 — LLM proxy and access password
+
+**Done:**
+
+- `server/auth.ts` — `passwordMatches` hashes both sides (SHA-256) then
+  `timingSafeEqual`, so the comparison is constant time and cannot throw on a
+  length mismatch.
+- `server/llm-adapter.ts` — the ONE provider file: OpenAI-compatible
+  `POST {base}/chat/completions`, Bearer auth, `max_tokens` clamped to
+  `LLM_MAX_OUTPUT_TOKENS`, provider timeout via `AbortController`. Maps
+  `401/403 → auth`, `429 session_limit_reached → rate_limit` (Retry-After kept),
+  `429 daily_quota_exceeded → daily_quota` (reset at 00:00 UTC),
+  `503 → upstream` (Retry-After kept), `502 → upstream`,
+  `400 context_length_exceeded → context_length`, everything else `upstream`.
+  Reads and returns `x-quota-remaining`.
+- `server/llm-handler.ts` — the plain request handler both the dev server and
+  Vercel call: 401 without the right `x-app-password`, 405, 413 >256 kB, 400 on
+  a malformed message list (1–24 messages, roles system/user/assistant, ≤24 k
+  chars each), best-effort per-IP (30/min) and per-day (400) caps, every call
+  reported to an injectable `onCall` cost-log sink. Provider messages are
+  redacted (the API key and the password are masked if echoed back).
+- `server/proxy-config.ts` — builds the proxy config from env only, names any
+  missing variable, never echoes a value.
+- `server/dev-server.ts` + `npm run dev:api` — the local Node server running the
+  same handler; `vite.config.ts` proxies `/api` to it (same origin in dev).
+- `api/llm.ts` — thin Vercel wrapper (adapts `IncomingMessage` → `ProxyRequest`
+  and back). No logic duplicated; the owner drops it in unchanged.
+- `mind/proxy-client.ts` — `ProxyLLMClient` for the browser side: sends the app
+  password in `x-app-password` (held in memory for the session only), enforces
+  `LLM_MAX_CONCURRENT` with a `LimitQueue`, refuses calls while the daily quota
+  is spent (remembers `resetAt`), and turns proxy error bodies into typed
+  `LLMError`s. It never knows the API key.
+- `.env.example` — `APP_ACCESS_PASSWORD=` added (blank).
+- Tests: `tests/llm-proxy.test.ts` (14) — password timing-safe comparison
+  (equal/unequal-length/wrong), 401 before any provider call, 405, 413, bad
+  message bodies, a good proxy call with the Bearer header and quota header,
+  every provider error mapped to its kind with no secret echoed, a timeout kind,
+  per-IP + per-day caps, cost-log records without secrets, adapter non-JSON and
+  empty-content failure, the mind queue's concurrency cap, the password header
+  sent, and the daily-quota lock-out until reset. `tests/proxy-config.test.ts`
+  (3) — missing names, ready config + defaults, broken URL.
+
+**Verify:**
+
+- `npm test` → 38 files, 300 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three chunk
+  note only).
+- Live proxy (`node --env-file-if-exists=.env scripts/check-proxy.mjs`, dev API
+  server on :8787, `APP_ACCESS_PASSWORD` set locally): wrong password → `401
+  unauthorized`; right password → `200` with a real model reply
+  (`deepseek-v4.1-flash-free`, `tokensIn 638`, `tokensOut 50`, `latencyMs 7106`,
+  `quotaRemaining 157117503`) and **no** part of the API key in the reply.
+- `grep -rn "LLM_API_KEY" client/` → only in comments; the client bundle never
+  reads it (the only client code that touches the API is `mind/proxy-client.ts`,
+  which sends the app password to `/api/llm`).
+
+**Known issues:** a live call takes ~2–7 s on the free provider, so the planner
+must stay async (it does, Step 6.6). The server's rate caps are best effort only
+(serverless memory is not shared); the real budget is the mind layer's. The
+Vercel wrapper is untested against an actual Vercel runtime until the owner's
+first deploy (Step 13.4 smoke test covers it).
+
+**Next:** Step 6.3 — Store interface (SQLite + Turso) and the LLM cost log.
