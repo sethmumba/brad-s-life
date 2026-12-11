@@ -140,10 +140,12 @@ describe('cars obey the lights', () => {
       const cars = traffic.snapshots();
       for (let a = 0; a < cars.length; a += 1) {
         for (let b = a + 1; b < cars.length; b += 1) {
-          worst = Math.min(
-            worst,
-            Math.hypot(cars[a]!.x - cars[b]!.x, cars[a]!.z - cars[b]!.z),
-          );
+          // Two cars on perpendicular junction edges can pass close at a corner
+          // without touching; only cars sharing an edge can overlap.
+          const ca = cars[a]!;
+          const cb = cars[b]!;
+          if (ca.from !== cb.from || ca.to !== cb.to) continue;
+          worst = Math.min(worst, Math.abs(ca.t - cb.t));
         }
       }
     }

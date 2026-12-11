@@ -1537,3 +1537,82 @@ car that entered on green while the light turned; the all-red window covers it
 in practice. Screenshot FPS is headless software GL, not real-hardware.
 
 **Next:** Step 5.4 — player car in the driveway and `drive_to`.
+
+---
+
+## Step 5.4 — Player car
+
+**Done:**
+
+- `sim/car.ts` — `PlayerCar`, the character's own vehicle. Same physics as the
+  rule-based traffic (accel/decel, car-following gap to real cars on its own edge
+  and the edge it is about to join, red lights via `signalAtApproach`, parking
+  speed on the last leg) but on a **planned** route: Dijkstra over the lane graph
+  from the bay the car stands in to the target bay, then `driveToBay` starts it.
+  It pulls out of its driveway on the graph (never teleports onto the street),
+  turns at junctions only where the plan says, and reports
+  `{ x, z, heading, speed, phase, bay }` whether parked or driving.
+- `sim/drive.ts` — `DriveAction`, the `drive_to` trip in three legs: walk to the
+  parked car, drive the lane graph, get out and walk from the bay to the target
+  location's door. Throws `DriveUnavailable` when there is no bay, the car is
+  already out, or the legs cannot route; the agent then walks instead.
+- `sim/lanes.ts` — `driveway` edge kind and a `ParkingBay` record per bay. The
+  westbound north lane is split at the home and office driveways (`-45,-2` and
+  `15,-2`) so a car turns into a bay at a real lane node. Two-way driveway edges
+  at 4 m/s.
+- `sim/parking.ts` — the bay table (`park_home`, `park_office`) with the location
+  each serves; `parkingSpots(lanes)` keeps only bays the lane network has a
+  driveway to.
+- `sim/traffic.ts` — follow rule carries across a lane split (`sameDirection`),
+  so splitting the north lane does not create a phantom gap and two cars never
+  land on top of each other; the hard bumper stop stays same-edge. Rule-based
+  cars never take a `driveway`.
+- `sim/actions.ts` — `CarHandle` / `TrafficFeed` interfaces (what the agent needs
+  from the car and live traffic), no DOM/Three.js.
+- `sim/agent.ts` — owns the commute: a `work` or `buy` whose location has a
+  parking bay and whose door is more than 20 m away becomes a `drive_to` first,
+  with the original request retried after parking. Missing car/bays/graph, or a
+  `DriveUnavailable`, silently falls back to the old walk, so headless tests and
+  worlds without a car are unchanged.
+- `sim/state.ts` / `client/src/worker.ts` — `SimState.playerCar`; the worker owns
+  the `PlayerCar`, ticks it with game time and posts its pose.
+- `client/src/player-car.ts` — one low-poly body + cabin pair in its own group,
+  drawn apart from the traffic fleet.
+- `client/src/main.ts` — the player's car is interpolated between the last two
+  states like the traffic (so 6 Hz sim reads smooth), and `client/src/lanes.ts`
+  gets a `driveway` overlay colour.
+- `scripts/check-player-car.mjs` — manual headless-browser check (not in suite).
+- `tests/player-car.test.ts` (10) — starts parked in the home bay; drives the
+  lane graph (not a straight line) and parks in the office bay; refuses a second
+  drive while out; a zero/negative step changes nothing; over one weekday the
+  agent records `drive_to` and then `work` with the car parked at the office;
+  the body leaves the car (more than 1 m from the parked pose); with the car
+  taken away first the character still walks to work; the parking table has home
+  and office bays with a serving location, off the through lanes.
+- `tests/signals.test.ts` — the "cars stay apart" check now compares cars that
+  share an edge, since two cars on perpendicular junction edges may pass close at
+  a corner without touching (the lane split made the old centre-distance check
+  report a false overlap).
+
+**Verify:**
+
+- `npm test` → 35 files, 272 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing chunk note).
+- Headless run (`node` on the real world, 20×): `07:03 go_to fridge → 07:06 eat
+  → 09:00 drive_to office → 10:43 go_to desk → 10:53 work`; car ends parked in
+  `park_office`, body 8 m away at the desk. Lane trace: leaves the home driveway,
+  west along the north lane, U-turns at the map edge, east to `15,-2`, turns into
+  the office bay at 4 m/s and stops.
+- Headless browser (`scripts/check-player-car.mjs`, dev :5180): start pose
+  `park_home (-45,-7.5)`; after `speed 20` the history shows
+  `drive_to:office_brightwater_logistics` then `work:desk_office`, the car ends
+  `parked` in `park_office (15,-7.5)`, the body is 8.05 m from it. Render
+  `calls 29 / tris 3,072`, player car visible at the bay.
+
+**Known issues:** the body rides with the car but is not visibly "in" it (no
+seat pose); it pops out at the bay. The commute trigger is work + groceries to a
+location with a bay; other trips walk. Parking bays are two fixed spots; no
+occupancy. Cars are two boxes until Phase 14. `drive_to` still exists as a plain
+walk when no car/bay is present, for headless worlds.
+
+**Next:** Step 5.5 — bus line with timetable, stops and `take_bus`.

@@ -16,7 +16,7 @@ export const LANE_SPEED_UTURN = 4;
 /** Lane offset from a road's centre line: half of half a road width. */
 export const LANE_OFFSET = 2;
 
-export type LaneEdgeKind = 'lane' | 'turn' | 'uturn';
+export type LaneEdgeKind = 'lane' | 'turn' | 'uturn' | 'driveway';
 
 /** Which road an approach belongs to, so a traffic light can take turns. */
 export type JunctionAxis = 'main' | 'cross' | 'side';
@@ -46,6 +46,19 @@ export interface LaneJunction {
   maxZ: number;
   /** The two axes that take turns at the light, in order. */
   order: readonly [JunctionAxis, JunctionAxis];
+}
+
+/**
+ * A parking spur: a short two-way drive off a lane to a building's parking bay.
+ * The player car uses these; rule-based traffic never turns into one.
+ */
+export interface ParkingBay {
+  id: string;
+  /** Where the car stands when parked. */
+  x: number;
+  z: number;
+  /** Heading it faces when parked (radians, atan2(dx, dz)). */
+  heading: number;
 }
 
 /** Stable node id from a coordinate, matching the pedestrian map's style. */
@@ -188,8 +201,12 @@ const LANES: ReadonlyArray<readonly [Point, Point, number]> = [
   // Main street, eastbound on the south lane and westbound on the north lane.
   [[-80, 2], [-6, 2], LANE_SPEED_MAIN],
   [[6, 2], [80, 2], LANE_SPEED_MAIN],
-  [[80, -2], [6, -2], LANE_SPEED_MAIN],
-  [[-6, -2], [-80, -2], LANE_SPEED_MAIN],
+  // Westbound north lane, split where the office and home driveways join it
+  // (step 5.4), so a car can turn into a bay at a real node.
+  [[80, -2], [15, -2], LANE_SPEED_MAIN],
+  [[15, -2], [6, -2], LANE_SPEED_MAIN],
+  [[-6, -2], [-45, -2], LANE_SPEED_MAIN],
+  [[-45, -2], [-80, -2], LANE_SPEED_MAIN],
   // Cross street: southbound on the west lane, northbound on the east lane.
   [[-2, -60], [-2, -46], LANE_SPEED_CROSS],
   [[-2, -34], [-2, -6], LANE_SPEED_CROSS],
@@ -211,9 +228,35 @@ const UTURNS: ReadonlyArray<readonly [Point, Point]> = [
   [[80, -38], [80, -42]],
 ];
 
+/**
+ * Parking spurs: a short driveway off a lane to a bay. Two-way (in and out), and
+ * rule-based traffic never takes one, so a parked car never blocks the street.
+ * Home bay sits off the westbound north lane in front of the house; office bay
+ * off the south lane by the office door. Heading is the way the car faces when
+ * parked.
+ */
+const PARKING_SPEED = 4;
+
+interface ParkingSpec {
+  id: string;
+  /** Lane node the drive leaves and rejoins. */
+  from: Point;
+  bay: Point;
+}
+
+const PARKING: ParkingSpec[] = [
+  // In front of home (house spans x -49..-41, door at x -45, z -11), north
+  // sidewalk is z -5, so the car backs into a bay at z -7.5 just off the lane.
+  { id: 'park_home', from: [-45, -2], bay: [-45, -7.5] },
+  // In front of the office (spans x 10..20, door at x 15, z -11).
+  { id: 'park_office', from: [15, -2], bay: [15, -7.5] },
+];
+
 export interface LaneNetwork {
   graph: LaneGraph;
   junctions: LaneJunction[];
+  /** Player-car parking bays (step 5.4), keyed by id. */
+  parking: ParkingBay[];
 }
 
 export function createLaneNetwork(): LaneNetwork {
@@ -231,6 +274,20 @@ export function createLaneNetwork(): LaneNetwork {
   for (const [from, to, speed] of LANES) graph.addEdge(from, to, speed, 'lane');
   for (const [from, to] of UTURNS) graph.addEdge(from, to, LANE_SPEED_UTURN, 'uturn');
 
+  const parking: ParkingBay[] = [];
+  for (const spec of PARKING) {
+    // Both directions: in from the lane and back out, at a crawl.
+    graph.addEdge(spec.from, spec.bay, PARKING_SPEED, 'driveway');
+    graph.addEdge(spec.bay, spec.from, PARKING_SPEED, 'driveway');
+    parking.push({
+      id: spec.id,
+      x: spec.bay[0],
+      z: spec.bay[1],
+      // Facing away from the road, so the nose points at the house.
+      heading: Math.atan2(0, spec.bay[1] - spec.from[1]),
+    });
+  }
+
   const junctions = JUNCTIONS.map((spec) => ({
     id: spec.id,
     approaches: Object.fromEntries(
@@ -243,5 +300,5 @@ export function createLaneNetwork(): LaneNetwork {
     order: spec.order,
   }));
 
-  return { graph, junctions };
+  return { graph, junctions, parking };
 }

@@ -6,6 +6,8 @@ import type { AgentWorld } from '../../sim/agent.ts';
 import { SimClock, GAME_SECONDS_PER_TICK, type Speed } from '../../sim/clock.ts';
 import { NEED_START } from '../../sim/needs.ts';
 import { createCrossingGate } from '../../sim/signals.ts';
+import { PlayerCar } from '../../sim/car.ts';
+import { parkingSpots } from '../../sim/parking.ts';
 import { computeState } from '../../sim/state.ts';
 import type { ActionState } from '../../sim/state.ts';
 import { Traffic } from '../../sim/traffic.ts';
@@ -23,6 +25,9 @@ const traffic = new Traffic(world0.lanes.graph, world0.lanes.junctions, 1);
 // across a zebra waits for its light (step 5.3).
 const gate = createCrossingGate(world0.graph, world0.lanes.junctions, () => traffic.clockSeconds);
 
+// The character's own car (step 5.4): drives the lane graph to a bay and parks.
+const car = new PlayerCar(world0.lanes.graph, world0.lanes.junctions, parkingSpots(world0.lanes));
+
 // Scratch objects so a tick allocates nothing in the hot path.
 const world: AgentWorld = {
   registry: world0.registry,
@@ -30,6 +35,9 @@ const world: AgentWorld = {
   clock: clock.state,
   locations: world0.locations,
   gate,
+  car,
+  parking: parkingSpots(world0.lanes),
+  traffic: () => traffic.snapshots(),
 };
 let actionState: ActionState | null = null;
 
@@ -48,6 +56,7 @@ function post(): void {
       agent.foodStock,
       agent.ledger,
       traffic.snapshots(),
+      car.pose(),
     ),
   );
 }

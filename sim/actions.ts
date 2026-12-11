@@ -17,6 +17,7 @@ import type { NeedKey, Needs } from './needs.ts';
 import { DEFAULT_REACH, distanceToObject } from './smart-objects.ts';
 import type { Offer, SmartObjectRegistry } from './smart-objects.ts';
 import type { Path } from './pathfinding.ts';
+import type { CarSnapshot } from './traffic.ts';
 import { Walker, walkTo } from './walker.ts';
 import type { CrossingGate, WalkerSnapshot } from './walker.ts';
 
@@ -51,7 +52,22 @@ export interface ActionContext {
   body: { x: number; z: number };
   /** Optional crossing gate, so a walk waits at a red pedestrian light. */
   gate?: CrossingGate;
+  /** Optional player car (step 5.4). Drives the lane graph; may be absent headless. */
+  car?: CarHandle;
 }
+
+/** What the agent needs from the car to move it; `sim/car.ts` provides it. */
+export interface CarHandle {
+  parked: boolean;
+  parkedIn: string | null;
+  driveToBay(bayId: string): boolean;
+  advance(gameSeconds: number, secondsOfDay: number, others: readonly CarSnapshot[]): void;
+  /** The car's current position, heading and speed. */
+  pose(): { x: number; z: number; heading: number; speed: number };
+}
+
+/** Live traffic positions, so the player's car can queue behind real cars. */
+export type TrafficFeed = () => readonly CarSnapshot[];
 
 interface ActionDefinition {
   /** Use a smart object in reach that offers this. */

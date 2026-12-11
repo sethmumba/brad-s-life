@@ -64,6 +64,22 @@ function edgeKey(edge: LaneEdge): string {
   return `${edge.from}>${edge.to}`;
 }
 
+/** True when two lane edges follow the same straight line (a split lane). */
+function sameDirection(a: LaneEdge, b: LaneEdge, graph: LaneGraph): boolean {
+  const a0 = graph.getNode(a.from);
+  const a1 = graph.getNode(a.to);
+  const b0 = graph.getNode(b.from);
+  const b1 = graph.getNode(b.to);
+  const ax = a1.x - a0.x;
+  const az = a1.z - a0.z;
+  const bx = b1.x - b0.x;
+  const bz = b1.z - b0.z;
+  const cross = ax * bz - az * bx;
+  const dot = ax * bx + az * bz;
+  // Collinear and the same way: cross ≈ 0 and dot > 0 (a U-turn has dot < 0).
+  return Math.abs(cross) < 1e-6 && dot > 0;
+}
+
 export class Traffic {
   private readonly graph: LaneGraph;
   private readonly junctionOfTurn: Map<string, string>;
@@ -154,20 +170,35 @@ export class Traffic {
       if (junction !== undefined) busy.add(junction);
     }
 
-    // Nearest car ahead on the same edge (higher t), for the follow rule.
-    const ahead = new Map<number, number>();
+    // Nearest car ahead, by bumper gap. A car on our own edge counts by its
+    // position; one on the lane we are about to join counts across the edge
+    // end, so a lane split at a driveway still queues properly.
+    const gapAhead = new Map<number, number>();
+    // Hard bumper stop only applies to a car on the same edge.
+    const aheadSameEdge = new Map<number, number>();
     for (const car of this.cars) {
-      let best = Infinity;
+      let gap = Infinity;
+      let sameEdge = Infinity;
       for (const other of this.cars) {
-        if (other === car || other.edge !== car.edge || other.t <= car.t) continue;
-        best = Math.min(best, other.t);
+        if (other === car) continue;
+        if (other.edge === car.edge) {
+          if (other.t > car.t) {
+            sameEdge = Math.min(sameEdge, other.t);
+            gap = Math.min(gap, other.t - car.t);
+          }
+          continue;
+        }
+        if (other.edge === car.next && sameDirection(car.edge, other.edge, this.graph)) {
+          gap = Math.min(gap, car.edge.length - car.t + other.t);
+        }
       }
-      ahead.set(car.id, best);
+      gapAhead.set(car.id, gap);
+      aheadSameEdge.set(car.id, sameEdge);
     }
 
     for (const car of this.cars) {
       const limit = car.edge.speed;
-      const clearance = (ahead.get(car.id) ?? Infinity) - car.t - CAR_LENGTH;
+      const clearance = (gapAhead.get(car.id) ?? Infinity) - CAR_LENGTH;
       // Bumper-to-bumper style: the target speed falls with the gap ahead.
       const followFactor = Math.max(
         0,
@@ -201,9 +232,9 @@ export class Traffic {
 
       car.t += car.speed * realSeconds;
 
-      // Hard stop before the bumper ahead: the smooth target can still creep
-      // into a queue at low speed.
-      const aheadT = ahead.get(car.id) ?? Infinity;
+      // Hard stop before the bumper ahead on the same edge: the smooth target
+      // can still creep into a queue at low speed.
+      const aheadT = aheadSameEdge.get(car.id) ?? Infinity;
       let maxT = aheadT - CAR_LENGTH - 0.2;
       // Hard stop at a red too: a car must never cross its stop line on red.
       if (red) maxT = Math.min(maxT, car.edge.length - 0.05);
@@ -246,6 +277,17 @@ export class Traffic {
         car.t = Math.min(overshoot, car.edge.length);
         if (nextJunctionId !== undefined) busy.add(nextJunctionId);
         if (car.speed > car.edge.speed) car.speed = car.edge.speed;
+        // A lane split can leave a car just ahead on the new edge; never let the
+        // crossing land on top of it.
+        for (const other of this.cars) {
+          if (other === car || other.edge !== car.edge) continue;
+          if (other.t <= car.t) continue;
+          const limit = other.t - CAR_LENGTH - 0.2;
+          if (car.t > limit) {
+            car.t = Math.max(0, limit);
+            car.speed = 0;
+          }
+        }
       }
     }
   }
@@ -271,12 +313,13 @@ export class Traffic {
     });
   }
 
-  /** Next edge: a random exit of the current edge's end, avoiding a U-turn
-   * unless it is the only option (every node has at least one exit). */
+  /** Next edge: a random exit of the current edge's end, avoiding a U-turn and
+   * a private driveway (that is the player's car's business) unless nothing else
+   * is left. Every node has at least one exit. */
   private chooseNext(edge: LaneEdge): LaneEdge {
     const options = this.graph
       .outgoing(edge.to)
-      .filter((e) => e.kind !== 'uturn');
+      .filter((e) => e.kind !== 'uturn' && e.kind !== 'driveway');
     const pool = options.length > 0 ? options : this.graph.outgoing(edge.to);
     return pool[pickIndex(this.rng, pool.length)]!;
   }

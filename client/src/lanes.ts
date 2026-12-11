@@ -11,6 +11,7 @@ const KIND_COLOURS: Record<LaneEdgeKind, number> = {
   lane: 0xffc24a,
   turn: 0x59e0ff,
   uturn: 0xff6aa8,
+  driveway: 0xb9c26a,
 };
 
 export interface LaneView {

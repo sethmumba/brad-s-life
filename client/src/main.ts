@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createCameraRig } from './camera.ts';
 import { createCarFleet } from './cars.ts';
+import { createPlayerCar } from './player-car.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
@@ -127,6 +128,12 @@ scene.add(character.group);
 // so cars glide at 60 fps even though the sim ticks at 6 Hz.
 const fleet = createCarFleet(CAR_COUNT);
 scene.add(fleet.group);
+
+// The player's own car (step 5.4), drawn apart from the traffic so it reads as
+// the character's vehicle.
+const playerCar = createPlayerCar();
+scene.add(playerCar.group);
+(globalThis as { __playerCar?: typeof playerCar }).__playerCar = playerCar;
 // Debug handle so the headless check can read the camera; harmless in prod.
 (globalThis as { __cam?: THREE.PerspectiveCamera }).__cam = camera;
 // Same reason, for rendering a one-off frame from a fixed viewpoint.
@@ -399,8 +406,7 @@ function interpolatedCars(): { cars: typeof renderCars; count: number } {
   return { cars: renderCars, count };
 }
 
-function interpolatedPosition(): { x: number; y: number; z: number; heading: number } {
-  if (!prevState || !currState) return renderPos;
+function interpolatedPosition(): { x: number; y: number; z: number; heading: number } {  if (!prevState || !currState) return renderPos;
   const now = performance.now();
   const alpha = Math.min(Math.max((now - stateReceivedAt) / TICK_INTERVAL_MS, 0), 1);
   renderPos.x = lerp(prevState.character.x, currState.character.x, alpha);
@@ -412,6 +418,38 @@ function interpolatedPosition(): { x: number; y: number; z: number; heading: num
     alpha,
   );
   return renderPos;
+}
+
+// The player's car glides on the same interpolation as the body, so a 6 Hz sim
+// still reads as smooth motion. One scratch object, reused every frame.
+const renderCar = { x: 0, z: 0, heading: 0, speed: 0, phase: 'parked', bay: null } as {
+  x: number;
+  z: number;
+  heading: number;
+  speed: number;
+  phase: 'parked' | 'driving';
+  bay: string | null;
+};
+
+function interpolatedPlayerCar(): typeof renderCar | undefined {
+  const to = currState?.playerCar;
+  if (!to) return undefined;
+  const from = prevState?.playerCar ?? to;
+  const now = performance.now();
+  const alpha = Math.min(Math.max((now - stateReceivedAt) / TICK_INTERVAL_MS, 0), 1);
+  if (Math.hypot(to.x - from.x, to.z - from.z) > 25) {
+    renderCar.x = to.x;
+    renderCar.z = to.z;
+    renderCar.heading = to.heading;
+  } else {
+    renderCar.x = lerp(from.x, to.x, alpha);
+    renderCar.z = lerp(from.z, to.z, alpha);
+    renderCar.heading = lerpAngle(from.heading, to.heading, alpha);
+  }
+  renderCar.speed = to.speed;
+  renderCar.phase = to.phase;
+  renderCar.bay = to.bay;
+  return renderCar;
 }
 // -------------------------------------------
 
@@ -459,6 +497,7 @@ renderer.setAnimationLoop((nowMs) => {
   // Cars: interpolated from the sim snapshots, drawn as instanced boxes.
   const cars = interpolatedCars();
   fleet.update(cars.cars, cars.count);
+  playerCar.update(interpolatedPlayerCar());
 
   rig.update(dt);
   stats.setMode(rig.mode);

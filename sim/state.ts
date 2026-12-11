@@ -8,6 +8,7 @@ import type { ActionKind } from './actions.ts';
 import type { ActionRecord } from './agent.ts';
 import type { Needs } from './needs.ts';
 import type { CarSnapshot } from './traffic.ts';
+import type { PlayerCarView } from './car.ts';
 import type { WalkerSnapshot } from './walker.ts';
 
 /** What the character is doing right now, for the renderer (Step 3.6). */
@@ -49,6 +50,8 @@ export interface SimState {
   debt?: number;
   /** Rule-based traffic positions (Step 5.2). */
   cars?: readonly CarSnapshot[];
+  /** The player's own car, parked or driving (Step 5.4). */
+  playerCar?: PlayerCarView;
 }
 
 // The character's body comes from the Walker (which walked an A* path) or the
@@ -63,6 +66,7 @@ export function computeState(
   foodStock?: number,
   ledger?: { cash: number; debt: number },
   cars?: readonly CarSnapshot[],
+  playerCar?: PlayerCarView,
 ): SimState {
   const s = clock.state;
   return {
@@ -87,5 +91,6 @@ export function computeState(
     ...(foodStock === undefined ? {} : { foodStock }),
     ...(ledger ? { cash: ledger.cash, debt: ledger.debt } : {}),
     ...(cars ? { cars } : {}),
+    ...(playerCar ? { playerCar } : {}),
   };
 }

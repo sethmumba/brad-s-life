@@ -7,7 +7,14 @@
 // retries the same request once it arrives.
 
 import { approachObjectAction, beginAction, walkToPointAction } from './actions.ts';
-import type { ActionContext, ActiveAction, ActionKind, ActionRequest } from './actions.ts';
+import type {
+  ActionContext,
+  ActiveAction,
+  ActionKind,
+  ActionRequest,
+  CarHandle,
+  TrafficFeed,
+} from './actions.ts';
 import type { ClockState } from './clock.ts';
 import { ActionQueue } from './action-queue.ts';
 import { GROCERY_COST, GROCERY_MEALS, START_FOOD_STOCK } from './food.ts';
@@ -28,6 +35,8 @@ import { advanceNeeds } from './needs.ts';
 import type { Needs } from './needs.ts';
 import type { SmartObjectRegistry } from './smart-objects.ts';
 import type { LocationRegistry } from './location.ts';
+import { DriveAction, DriveUnavailable } from './drive.ts';
+import type { ParkingSpot } from './car.ts';
 import type { CrossingGate } from './walker.ts';
 import { chooseAction } from './utility.ts';
 import type { UtilityContext } from './utility.ts';
@@ -40,6 +49,11 @@ export interface AgentWorld {
   locations?: LocationRegistry;
   /** Optional: makes the body wait at red zebra crossings (step 5.3). */
   gate?: CrossingGate;
+  /** Optional player car and its parking bays (step 5.4). */
+  car?: CarHandle;
+  parking?: readonly ParkingSpot[];
+  /** Optional live traffic, so the player's car queues behind real cars. */
+  traffic?: TrafficFeed;
 }
 
 /** Beyond this many metres, walking to an object first heads for its building door. */
@@ -65,7 +79,7 @@ export class CharacterAgent {
 
   private bodyX: number;
   private bodyZ: number;
-  private currentAction: ActiveAction | null = null;
+  private currentAction: ActiveAction | DriveAction | null = null;
   /** A request that was blocked by distance; retried after the approach walk. */
   private pending: ActionRequest | null = null;
 
@@ -85,7 +99,7 @@ export class CharacterAgent {
     this.needs.money = securityFrom(this.ledger);
   }
 
-  get current(): ActiveAction | null {
+  get current(): ActiveAction | DriveAction | null {
     return this.currentAction;
   }
 
@@ -118,7 +132,11 @@ export class CharacterAgent {
         kind === 'work'
           ? Math.min(gameMinutes, this.currentAction.remainingMinutes)
           : 0;
-      this.currentAction.update(gameMinutes);
+      if (this.currentAction instanceof DriveAction) {
+        this.currentAction.update(gameMinutes, world.clock.hour * 3600 + world.clock.minute * 60 + world.clock.second);
+      } else {
+        this.currentAction.update(gameMinutes);
+      }
       if (workedMinutes > 0 && isPaidTime(world.clock)) {
         earnSalary(this.ledger, workedMinutes);
         this.needs.money = securityFrom(this.ledger);
@@ -180,7 +198,19 @@ export class CharacterAgent {
       return; // nothing worth doing yet
     }
 
-    const action = beginAction(request, this.context(world));
+    // A trip to another part of town is a good moment to take the car, so the
+    // character commutes by car to work and back (step 5.4).
+    const commute = this.commuteLocation(request, world);
+    if (commute) {
+      const drive = this.beginRequest({ kind: 'drive_to', targetId: commute }, world);
+      if (drive instanceof DriveAction) {
+        this.pending = request; // run the original request once we park
+        this.begin(drive, world);
+        return;
+      }
+    }
+
+    const action = this.beginRequest(request, world);
     if (action) {
       this.pending = null;
       this.begin(action, world);
@@ -213,6 +243,26 @@ export class CharacterAgent {
       return;
     }
     this.pending = null; // cannot run it at all; drop it
+  }
+
+  /**
+   * The location the character should drive to before running `request`, or null
+   * when walking is fine. Only trips that leave the block (work, groceries) use
+   * the car, and only while it is parked and the trip is long enough to be worth
+   * the detour.
+   */
+  private commuteLocation(request: ActionRequest, world: AgentWorld): string | null {
+    if (!world.car?.parked || !world.locations || !world.parking) return null;
+    if (request.kind !== 'work' && request.kind !== 'buy') return null;
+    if (!request.targetId) return null;
+    const object = world.registry.get(request.targetId);
+    const locationId = object?.location;
+    if (!locationId) return null;
+    if (!world.parking.some((spot) => spot.locationId === locationId)) return null;
+    const entrance = world.locations.get(locationId)?.entrances[0];
+    if (!entrance) return null;
+    const distance = Math.hypot(entrance.x - this.bodyX, entrance.z - this.bodyZ);
+    return distance > ENTRANCE_ROUTE_DISTANCE ? locationId : null;
   }
 
   /**
@@ -259,7 +309,7 @@ export class CharacterAgent {
     if (walk) this.begin(walk, world);
   }
 
-  private begin(action: ActiveAction, world: AgentWorld): void {
+  private begin(action: ActiveAction | DriveAction, world: AgentWorld): void {
     action.start();
     this.currentAction = action;
     const { hour, minute } = world.clock;
@@ -268,5 +318,38 @@ export class CharacterAgent {
       kind: action.kind,
       ...(action.targetId === undefined ? {} : { targetId: action.targetId }),
     });
+  }
+
+  /**
+   * Start a request, turning a `drive_to` into a DriveAction when the car and
+   * bays exist, and falling back to the ordinary walk otherwise (no car yet, the
+   * car is out, or the target has no bay).
+   */
+  private beginRequest(
+    request: ActionRequest,
+    world: AgentWorld,
+  ): ActiveAction | DriveAction | null {
+    if (request.kind === 'drive_to' && request.targetId) {
+      const car = world.car;
+      const parking = world.parking;
+      const locations = world.locations;
+      const traffic = world.traffic;
+      if (car && parking && locations && traffic) {
+        try {
+          return new DriveAction(request.targetId, { x: this.bodyX, z: this.bodyZ }, {
+            graph: world.graph,
+            locations,
+            car,
+            traffic,
+            spots: parking,
+            ...(world.gate ? { gate: world.gate } : {}),
+          });
+        } catch (error) {
+          if (!(error instanceof DriveUnavailable)) throw error;
+          // No bay or car busy: a walk still gets where it was going.
+        }
+      }
+    }
+    return beginAction(request, this.context(world));
   }
 }
