@@ -1616,3 +1616,50 @@ occupancy. Cars are two boxes until Phase 14. `drive_to` still exists as a plain
 walk when no car/bay is present, for headless worlds.
 
 **Next:** Step 5.5 — bus line with timetable, stops and `take_bus`.
+
+---
+
+## Step 6.1 — LLM client interface
+
+**Done:**
+
+- `mind/llm.ts` — the mind layer's client vocabulary, headless (no Three.js, no
+  DOM, no fetch of its own):
+  - `LLMClient.complete(messages, options)` with `LLMRequestOptions`
+    (`maxOutputTokens`, `timeoutMs`, `purpose` tag for the cost log) and
+    `LLMResponse` (`text`, `model`, `tokensIn/Out`, `latencyMs`,
+    `quotaRemaining`).
+  - `LLMError` with a `kind` from the §7b set (`timeout`, `rate_limit`,
+    `daily_quota`, `upstream`, `auth`, `context_length`, `network`,
+    `invalid_response`) plus `retryAfterMs`, `resetAt` and HTTP `status`, so the
+    caller can decide between retry, prompt shortening and fallback.
+  - `completeWithRetry` / `RetryingLLMClient` — retries only the transient kinds
+    (timeout, rate limit, upstream, network), exponential backoff
+    `400 ms · 2ⁿ` capped at 8 s, and the provider's `Retry-After` wins when
+    present. Daily quota, auth, context length and invalid responses return at
+    once (fallback AI, never a wasted retry). Sleep is injectable, so tests run
+    instantly.
+  - `estimateTokens` / `estimateMessagesTokens` — the ~4 chars/token estimate
+    the cost log and the prompt builder reuse.
+  - `MockLLM` — canned replies in order (strings or queued errors), repeated
+    last good reply, records every call/option. `FailingLLM` — always fails with
+    one error, for the fallback tests.
+- `tests/llm.test.ts` (11) — mock ordering/repeat/token counts/queued errors;
+  the retryable-kind table; backoff and cap; Retry-After; retry-then-succeed;
+  retry budget exhausted (3 calls, 2 waits); no retry for daily quota or a
+  non-LLM error; `RetryingLLMClient`; token estimate.
+
+**Verify:**
+
+- `npm test` → 36 files, 283 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three chunk
+  note only).
+- `grep -rn three mind/` → no matches.
+
+**Known issues:** no real transport yet — `MockLLM` is the only client until the
+server proxy lands (Step 6.2). `mind/` is new; the worker does not import it yet
+(planner is Step 6.6).
+
+**Next:** Step 6.2 — LLM proxy + app access password.
+
+---
