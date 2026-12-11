@@ -1729,3 +1729,71 @@ Vercel wrapper is untested against an actual Vercel runtime until the owner's
 first deploy (Step 13.4 smoke test covers it).
 
 **Next:** Step 6.3 — Store interface (SQLite + Turso) and the LLM cost log.
+
+---
+
+## Step 6.3 — Store interface and cost log
+
+**Done:**
+
+- `server/store.ts` — the `Store` interface (`migrate`, `appendCostLog`,
+  `recentCostLog`, `close`), `CostLogRow`, `CostLogQuery`, the shared
+  `MIGRATIONS` list (one `cost_log` table, indexed on `life_id, at`), and
+  `clampLimit` (default 200, hard cap 1000 — every read is bounded because Turso
+  bills rows scanned).
+- `server/sqlite-store.ts` — local dev store on `node:sqlite` (built into Node
+  24, no dependency), WAL mode, transactional batched inserts, per-migration
+  records in `lifesim_migrations`, and `StoreUnavailableError` on any failure.
+- `server/turso-store.ts` — production store over Turso's HTTP v2 pipeline API:
+  one request per batch with Bearer auth, `libsql://` accepted, typed
+  value conversion, `migrate` running the same list, and `storeFromEnv` picking
+  Turso only when **both** env vars are set, otherwise the SQLite file.
+- `server/cost-log.ts` — `CostLog` batches rows (flush at 25 or after 1.5 s) and
+  re-queues them when the store is down; `handleCostLogRequest` (GET
+  `/api/cost-log?life=&limit=&since=`, password required) returns
+  `{ rows, storeOffline }` and never 500s on a store outage.
+- `server/dev-server.ts` — now also serves `/api/cost-log` and wires
+  `onCall → CostLog → Store` (Turso or SQLite). `api/llm.ts` and the new
+  `api/cost-log.ts` do the same for Vercel, sharing the same handlers.
+- `client/src/cost-log-panel.ts` — bottom-right panel: click to enter the app
+  password once per session, then "calls N · X.X/game-h", average latency,
+  failures, tokens in/out, quota remaining, or "store offline (queued)".
+  `summariseCostLog` is pure and unit-tested.
+- `client/src/app-password.ts` — the session password, in memory only (no
+  localStorage/sessionStorage).
+- `.env.example` — `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `LIFESIM_DB_FILE`
+  (all blank); the Turso token stays server-only.
+- Tests: `tests/store.test.ts` (14) — the same migrate/append/read/isolate/since/
+  limit contract run against SQLite and a reference in-memory store; `clampLimit`;
+  the Turso HTTP request shape (URL, Bearer auth, batch + close) and typed row
+  parsing; an HTTP error becoming `StoreUnavailableError` with no token leak;
+  `storeFromEnv` selection; batching, re-queue on a failing store; the endpoint's
+  401/rows/`storeOffline` behaviour; the summary maths.
+
+**Verify:**
+
+- `npm test` → 39 files, 314 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three chunk
+  note only).
+- Live round trip (`scripts/check-cost-log.mjs`, dev API on :8787, SQLite file):
+  a real LLM call returned `200` in ~3.5 s, and `GET /api/cost-log` then showed
+  the row — `purpose check`, `ok true`, tokens 634/70, `latencyMs 3377`,
+  `quotaRemaining 149250186`, `storeOffline false`.
+- **Store pulled away** (Turso vars pointed at a dead host): the LLM call still
+  returned `200`, and the cost-log endpoint answered `200` with
+  `storeOffline: true` and no rows — the game keeps running.
+- Browser (`scripts/check-cost-panel.mjs`, dev :5180): panel reads "cost log:
+  click to enter app password", then after the password shows
+  `calls 1 · 0.1/game-h · latency avg 3586 ms · tokens 640 in / 7 out ·
+  quota 143901426`; **0** localStorage/sessionStorage keys (password not
+  persisted). Screenshot: panel sits above the life log with no overlap.
+- Render cost unchanged: `fps 52`, `calls 29`, `tris 3,036` (headless software
+  GL); the panel is DOM only.
+
+**Known issues:** memory and relationship tables do not exist yet (Step 7.1
+adds them to the same migration list). The Turso path is covered by mocked HTTP
+tests only — it needs a real Turso database to end-to-end verify, which the
+owner sets up at Step 13.4 (`npm run db:migrate`). The cost-log panel shows the
+last 200 rows; no per-workflow breakdown until the brain logs purposes (Step 6.6).
+
+**Next:** Step 6.4 — action schema and validator.

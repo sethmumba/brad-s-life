@@ -1,0 +1,226 @@
+// Production store: Turso (libSQL) over its HTTP v2 pipeline API. Chosen over
+// the @libsql/client dependency because a handful of statements need no native
+// module and no extra package (DECISIONS.md, step 6.3). Works on Node and the
+// Vercel runtime alike, and everything is batched into one request so Turso
+// scans and round trips stay small.
+
+import { MIGRATIONS, StoreUnavailableError, clampLimit, fromRawCostRow } from './store.ts';
+import { SQLiteStore } from './sqlite-store.ts';
+import type {
+  CostLogQuery,
+  CostLogRow,
+  RawCostRow,
+  Store,
+} from './store.ts';
+
+type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
+
+type Arg =
+  | { type: 'text'; value: string }
+  | { type: 'integer'; value: string }
+  | { type: 'float'; value: number }
+  | { type: 'null' };
+
+type Value =
+  | { type: 'text'; value: string }
+  | { type: 'integer'; value: string }
+  | { type: 'float'; value: number }
+  | { type: 'null' }
+  | { type: 'blob'; base64: string };
+
+interface ExecResult {
+  cols: Array<{ name: string }>;
+  rows: Value[][];
+  affected_row_count: number;
+}
+
+interface PipelineResponse {
+  results: Array<
+    | { type: 'ok'; response: { type: 'execute'; result: ExecResult } }
+    | { type: 'error'; error: { message: string; code?: string } }
+  >;
+}
+
+export interface TursoOptions {
+  url: string;
+  authToken: string;
+  fetchFn?: FetchLike;
+  timeoutMs?: number;
+}
+
+const text = (value: string): Arg => ({ type: 'text', value });
+const int = (value: number): Arg => ({ type: 'integer', value: String(Math.trunc(value)) });
+
+function valueToJs(value: Value): string | number | null {
+  switch (value.type) {
+    case 'null':
+      return null;
+    case 'integer':
+      return Number(value.value);
+    case 'float':
+      return value.value;
+    case 'blob':
+      return value.base64;
+    default:
+      return value.value;
+  }
+}
+
+export class TursoStore implements Store {
+  private readonly url: string;
+  private readonly authToken: string;
+  private readonly fetchFn: FetchLike;
+  private readonly timeoutMs: number;
+
+  constructor(options: TursoOptions) {
+    // Accept both the plain host and the libsql:// scheme Turso shows.
+    this.url = options.url.replace(/^libsql:\/\//, 'https://').replace(/\/+$/, '');
+    this.authToken = options.authToken;
+    this.fetchFn = options.fetchFn ?? fetch;
+    this.timeoutMs = options.timeoutMs ?? 15000;
+  }
+
+  /** One HTTP round trip; several statements, in order, in one transaction. */
+  private async pipeline(statements: Array<{ sql: string; args?: Arg[] }>): Promise<ExecResult[]> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let response: Response;
+    try {
+      response = await this.fetchFn(`${this.url}/v2/pipeline`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${this.authToken}`,
+        },
+        body: JSON.stringify({
+          requests: [
+            ...statements.map((statement) => ({
+              type: 'execute',
+              stmt: {
+                sql: statement.sql,
+                args: statement.args ?? [],
+                want_rows: true,
+              },
+            })),
+            { type: 'close' },
+          ],
+        }),
+        signal: controller.signal,
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.name : 'unknown';
+      throw new StoreUnavailableError(`Turso unreachable (${reason})`, { cause: error });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!response.ok) {
+      throw new StoreUnavailableError(`Turso HTTP ${response.status}`);
+    }
+    let body: PipelineResponse;
+    try {
+      body = (await response.json()) as PipelineResponse;
+    } catch (error) {
+      throw new StoreUnavailableError('Turso returned invalid JSON', { cause: error });
+    }
+
+    const results: ExecResult[] = [];
+    for (const result of body.results ?? []) {
+      if (result.type === 'error') {
+        throw new StoreUnavailableError(`Turso: ${result.error.message}`);
+      }
+      // The trailing `close` has no execute payload.
+      if ('response' in result && result.response && 'result' in result.response) {
+        results.push(result.response.result);
+      }
+    }
+    return results;
+  }
+
+  async migrate(): Promise<void> {
+    await this.pipeline([
+      {
+        sql: `CREATE TABLE IF NOT EXISTS lifesim_migrations (
+          name TEXT PRIMARY KEY,
+          applied_at INTEGER NOT NULL
+        )`,
+      },
+    ]);
+    const existing = await this.pipeline([{ sql: 'SELECT name FROM lifesim_migrations' }]);
+    const applied = new Set((existing[0]?.rows ?? []).map((row) => String(valueToJs(row[0]!))));
+    const pending = MIGRATIONS.map((sql, index) => ({ sql, name: `migration_${index + 1}` })).filter(
+      (entry) => !applied.has(entry.name),
+    );
+    if (pending.length === 0) return;
+    await this.pipeline([
+      ...pending.map((entry) => ({ sql: entry.sql })),
+      ...pending.map((entry) => ({
+        sql: 'INSERT OR IGNORE INTO lifesim_migrations (name, applied_at) VALUES (?, ?)',
+        args: [text(entry.name), int(Date.now())],
+      })),
+    ]);
+  }
+
+  async appendCostLog(rows: readonly CostLogRow[]): Promise<void> {
+    if (rows.length === 0) return;
+    await this.pipeline(
+      rows.map((row) => ({
+        sql: `INSERT INTO cost_log (life_id, at, purpose, model, tokens_in, tokens_out,
+                latency_ms, quota_remaining, ok, error_kind)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          text(row.lifeId),
+          int(row.at),
+          text(row.purpose),
+          text(row.model),
+          int(row.tokensIn),
+          int(row.tokensOut),
+          int(row.latencyMs),
+          row.quotaRemaining === null ? { type: 'null' as const } : int(row.quotaRemaining),
+          int(row.ok ? 1 : 0),
+          row.errorKind === null ? { type: 'null' as const } : text(row.errorKind),
+        ],
+      })),
+    );
+  }
+
+  async recentCostLog(query: CostLogQuery): Promise<CostLogRow[]> {
+    const limit = clampLimit(query.limit);
+    const sql =
+      query.since === undefined
+        ? `SELECT id, life_id, at, purpose, model, tokens_in, tokens_out, latency_ms,
+             quota_remaining, ok, error_kind
+           FROM cost_log WHERE life_id = ? ORDER BY at DESC, id DESC LIMIT ?`
+        : `SELECT id, life_id, at, purpose, model, tokens_in, tokens_out, latency_ms,
+             quota_remaining, ok, error_kind
+           FROM cost_log WHERE life_id = ? AND at >= ? ORDER BY at DESC, id DESC LIMIT ?`;
+    const args =
+      query.since === undefined
+        ? [text(query.lifeId), int(limit)]
+        : [text(query.lifeId), int(query.since), int(limit)];
+    const [result] = await this.pipeline([{ sql, args }]);
+    const columns = result?.cols.map((col) => col.name) ?? [];
+    return (result?.rows ?? []).map((row) => {
+      const record: Record<string, unknown> = {};
+      for (const [index, name] of columns.entries()) record[name] = valueToJs(row[index]!);
+      return fromRawCostRow(record as unknown as RawCostRow);
+    });
+  }
+
+  async close(): Promise<void> {
+    // Stateless HTTP client: nothing to close.
+  }
+}
+
+/** Pick the store from env: Turso when both vars are set, else the SQLite file. */
+export function storeFromEnv(
+  env: Record<string, string | undefined>,
+  options: { sqliteFile?: string; fetchFn?: FetchLike } = {},
+): Store {
+  const tursoUrl = env.TURSO_DATABASE_URL?.trim();
+  const tursoToken = env.TURSO_AUTH_TOKEN?.trim();
+  if (tursoUrl && tursoToken) {
+    return new TursoStore({ url: tursoUrl, authToken: tursoToken, fetchFn: options.fetchFn });
+  }
+  return new SQLiteStore(options.sqliteFile ?? env.LIFESIM_DB_FILE ?? 'lifesim.sqlite');
+}

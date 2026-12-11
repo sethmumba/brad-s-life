@@ -1,16 +1,8 @@
-// Small local dev server that serves the Vite client and runs the SAME request
-// handler Vercel will run from `/api` (instruction.md step 6.2). Run it in a
-// second terminal while `npm run dev` serves the client:
-//
-//   npm run dev:api
-//
-// The Vite dev server proxies `/api/*` here, so the browser sees one origin and
-// no CORS setup is needed. Secrets come from `.env`, stay server-only, and are
-// never printed.
-
 import { createServer } from 'node:http';
 import { configFromEnv } from './proxy-config.ts';
 import { MemoryCounters, handleLlmRequest } from './llm-handler.ts';
+import { CostLog, handleCostLogRequest } from './cost-log.ts';
+import { storeFromEnv } from './turso-store.ts';
 
 const PORT = Number(process.env.API_PORT ?? 8787);
 
@@ -25,26 +17,57 @@ const counters = new MemoryCounters();
 // The client reaches this server through Vite's proxy (see vite.config.ts), so
 // no CORS setup is needed; the OPTIONS branch below only helps a manual curl.
 
+// Persistence: Turso when configured, else the local SQLite file (step 6.3).
+// A store that cannot open must not stop the server: calls still proxy and the
+// cost log just reports itself offline.
+const store = storeFromEnv(process.env);
+const lifeId = process.env.LIFESIM_LIFE_ID ?? 'dev-life';
+const costLog = new CostLog(store);
+store.migrate().catch((error: unknown) => {
+  console.error(`api dev server: store not ready (${String(error)}); cost log will queue.`);
+});
+
 createServer(async (req, res) => {
+  const url = new URL(req.url ?? '/', 'http://localhost');
+
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'access-control-allow-origin': '*',
       'access-control-allow-headers': 'content-type,x-app-password',
-      'access-control-allow-methods': 'POST,OPTIONS',
+      'access-control-allow-methods': 'POST,GET,OPTIONS',
     });
     res.end();
-    return;
-  }
-
-  if (!req.url?.startsWith('/api/llm')) {
-    res.writeHead(404, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ error: 'not_found' }));
     return;
   }
 
   if (!ready) {
     res.writeHead(503, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ error: 'server_not_configured', missing }));
+    return;
+  }
+
+  const headers = { ...req.headers } as Record<string, string | string[] | undefined>;
+
+  if (url.pathname.startsWith('/api/cost-log')) {
+    const query: Record<string, string | undefined> = {};
+    url.searchParams.forEach((value, key) => {
+      query[key] = value;
+    });
+    const result = await handleCostLogRequest(
+      { method: req.method ?? 'GET', headers, query },
+      { store, appPassword: config.appPassword, defaultLifeId: lifeId },
+    );
+    res.writeHead(result.status, {
+      'content-type': 'application/json',
+      ...(result.headers ?? {}),
+    });
+    res.end(JSON.stringify(result.body));
+    return;
+  }
+
+  if (!url.pathname.startsWith('/api/llm')) {
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: 'not_found' }));
     return;
   }
 
@@ -60,11 +83,18 @@ createServer(async (req, res) => {
   const result = await handleLlmRequest(
     {
       method: req.method ?? 'POST',
-      headers: { ...req.headers } as Record<string, string | string[] | undefined>,
+      headers,
       body: Buffer.concat(chunks).toString('utf8'),
       ip: ip ?? req.socket.remoteAddress ?? 'unknown',
     },
-    { config, counters },
+    {
+      config,
+      counters,
+      onCall: (record) => {
+        // Fire-and-forget: a store failure never blocks the reply.
+        void costLog.record(record, lifeId);
+      },
+    },
   );
 
   res.writeHead(result.status, {
@@ -73,5 +103,5 @@ createServer(async (req, res) => {
   });
   res.end(JSON.stringify(result.body));
 }).listen(PORT, () => {
-  console.log(`api dev server listening on http://localhost:${PORT} (POST /api/llm)`);
+  console.log(`api dev server listening on http://localhost:${PORT} (POST /api/llm, GET /api/cost-log)`);
 });

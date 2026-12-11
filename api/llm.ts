@@ -6,6 +6,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { handleLlmRequest } from '../server/llm-handler.ts';
 import type { ProxyRequest } from '../server/llm-handler.ts';
 import { configFromEnv } from '../server/proxy-config.ts';
+import { CostLog } from '../server/cost-log.ts';
+import { storeFromEnv } from '../server/turso-store.ts';
+
+// The store is picked from env once per instance; migrate lazily.
+const store = storeFromEnv(process.env);
+let migrated: Promise<void> | null = null;
+const costLog = new CostLog(store);
+const lifeId = process.env.LIFESIM_LIFE_ID ?? 'main';
 
 export default async function handler(
   req: IncomingMessage,
@@ -18,6 +26,7 @@ export default async function handler(
     res.end(JSON.stringify({ error: 'server_not_configured', missing }));
     return;
   }
+  if (!migrated) migrated = store.migrate().catch(() => {});
   const body = await readBody(req);
   const proxyRequest: ProxyRequest = {
     method: req.method ?? 'POST',
@@ -25,7 +34,12 @@ export default async function handler(
     body,
     ip: firstHeaderValue(req.headers['x-forwarded-for']) ?? req.socket.remoteAddress ?? 'unknown',
   };
-  const result = await handleLlmRequest(proxyRequest, { config });
+  const result = await handleLlmRequest(proxyRequest, {
+    config,
+    onCall: (record) => {
+      void costLog.record(record, lifeId);
+    },
+  });
   res.statusCode = result.status;
   res.setHeader('content-type', 'application/json');
   for (const [name, value] of Object.entries(result.headers ?? {})) res.setHeader(name, value);

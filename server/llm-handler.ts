@@ -94,6 +94,7 @@ export interface CostRecord {
   at: number;
   ip: string;
   purpose: string;
+  model?: string;
   ok: boolean;
   tokensIn: number;
   tokensOut: number;
@@ -216,6 +217,7 @@ export async function handleLlmRequest(
     const latencyMs = now() - startedAt;
     report({
       ok: true,
+      model: reply.model,
       tokensIn: reply.tokensIn || estimateMessagesTokens(messages),
       tokensOut: reply.tokensOut,
       latencyMs,

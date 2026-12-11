@@ -13,6 +13,7 @@ import { createHud } from './hud.ts';
 import { createLifeLog } from './life-log.ts';
 import { createNeedsPanel } from './needs-panel.ts';
 import { createStatsOverlay } from './stats.ts';
+import { createCostLogPanel } from './cost-log-panel.ts';
 import { createTown } from './town.ts';
 import type { ActionKind } from '../../sim/actions.ts';
 import type { SimState } from '../../sim/state.ts';
@@ -462,6 +463,13 @@ window.addEventListener('resize', () => {
 const stats = createStatsOverlay(renderer);
 createHint();
 
+// Cost log panel (step 6.3): click it once to enter the app password for this
+// session; it then reads /api/cost-log. Hidden while the brain is off (no calls).
+const costLogPanel = createCostLogPanel();
+(globalThis as { __costLog?: typeof costLogPanel }).__costLog = costLogPanel;
+
+let gameHoursLogged = -1;
+
 let lastMs = -1;
 
 renderer.setAnimationLoop((nowMs) => {
@@ -485,6 +493,12 @@ renderer.setAnimationLoop((nowMs) => {
   if (currState) {
     const daySeconds = currState.totalSeconds % DAY_SECONDS;
     applyDayNight(daySeconds);
+    // The cost panel's "calls per game-hour" needs elapsed game hours.
+    const gameHours = Math.floor(currState.totalSeconds / 3600);
+    if (gameHours !== gameHoursLogged) {
+      gameHoursLogged = gameHours;
+      costLogPanel.setGameHours(Math.max(1, gameHours));
+    }
     // Lights switch on the sim clock, not the render frame, so they agree with
     // what the traffic sim was obeying.
     trafficLights.update({

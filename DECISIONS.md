@@ -291,3 +291,26 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **Dev wiring:** `npm run dev:api` runs `server/dev-server.ts` (the same
   handler), and Vite proxies `/api` to it, so the browser stays same-origin and
   no CORS is needed. `APP_ACCESS_PASSWORD` must be set in `.env` for it.
+
+## Step 6.3
+
+- **`node:sqlite` instead of `better-sqlite3`** — Node 24 ships a synchronous
+  SQLite driver, so the local store adds no dependency and no native build.
+  (CLAUDE.md §6: fewer dependencies, each with a reason; this adds none.)
+- **Turso over raw HTTP (`/v2/pipeline`) instead of `@libsql/client`** — the
+  store needs a handful of statements, all batched into one request. Raw fetch
+  avoids a new dependency, works on Node and Vercel alike, and lets tests drive
+  the exact JSON. The token is only ever in the Authorization header.
+- **One migration list, recorded per database** (`lifesim_migrations`) — both
+  implementations run the same `MIGRATIONS` array and only ever append, so a
+  schema change cannot diverge between dev and production.
+- **Every read takes a LIMIT** (`clampLimit`, hard cap 1000, default 200) — Turso
+  bills rows scanned; an unbounded query would be the most expensive bug in the
+  app. This is why the Store API takes `limit` rather than a raw SQL escape.
+- **The cost log queues and retries** — a store outage must never block an LLM
+  reply (CLAUDE.md §4). Rows wait in memory, flush on a 1.5 s timer or at 25
+  rows, and go back to the queue if the write fails. The panel shows
+  "store offline (queued)".
+- **The app password is asked once per session and held in memory only** — no
+  localStorage/sessionStorage (verified by the browser check: 0 keys), matching
+  CLAUDE.md §13's "does not store it permanently".
