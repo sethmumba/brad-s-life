@@ -20,6 +20,8 @@ import type { PlanOutcome } from '../../mind/planner.ts';
 import { TriggerMind } from '../../mind/decision.ts';
 import { NeedTriggerDetector, planBlockedTrigger } from '../../mind/triggers.ts';
 import type { Trigger } from '../../mind/triggers.ts';
+import { NightlyReflector, beliefMemories } from '../../mind/reflection.ts';
+import type { ReflectionState } from '../../sim/state.ts';
 import { targetWorld, nearbyObjects, openPlaces, locationNameAt, placeAt } from '../../mind/world-view.ts';
 import type { PlanState } from '../../sim/state.ts';
 import { MemorySync } from './memory-sync.ts';
@@ -86,6 +88,16 @@ let lastMemoryHour = -1;
 // Turns notable sim events into memories (step 7.2). Fed once per sim tick
 // after the agent has run, so the action log it sees is current.
 const memoryWatcher = new MemoryWatcher();
+// Nightly reflection (step 7.5): once a night the day's memories are summarised
+// into beliefs, saved as high-importance memories.
+const reflector = new NightlyReflector(mind);
+let reflectionState: ReflectionState | null = null;
+let reflecting = false;
+/** This game day's memory lines, oldest first; the raw material for tonight. */
+let dayMemories: string[] = [];
+let dayMemoriesDay = -1;
+/** Hour at which the night's reflection may start (step 7.5). */
+const REFLECT_HOUR = 21;
 
 // Retrieved memories for prompts (step 7.4). Refreshed at most once per
 // game-hour: the situation cannot change fast enough to justify more reads.
@@ -200,6 +212,61 @@ function requestTrigger(trigger: Trigger): void {
     });
 }
 
+/**
+ * Nightly reflection (step 7.5): summarise the day into beliefs near bedtime.
+ * It spends one call from the same per-game-hour budget as any other trigger, so
+ * a busy night cannot make the mind chatty. No beliefs = nothing changes.
+ */
+function startReflection(): void {
+  if (reflecting || !hasPassword) return;
+  if (clock.state.hour < REFLECT_HOUR) return;
+  if (!reflector.needsReflection(clock.state)) return;
+  if (!triggerMind.budget.tryConsume(clock.totalSecondsElapsed)) return;
+  reflecting = true;
+  triggerMind.stats.calls += 1;
+  reflector
+    .ensure({
+      clock: clock.state,
+      needs: agent.needs,
+      cash: agent.ledger.cash,
+      debt: agent.ledger.debt,
+      foodStock: agent.foodStock,
+      memories: dayMemories,
+    })
+    .then((result) => {
+      const pos = agent.position;
+      const place = placeAt(VIEW, pos.x, pos.z);
+      for (const memory of beliefMemories(
+        result.beliefs,
+        clock.totalSecondsElapsed * 1000,
+        place,
+      )) {
+        memorySync.add(memory);
+      }
+      // Save tonight, not on the next game-hour flush: beliefs are the point.
+      void memorySync.flush();
+      reflectionState = {
+        source: result.source,
+        beliefs: result.beliefs,
+        ...(result.reason === undefined ? {} : { reason: result.reason }),
+      };
+      if (result.prompt !== undefined) {
+        brainExchange = {
+          prompt: result.prompt,
+          response: result.rawReply ?? '',
+          trigger: 'night: reflect on the day',
+        };
+      }
+      post();
+    })
+    .catch(() => {
+      // A dead reflector is a non-event: the day simply produces no beliefs.
+    })
+    .finally(() => {
+      reflecting = false;
+    });
+}
+
 function startPlan(): void {
   if (planning || !hasPassword) return; // no password: plain routine
   if (!planner.needsPlan(clock.state)) return;
@@ -291,6 +358,7 @@ function post(): void {
           : { lastTrigger: triggerMind.stats.lastTrigger }),
       },
       brainExchange ?? undefined,
+      reflectionState ?? undefined,
     ),
   );
 }
@@ -331,6 +399,11 @@ function step(): void {
     tick += ticksRun;
     // Notable events → memories (step 7.2). The watcher only reads the state the
     // tick just produced, so it adds no cost to the frame loop.
+    // A new game day starts with an empty day log, whatever the watcher reports.
+    if (dayMemoriesDay !== clock.state.dayOfYear) {
+      dayMemoriesDay = clock.state.dayOfYear;
+      dayMemories = [];
+    }
     {
       const pos = agent.position;
       const place = placeAt(VIEW, pos.x, pos.z);
@@ -347,6 +420,7 @@ function step(): void {
         ...(place ? { place } : {}),
       })) {
         memorySync.add(memory);
+        dayMemories.push(memory.text);
       }
     }
     // Once per game-hour, push collected memories (step 7.1). Nothing produces
@@ -357,6 +431,8 @@ function step(): void {
       void memorySync.flush();
     }
     if (clock.state.hour >= 5 && clock.state.hour < 12) startPlan();
+    // Nightly reflection (step 7.5): once, near bedtime, from today's memories.
+    startReflection();
     // Threshold triggers (step 6.7): a need crossing a line wakes the mind. The
     // budget and cache live in the TriggerMind; a fired trigger is not awaited.
     for (const trigger of triggers.update(agent.needs)) requestTrigger(trigger);

@@ -2376,3 +2376,73 @@ ones are produced. Memories are not persisted across reloads yet (saves are Step
 proving the model *acts* on them needs the real LLM, not run here to avoid cost.
 
 **Next:** Step 7.5 — nightly reflection (summarise the day into 1–3 beliefs).
+
+---
+
+## Step 7.5 — Nightly reflection
+
+**Done:**
+
+- `mind/reflection.ts` (new, headless, no Three.js/DOM):
+  - `buildReflectionPrompt` — its own prompt (the action prompt is not reused:
+    a reflection asks for no action). System block carries the profile and one
+    rule — "a belief is a durable conclusion, not an event … do not invent
+    facts" — and demands `{"beliefs":["..."]}`. The user block carries the day,
+    the three worst needs, money and the day's memories (most recent 40).
+    Over budget, the **oldest** lines are dropped first, so the freshest day
+    still gets digested.
+  - `parseReflection` — strict: JSON object with a `beliefs` array of 1–3
+    non-empty strings ≤160 chars; duplicates (case-insensitive) collapsed;
+    prose, empty lists, a fourth belief, non-strings and long items are
+    rejected with a reason. Tolerance for code fences comes from the shared
+    `parseModelJson`.
+  - `beliefMemories` — beliefs as `type: 'reflection'`, `importance 8`
+    (`REFLECTION_IMPORTANCE`, above the stress-breakdown 7), place stamped when
+    one is close. Same `SimMemory` shape the 7.1 queue and the store take.
+  - `reflect` — never throws; one retry only on an empty reply (the reasoning
+    model burning its budget, the same case the planner handles); every other
+    failure returns no beliefs plus its reason.
+  - `NightlyReflector` — once-per-game-day guard, same pattern as `DayPlanner`.
+- `client/src/worker.ts` — collects the day's memory lines (reset when
+  `dayOfYear` changes) and calls `startReflection()` each tick from 21:00. A
+  reflection spends one call from the **same** per-game-hour `CallBudget` as
+  every other trigger (`tryConsume` + `stats.calls`), so the step 6.7 budget
+  guarantee still holds. Beliefs go into `MemorySync` and are flushed at once
+  (beliefs are the point of the night, not something to wait an hour for).
+  The exchange is posted as the brain inspector's last prompt/reply, and the
+  outcome is posted as `SimState.reflection`.
+- `sim/state.ts` — `ReflectionState` (`source`, `beliefs`, optional `reason`)
+  and `reflection?` on `SimState`, added as the last `computeState` argument so
+  no older caller changes. `client/src/brain-inspector.ts` renders
+  `beliefs: llm — …` in its existing line block.
+- Tests:
+  - `tests/reflection.test.ts` (11) — parse accept/reject matrix, fence
+    tolerance, dedupe, prompt shape (beliefs only, day's lines, needs, money),
+    oldest-dropped-first under a tight budget, `reflect` success,
+    `FailingLLM` → fallback, wrong-shape reply → fallback, one retry on an empty
+    reply, once-per-day guard, and a belief outranking a fresher routine event
+    for a matching keyword.
+  - `tests/reflection-three-days.test.ts` (1) — three UTD-driven simulated days
+    with a scripted reflector: one reflection per night (3 LLM calls), 4
+    belief memories at importance 8, and on day three the day-one rent belief
+    ranks first for the keyword `rent`. This is the step's "Done when": after
+    three simulated days reflections exist and change what the character is
+    reminded of.
+
+**Verify:**
+
+- `npm test` → 53 files, 467 tests passed.
+- `npm run lint` → no issues. `npx tsc --noEmit` → no errors. `npm run build` →
+  clean (pre-existing Three chunk-size note only).
+- `grep -rn three mind/reflection.ts` → no matches.
+
+**Known issues:** reflection runs only with the app unlocked (it needs the
+LLM), so a headless day without a password produces none. Beliefs are not
+de-duplicated against older beliefs — the same conclusion can be re-formed on
+later nights and will sit in the store again; consolidation belongs with the
+save/load work (7.6) or a later polish. The reflection prompt uses its own
+token budget (1200) rather than the decision prompt's, since it lists no
+objects or places. Budget-wise a night can use up to one of six calls in that
+hour; the morning plan is not affected because it takes a different hour.
+
+**Next:** Step 7.6 — save / load / seed.

@@ -73,6 +73,7 @@ export function createBrainInspector(host: HTMLElement): BrainInspector {
 
       const mind = state.mind;
       if (mind !== undefined) appendMind(lines, mind);
+      appendReflection(lines, state);
 
       const text = lines.join('\n');
       if (text !== lastText) {
@@ -88,6 +89,16 @@ export function createBrainInspector(host: HTMLElement): BrainInspector {
       responseSummary.textContent = 'last response';
     },
   };
+}
+
+function appendReflection(lines: string[], state: SimState): void {
+  const reflection = state.reflection;
+  if (reflection === undefined) return;
+  lines.push(
+    `beliefs: ${reflection.source}` +
+      (reflection.reason ? ` (${reflection.reason})` : '') +
+      (reflection.beliefs.length > 0 ? ` — ${reflection.beliefs.join(' / ')}` : ''),
+  );
 }
 
 function appendMind(lines: string[], mind: MindState): void {

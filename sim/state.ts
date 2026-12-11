@@ -40,6 +40,15 @@ export interface PlanState {
   }[];
 }
 
+/** Last night's reflection (step 7.5), for the brain inspector. */
+export interface ReflectionState {
+  source: 'llm' | 'fallback';
+  /** Higher-level beliefs the character formed, when the LLM answered. */
+  beliefs: readonly string[];
+  /** Why there are no beliefs, when there are none. */
+  reason?: string;
+}
+
 /** Trigger-mind counters, for the debug UI and the budget proof (step 6.7). */
 export interface MindState {
   calls: number;
@@ -97,6 +106,8 @@ export interface SimState {
   mind?: MindState;
   /** The last LLM prompt/reply, for the brain inspector (Step 6.9). */
   brain?: BrainExchange;
+  /** Last night's beliefs (Step 7.5). */
+  reflection?: ReflectionState;
 }
 
 // The character's body comes from the Walker (which walked an A* path) or the
@@ -115,6 +126,7 @@ export function computeState(
   plan?: PlanState,
   mind?: MindState,
   brain?: BrainExchange,
+  reflection?: ReflectionState,
 ): SimState {
   const s = clock.state;
   return {
@@ -143,5 +155,6 @@ export function computeState(
     ...(plan ? { plan } : {}),
     ...(mind ? { mind } : {}),
     ...(brain ? { brain } : {}),
+    ...(reflection ? { reflection } : {}),
   };
 }
