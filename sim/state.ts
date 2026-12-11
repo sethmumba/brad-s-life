@@ -48,6 +48,10 @@ export interface MindState {
   declines: number;
   perGameHour: number;
   usedThisHour: number;
+  /** Calls the watchdog abandoned (step 6.8). Non-zero = fallback used. */
+  fallbacks?: number;
+  /** One line naming the last fallback, for the debug UI. */
+  lastFallback?: string;
 }
 
 export interface SimState {

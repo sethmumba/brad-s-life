@@ -2011,3 +2011,53 @@ DOM only and shows counters, not the last decision; Step 6.9's brain inspector
 takes that over.
 
 **Next:** Step 6.8 — fallback guarantee (watchdog + "fallback used" flag).
+
+## Step 6.8 — Fallback guarantee
+
+**Done:**
+
+- `mind/watchdog.ts` — `withWatchdog(work, timeoutMs)`: resolves with the value,
+  or with `{ ok: false, timedOut: true }` after the deadline, or with the error.
+  A late result or rejection after the deadline is ignored (a promise cannot be
+  cancelled; the answer is simply dropped). Pure: promise + timer, no DOM.
+- `mind/decision.ts`:
+  - `DecisionSource` gains `'fallback'`.
+  - `TriggerMind` wraps every `decideAction` in a watchdog. Outer deadline is the
+    client timeout (`timeoutMs`, default 20000) plus a 2 s margin, or an explicit
+    `watchdogMs`. A call that never settles is abandoned: returns
+    `{ request: null, source: 'fallback', reason: 'timeout' }`, increments
+    `stats.fallbacks`, sets `lastFallback`, and does **not** cache anything, so
+    the next hour asks again.
+  - A bad reply or a failed call now also sets `lastFallback` (`mind: <reason>`)
+    so the debug UI can say why the utility AI drove.
+- `sim/state.ts` — `MindState` gains optional `fallbacks` and `lastFallback`.
+- `client/src/worker.ts` — passes `fallbacks` / `lastFallback` into `SimState.mind`.
+- `client/src/mind-panel.ts` — third line: `fallback used N (<reason>)`. N counts
+  every decide the mind could not answer for: `declines + fallbacks`.
+- `scripts/check-fallback.mjs` — manual headless-browser check (not in the suite):
+  turns the mind on with a bogus password, forces a plan-blocked trigger with a
+  walk to a non-existent node, drives the clock, and asserts the sim keeps ticking.
+- Tests: `tests/watchdog.test.ts` (6) — watchdog pass/timeout/rejection/bad input;
+  `TriggerMind` abandons a hanging call (fallback counted, no request, one call),
+  and does not cache the abandoned call so the next hour asks again.
+
+**Verify:**
+
+- `npm test` → 45 files, 397 tests passed. `npm run lint` → no issues.
+  `npx tsc --noEmit` → no errors. `npm run build` clean (pre-existing Three
+  chunk note only). `grep -rn three mind/` → no matches.
+- Headless browser (`scripts/check-fallback.mjs`, dev :5183) with the proxy
+  unreachable and a bogus password: one call was attempted, it failed `network`,
+  the character still advanced 48 ticks, kept moving and followed the plan
+  (`drive_to office…` at 09:00), and the panel read
+  `fallback used 1 (mind: network)` with `__state.mind` matching.
+
+**Known issues:** the watchdog covers the decision path; the day planner (6.6)
+already returns a fallback schedule on failure and is not wrapped (it never
+blocks the tick). A hung *plan* call would hold `planning = true` until the
+client's own timeout — a later step can wrap it the same way if needed. The
+"fallback used" number combines declines and watchdog abandonments; the panel
+shows the last reason only.
+
+**Next:** Step 6.9 — brain inspector (drives, plan, last prompt, last response,
+fallback flag).

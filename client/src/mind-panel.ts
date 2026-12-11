@@ -25,9 +25,14 @@ export function createMindPanel(): { update(state: { mind?: MindState }): void }
   return {
     update(state): void {
       const mind = state.mind;
+      // "Fallback used" is every decide the mind could not answer for: a bad
+      // reply or failure (declines) or a watchdog abandonment (fallbacks). Both
+      // mean the utility AI drove the character (step 6.8).
+      const used = (mind?.declines ?? 0) + (mind?.fallbacks ?? 0);
       const text = mind
         ? `mind: calls ${mind.calls} · ${mind.usedThisHour}/${mind.perGameHour} this hour\n` +
-          `cache ${mind.cacheHits} · budget skips ${mind.budgetSkips} · declines ${mind.declines}`
+          `cache ${mind.cacheHits} · budget skips ${mind.budgetSkips} · declines ${mind.declines}\n` +
+          `fallback used ${used}${mind.lastFallback ? ` (${mind.lastFallback})` : ''}`
         : 'mind: off';
       if (text !== last) {
         last = text;

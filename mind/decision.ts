@@ -14,9 +14,14 @@ import { validateReply } from './validator.ts';
 import type { RejectReason } from './validator.ts';
 import { CallBudget, DecisionCache } from './triggers.ts';
 import type { CallBudgetOptions, Trigger } from './triggers.ts';
+import { withWatchdog } from './watchdog.ts';
+
+/** The outer deadline is a margin above the client's own timeout. */
+const WATCHDOG_MARGIN_MS = 2000;
+export const DEFAULT_DECISION_TIMEOUT_MS = 20000;
 
 /** Where an answer came from; the debug UI and the tests both read it. */
-export type DecisionSource = 'llm' | 'cache' | 'budget';
+export type DecisionSource = 'llm' | 'cache' | 'budget' | 'fallback';
 
 export interface DecisionOutcome {
   /** The action to queue, or null when the mind stays out of the way. */
@@ -121,19 +126,32 @@ const CACHE_HOURS = 2;
 
 export interface TriggerMindOptions extends CallBudgetOptions {
   cacheSize?: number;
+  /** Outer deadline per decide(); defaults to the client timeout + margin. */
+  watchdogMs?: number;
 }
 
 /**
  * The trigger loop's brain: dedupes repeated situations with a cache, spends the
  * per-game-hour call budget, and only then talks to the LLM. A cached answer is
  * free; a spent budget silently leaves the utility AI in charge.
+ *
+ * Step 6.8: every call sits behind a watchdog, so a call that never settles
+ * cannot stall the trigger loop — it is abandoned and counted as a fallback.
  */
 export class TriggerMind {
   readonly budget: CallBudget;
   readonly cache: DecisionCache;
-  readonly stats: MindStats = { calls: 0, cacheHits: 0, budgetSkips: 0, declines: 0 };
+  /** `fallbacks` counts calls the watchdog abandoned (step 6.8). */
+  readonly stats: MindStats & { fallbacks: number; lastFallback?: string } = {
+    calls: 0,
+    cacheHits: 0,
+    budgetSkips: 0,
+    declines: 0,
+    fallbacks: 0,
+  };
   private readonly llm: LLMClient;
   private readonly options: DecisionOptions;
+  private readonly watchdogMs: number;
 
   constructor(llm: LLMClient, options: TriggerMindOptions & DecisionOptions = {}) {
     this.llm = llm;
@@ -146,6 +164,9 @@ export class TriggerMind {
         ? {}
         : { maxOutputTokens: options.maxOutputTokens }),
     };
+    this.watchdogMs =
+      options.watchdogMs ??
+      (options.timeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS) + WATCHDOG_MARGIN_MS;
   }
 
   /** The cache key: the same situation in the same couple of hours reuses it. */
@@ -166,9 +187,22 @@ export class TriggerMind {
       return { request: null, source: 'budget', reason: 'budget' };
     }
     this.stats.calls += 1;
-    const outcome = await decideAction(this.llm, input, this.options);
-    if (outcome.request) this.cache.set(key, outcome.request);
-    else this.stats.declines += 1;
+    const guarded = await withWatchdog(decideAction(this.llm, input, this.options), this.watchdogMs);
+    if (!guarded.ok) {
+      // No answer in time: stop waiting and let the utility AI drive. A late
+      // reply is dropped by the watchdog, so nothing is cached out of order.
+      this.stats.fallbacks += 1;
+      this.stats.lastFallback = guarded.timedOut ? 'watchdog: timeout' : 'watchdog: error';
+      return { request: null, source: 'fallback', reason: 'timeout' };
+    }
+    const outcome = guarded.value;
+    if (outcome.request) {
+      this.cache.set(key, outcome.request);
+    } else {
+      // No usable answer: the utility AI drives, and the debug UI says why.
+      this.stats.declines += 1;
+      this.stats.lastFallback = `mind: ${outcome.reason ?? 'no_action'}`;
+    }
     return outcome;
   }
 

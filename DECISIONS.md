@@ -307,6 +307,25 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **Every read takes a LIMIT** (`clampLimit`, hard cap 1000, default 200) — Turso
   bills rows scanned; an unbounded query would be the most expensive bug in the
   app. This is why the Store API takes `limit` rather than a raw SQL escape.
+
+## Step 6.8
+
+- **The watchdog is an outer race, not a second timeout** — `ProxyLLMClient`
+  already aborts on its own timeout; the watchdog exists for a call that settles
+  for no reason at all (a stuck queue, a fetch that neither resolves nor aborts).
+  It sits above the client and only abandons the wait, so there is one place that
+  guarantees "the trigger loop always gets an answer or stops waiting".
+- **A promise cannot be cancelled, so a late answer is dropped** — the watchdog
+  resolves the caller as `timedOut` and ignores the late result/rejection. Nothing
+  is cached from a late call, so a slow provider cannot poison a later hour.
+- **The outer deadline derives from the client timeout plus 2 s** — the client
+  should always fire first; the watchdog only catches the case where it does not.
+- **`fallback used` counts declines + watchdog abandonments** — to the player the
+  two are the same event: the brain did not answer, the utility AI drove. The
+  panel shows the last reason, the counters stay separate for the log.
+- **Budget is still spent before the call** — an abandoned call costs budget,
+  because the provider was asked; the guard is against unbounded spend, not
+  against a wasted call.
 - **The cost log queues and retries** — a store outage must never block an LLM
   reply (CLAUDE.md §4). Rows wait in memory, flush on a 1.5 s timer or at 25
   rows, and go back to the queue if the write fails. The panel shows

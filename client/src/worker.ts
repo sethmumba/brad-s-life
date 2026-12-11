@@ -204,6 +204,10 @@ function post(): void {
         declines: triggerMind.stats.declines,
         perGameHour: triggerMind.budget.perGameHour,
         usedThisHour: triggerMind.budget.usedThisHour,
+        fallbacks: triggerMind.stats.fallbacks,
+        ...(triggerMind.stats.lastFallback === undefined
+          ? {}
+          : { lastFallback: triggerMind.stats.lastFallback }),
       },
     ),
   );
