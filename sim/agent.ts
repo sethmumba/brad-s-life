@@ -31,6 +31,7 @@ import {
 } from './money.ts';
 import type { Ledger } from './money.ts';
 import { scheduleFor } from './schedule.ts';
+import type { Schedule } from './schedule.ts';
 import { advanceNeeds } from './needs.ts';
 import type { Needs } from './needs.ts';
 import type { SmartObjectRegistry } from './smart-objects.ts';
@@ -54,6 +55,8 @@ export interface AgentWorld {
   parking?: readonly ParkingSpot[];
   /** Optional live traffic, so the player's car queues behind real cars. */
   traffic?: TrafficFeed;
+  /** Today's plan when the mind has one (step 6.6); else the default routine. */
+  schedule?: Schedule;
 }
 
 /** Beyond this many metres, walking to an object first heads for its building door. */
@@ -185,7 +188,7 @@ export class CharacterAgent {
       // A closed shop cannot be shopped at, so the drive only exists when open.
       shopOpen: shop ? isOpen(shop.openingHours, world.clock) : false,
       // Today's routine is a preference the utility AI folds into its scores.
-      schedule: scheduleFor(world.clock),
+      schedule: world.schedule ?? scheduleFor(world.clock),
     };
   }
 

@@ -73,7 +73,7 @@ describe('prompt builder', () => {
     expect(text).toContain('$212 cash');
     expect(text).toContain('2 meals at home');
     expect(text).toContain('fridge_home');
-    expect(text).toContain('"eat"');
+    expect(text).toMatch(/^- eat: .*fridge_home/m);
     // The schema is there, so the model knows the exact shape.
     expect(text).toContain('"plan"');
   });
@@ -87,8 +87,9 @@ describe('prompt builder', () => {
   it('caps objects and places before measuring', () => {
     const built = buildPrompt({ ...base, objects: manyObjects });
     const text = promptText(built);
-    const listed = text.split('\n').filter((line) => line.startsWith('- ')).length;
-    expect(listed).toBeLessThanOrEqual(12 + 8);
+    // One line per action group; every object appears at most once per offer.
+    const listed = text.split('\n').filter((line) => line.startsWith('- obj_')).length;
+    expect(listed).toBeLessThanOrEqual(12);
   });
 
   it('drops lists to meet a tight budget and says so', () => {

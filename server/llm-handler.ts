@@ -98,6 +98,8 @@ export interface CostRecord {
   ok: boolean;
   tokensIn: number;
   tokensOut: number;
+  /** Completion tokens spent on hidden reasoning (subset of tokensOut). */
+  reasoningTokens?: number;
   latencyMs: number;
   quotaRemaining?: number;
   errorKind?: string;
@@ -220,6 +222,7 @@ export async function handleLlmRequest(
       model: reply.model,
       tokensIn: reply.tokensIn || estimateMessagesTokens(messages),
       tokensOut: reply.tokensOut,
+      ...(reply.reasoningTokens === undefined ? {} : { reasoningTokens: reply.reasoningTokens }),
       latencyMs,
       ...(reply.quotaRemaining === undefined ? {} : { quotaRemaining: reply.quotaRemaining }),
     });

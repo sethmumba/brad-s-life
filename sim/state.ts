@@ -27,6 +27,19 @@ export interface CharacterState {
   moving: boolean;
 }
 
+/** Today's plan, as the brain inspector shows it (step 6.6/6.9). */
+export interface PlanState {
+  source: 'llm' | 'fallback';
+  /** Why the fallback routine is in use, when it is. */
+  reason?: string;
+  blocks?: readonly {
+    startHour: number;
+    endHour: number;
+    label: string;
+    kind: ActionKind;
+  }[];
+}
+
 export interface SimState {
   tick: number;
   totalSeconds: number;
@@ -52,6 +65,8 @@ export interface SimState {
   cars?: readonly CarSnapshot[];
   /** The player's own car, parked or driving (Step 5.4). */
   playerCar?: PlayerCarView;
+  /** Today's plan and where it came from (Step 6.6). */
+  plan?: PlanState;
 }
 
 // The character's body comes from the Walker (which walked an A* path) or the
@@ -67,6 +82,7 @@ export function computeState(
   ledger?: { cash: number; debt: number },
   cars?: readonly CarSnapshot[],
   playerCar?: PlayerCarView,
+  plan?: PlanState,
 ): SimState {
   const s = clock.state;
   return {
@@ -92,5 +108,6 @@ export function computeState(
     ...(ledger ? { cash: ledger.cash, debt: ledger.debt } : {}),
     ...(cars ? { cars } : {}),
     ...(playerCar ? { playerCar } : {}),
+    ...(plan ? { plan } : {}),
   };
 }

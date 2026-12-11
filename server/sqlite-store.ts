@@ -59,8 +59,8 @@ export class SQLiteStore implements Store {
     if (rows.length === 0) return;
     const insert = this.db.prepare(
       `INSERT INTO cost_log (life_id, at, purpose, model, tokens_in, tokens_out,
-         latency_ms, quota_remaining, ok, error_kind)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         latency_ms, quota_remaining, ok, error_kind, reasoning_tokens)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     this.db.exec('BEGIN');
     try {
@@ -76,6 +76,7 @@ export class SQLiteStore implements Store {
           row.quotaRemaining,
           row.ok ? 1 : 0,
           row.errorKind,
+          row.reasoningTokens ?? 0,
         );
       }
       this.db.exec('COMMIT');
@@ -101,8 +102,7 @@ export class SQLiteStore implements Store {
                  ORDER BY at DESC, id DESC LIMIT ?`,
               )
               .all(query.lifeId, query.since, limit);
-      return (rows as unknown as RawCostRow[]).map(fromRawCostRow);
-    } catch (error) {
+      return (rows as unknown as RawCostRow[]).map(fromRawCostRow);    } catch (error) {
       throw new StoreUnavailableError('could not read the cost log', { cause: error });
     }
   }

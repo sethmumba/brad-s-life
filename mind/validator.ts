@@ -5,8 +5,11 @@
 //
 // Two shapes are allowed:
 //   { "action": { "kind": "...", "targetId": "..." } }        a single decision
-//   { "plan": [ { "startHour": 8, "endHour": 10, "kind": ..., "targetId": ... } ],
+//   { "plan": [ { "startHour": 8, "endHour": 10, "kind": "work" } ],
 //     "note": "..." }                                        a day plan (step 6.6)
+//
+// A plan block names only a kind: the sim resolves where to go, so a plan can
+// never be rejected for a bad object or a bad graph node.
 //
 // Whatever the shape, every kind must be in the fixed ACTION_KINDS list and every
 // target id must exist in the world's registries.
@@ -95,7 +98,6 @@ export const RESPONSE_SCHEMA = {
           startHour: { type: 'number', minimum: 0, maximum: 48 },
           endHour: { type: 'number', minimum: 0, maximum: 48 },
           kind: { enum: ACTION_KINDS },
-          targetId: { type: 'string' },
           label: { type: 'string' },
         },
         required: ['startHour', 'endHour', 'kind'],
@@ -138,21 +140,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** The fixed-kind check both shapes use. */
+function validateKind(raw: unknown): { ok: true; kind: ActionKind } | Rejected {
+  if (typeof raw !== 'string' || !(ACTION_KINDS as readonly string[]).includes(raw)) {
+    return {
+      ok: false,
+      reason: 'unknown_kind',
+      message: `unknown action kind ${JSON.stringify(raw)}`,
+    };
+  }
+  return { ok: true, kind: raw as ActionKind };
+}
+
 /** Check one request against the fixed kinds and the world's real ids. */
 function validateRequest(
   raw: unknown,
   world: TargetWorld,
 ): { ok: true; request: { kind: ActionKind; targetId?: string } } | Rejected {
   if (!isRecord(raw)) return { ok: false, reason: 'not_object', message: 'action is not an object' };
-  const kind = raw.kind;
-  if (typeof kind !== 'string' || !(ACTION_KINDS as readonly string[]).includes(kind)) {
-    return {
-      ok: false,
-      reason: 'unknown_kind',
-      message: `unknown action kind ${JSON.stringify(kind)}`,
-    };
-  }
-  const typedKind = kind as ActionKind;
+  const kindResult = validateKind(raw.kind);
+  if (!kindResult.ok) return kindResult;
+  const typedKind = kindResult.kind;
   const needsTarget = typedKind !== 'wait';
   const targetId = raw.targetId;
 
@@ -269,17 +277,16 @@ export function validateReply(text: string, world: TargetWorld): ValidationResul
     if (!validHour(startHour) || !validHour(endHour) || endHour <= startHour) {
       return { ok: false, reason: 'bad_time', message: `plan[${index}] has a bad time window` };
     }
-    const request = validateRequest(
-      { kind: raw.kind, ...(raw.targetId === undefined ? {} : { targetId: raw.targetId }) },
-      world,
-    );
-    if (!request.ok) return request;
+    // A block is only a kind: the sim chooses the object, so the planner cannot
+    // name a coffee machine for "work" (step 6.6 measured exactly that).
+    const kindResult = validateKind(raw.kind);
+    if (!kindResult.ok) return kindResult;
     const label = typeof raw.label === 'string' ? raw.label.slice(0, 40) : undefined;
     blocks.push({
       startHour,
       endHour,
       ...(label === undefined ? {} : { label }),
-      request: request.request,
+      request: { kind: kindResult.kind },
     });
   }
   if (blocksOverlap(blocks)) {

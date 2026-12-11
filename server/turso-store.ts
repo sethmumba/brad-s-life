@@ -166,8 +166,8 @@ export class TursoStore implements Store {
     await this.pipeline(
       rows.map((row) => ({
         sql: `INSERT INTO cost_log (life_id, at, purpose, model, tokens_in, tokens_out,
-                latency_ms, quota_remaining, ok, error_kind)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                latency_ms, quota_remaining, ok, error_kind, reasoning_tokens)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           text(row.lifeId),
           int(row.at),
@@ -179,6 +179,7 @@ export class TursoStore implements Store {
           row.quotaRemaining === null ? { type: 'null' as const } : int(row.quotaRemaining),
           int(row.ok ? 1 : 0),
           row.errorKind === null ? { type: 'null' as const } : text(row.errorKind),
+          int(row.reasoningTokens ?? 0),
         ],
       })),
     );

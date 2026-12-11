@@ -12,6 +12,8 @@ export interface Config {
   llmRetries: number;
   llmCallBudgetPerGameHour: number;
   llmDailyTokenSoftLimit: number;
+  /** Send chat_template_kwargs.enable_thinking=false. LLM_THINKING=off|on. */
+  llmThinking: boolean;
   smtpHost: string | undefined;
   smtpPort: number;
   smtpSecure: boolean;
@@ -58,6 +60,17 @@ function optional(env: Env, key: string): string | undefined {
   return env[key]?.trim() || undefined;
 }
 
+/** LLM_THINKING=off|on. Off by default: measured faster and shorter (step 6.6). */
+function thinkingMode(env: Env): boolean {
+  const raw = env.LLM_THINKING?.trim().toLowerCase();
+  if (!raw) return false;
+  if (raw === 'on') return true;
+  if (raw === 'off') return false;
+  throw new ConfigError(
+    `Env var LLM_THINKING must be "on" or "off", got ${JSON.stringify(raw)}.`,
+  );
+}
+
 export function loadConfig(env: Env = process.env): Config {
   const llmBaseUrl = required(env, 'LLM_BASE_URL');
   try {
@@ -78,6 +91,7 @@ export function loadConfig(env: Env = process.env): Config {
     llmRetries: integer(env, 'LLM_RETRIES', 2),
     llmCallBudgetPerGameHour: integer(env, 'LLM_CALL_BUDGET_PER_GAME_HOUR', 6),
     llmDailyTokenSoftLimit: integer(env, 'LLM_DAILY_TOKEN_SOFT_LIMIT', 20000000),
+    llmThinking: thinkingMode(env),
     smtpHost: optional(env, 'SMTP_HOST'),
     smtpPort: integer(env, 'SMTP_PORT', 587),
     smtpSecure: boolean(env, 'SMTP_SECURE', false),

@@ -345,3 +345,53 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **Character data lives in `DEFAULT_PROFILE` and is passed in** — every field can
   be replaced per call. Moving it to `sim/data/character.json` (world.md §4) is
   Phase 10 work; the type is already the shape that file will have.
+
+## Step 6.6
+
+- **The plan is a `Schedule`, not a new execution path** — the LLM's blocks become
+  the same `ScheduleBlock[]` the utility AI already scores (one preferred kind,
+  bonus 0.5, same weight as the routine nudge). So a plan can change *what the
+  character prefers* but can never override a real need, and no new sim code
+  runs LLM output.
+- **Planning is fire-and-forget in the worker** — `startPlan()` is called from the
+  tick loop but never awaited; the answer swaps in when it arrives. A slow or dead
+  provider costs nothing but the fallback routine that was already running.
+- **One plan call per game day** (`DayPlanner.needsPlan`) so a fast clock cannot
+  multiply calls; the day key is `dayOfYear`.
+- **The plan prompt asks for whole hours and names only a kind per block** — a
+  plan block is `{startHour, endHour, kind}`. An earlier version also required a
+  `targetId`, and the model repeatedly named the wrong object (a coffee machine
+  for "work") or a place id where a graph node was needed. The sim already knows
+  how to find the object for a kind, so the field was removed: two whole classes
+  of rejection became impossible instead of being repaired by prompt wording.
+- **`LLM_THINKING=off` is the default** — the provider's model is a reasoning
+  model: it writes `reasoning_content` first, so the answer is empty whenever the
+  budget runs out while it is still thinking (`content: null`,
+  `finish_reason: "length"`). With `chat_template_kwargs.enable_thinking:false`
+  it still reasons (measured: 4–20K reasoning chars) but finishes and answers
+  far more often. Measured on the real plan prompt: thinking off, `max_tokens`
+  4000 → 8/10 validator-passing plans, median 43 s, worst 64 s; thinking on,
+  `max_tokens` 8000 → 4/10, and every failure was the block `targetId` removed
+  above. `LLM_THINKING=on` stays available for a provider that behaves better.
+- **Server output cap comes from `.env`, not the mind layer** — the cap that
+  broke plans (`LLM_MAX_OUTPUT_TOKENS=1500`) was ours, not the provider's
+  (limit 64K). The adapter now sends no cap of its own: it uses
+  `LLM_MAX_OUTPUT_TOKENS` (8000) and `LLM_TIMEOUT_MS` (60000). The planner no
+  longer passes `maxOutputTokens`.
+- **Empty content is a handled failure, never the answer** — `reasoning_content`
+  is never parsed. `finish_reason: "length"` and `"tool_calls"` become an
+  `invalid_response` error with a specific message, the planner retries once,
+  then the default schedule runs.
+- **`tool_choice: "none"` is sent** — the provider answered with
+  `finish_reason: "tool_calls"` and empty content even though no tools were in
+  the request. The body now says `tool_choice: "none"` and the prompt says not to
+  call tools.
+- **The adapter owns a provider concurrency queue** — `LLM_MAX_CONCURRENT` is
+  enforced a second time server-side (`LimitQueue`, module scope per instance).
+  The browser mind layer queues too, but serverless instances share no memory, so
+  this is best effort, and the provider's hard limit is 5.
+- **Reasoning tokens are logged** — `usage.completion_tokens_details
+  .reasoning_tokens` goes into the cost log (`reasoning_tokens`, migration 2), so
+  a call that spent 6K tokens thinking and 100 answering is visible.
+- **A night block is appended when the plan stops before 23:00** — otherwise the
+  character could idle until dawn; the block is a preference, not a rule.

@@ -1878,3 +1878,69 @@ the sim to hand the mind a filtered list, which Step 6.6 does when it wires the
 agent. `talk_to` will have no person ids to list until Phase 8.
 
 **Next:** Step 6.6 — day planner.
+
+---
+
+## Step 6.6 — Day planner
+
+**Done:**
+
+- `mind/planner.ts` — one LLM plan per game day, turned into the schedule the
+  utility AI already reads:
+  - `defaultSchedule` (weekday/weekend), `scheduleFromPlan` (validated blocks →
+    `ScheduleBlock`, one preferred kind, `PLAN_BONUS`, 12-hour cap per block),
+    `withNight` (adds a 23:00–07:00 sleep block when the plan stops early).
+  - `planDay` never throws: any failure returns the default schedule with a
+    `reason`. One repair retry when the model can fix its own mistake from the
+    error text (`overlap`, `bad_time`, `empty_plan`), and one retry when the
+    reply was empty (reasoning model ran out of budget).
+  - `DayPlanner` remembers the planned day (`dayOfYear`) so a fast clock cannot
+    multiply calls.
+- `mind/world-view.ts` — `targetWorld` / `nearbyObjects` / `openPlaces` /
+  `locationNameAt`: the sim's data as the prompt needs it (no DOM).
+- Worker wiring (`client/src/worker.ts`): `startPlan()` is called from the tick
+  loop between 05:00 and 12:00 and is never awaited; the answer sets
+  `world.schedule` and a `PlanState` for the HUD. The app password reaches the
+  worker via `onAppPassword`, and stays in memory only.
+- `sim/agent.ts` takes an optional `schedule` in `AgentWorld`; `sim/state.ts`
+  carries `SimState.plan`; `sim/schedule.ts` exports `PLAN_BONUS` (0.5 — a nudge,
+  never enough to beat a real need).
+- Prompt changes: objects are grouped by the action they offer
+  (`- work: desk_office "desk" (2 m)`), plan blocks name only a kind, and the
+  prompt says not to call tools and to use only the listed kinds.
+- Adapter: `LLM_THINKING=off|on` (default off) sends
+  `chat_template_kwargs.enable_thinking:false`; `tool_choice:"none"`;
+  `reasoning_tokens` read and logged; `finish_reason: length|tool_calls` with
+  empty content becomes a named `invalid_response`. The adapter also enforces
+  `LLM_MAX_CONCURRENT` with a queue.
+- Store: `cost_log.reasoning_tokens` (migration 2, defaults 0 for old rows).
+- Tests: `tests/planner.test.ts` (19) + updates in prompt/validator/proxy tests.
+  `scripts/check-planner.mjs` runs one LLM day and one LLM-off day;
+  `scripts/check-plan-live.mjs` retries the real plan until it lands;
+  `scripts/diagnose-plan-reply.mjs` measures the provider's reply shape and pass
+  rate (no secrets printed).
+
+**Verify:**
+
+- `npm test` → 42 files, 373 tests passed. `npm run lint` clean.
+  `npx tsc --noEmit` clean. `npm run build` clean.
+- Real plan through the proxy: `source=llm`, prompt 472 tokens, **10.3 s** —
+  blocks shower 7–8, eat 8–9, work 9–17, relax 17–20, eat 20–21, sleep 21–30.
+- `check-planner.mjs` with the real LLM: a full Tuesday where the plan drove the
+  day (`work desk_office` 16:33–18:36, `relax sofa_home`, `sleep bed_home`), and
+  with the LLM off the default routine still produced 15 actions and the same 5
+  kinds.
+- Provider measurement (real plan prompt, 20 runs): **thinking off, 4000 tokens
+  → 9/10 non-empty answers, 8/10 validator-passing plans, median 43 s, worst
+  64 s**; thinking on, 8000 tokens → 10/10 answers but 4/10 plans, and every
+  failure was the block `targetId` that has since been removed.
+
+**Known issues:** planner latency is 30–60 s (10–20 s when the provider is
+warm). That may exceed a Vercel serverless function's time limit, so in production
+the plan can fall back on a cold start. Revisit in Step 13.4 — a shorter plan
+format, or chunked/asynchronous plan generation. Some provider calls return
+empty content even with thinking off; those cost one retry and then fall back.
+`npm run build` warns that a chunk is >500 kB (Three.js); it is a warning, not an
+error, and belongs to the renderer budget in Phase 12.
+
+**Next:** Step 6.7 — trigger-based decisions and the call budget.

@@ -192,6 +192,7 @@ describe('turso store (HTTP shape)', () => {
         quotaRemaining: 88,
         ok: true,
         errorKind: null,
+        reasoningTokens: 0,
       },
     ]);
     expect(seen[0]?.url).toBe('https://db.turso.io/v2/pipeline');

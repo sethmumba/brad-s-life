@@ -14,6 +14,7 @@ import { createLifeLog } from './life-log.ts';
 import { createNeedsPanel } from './needs-panel.ts';
 import { createStatsOverlay } from './stats.ts';
 import { createCostLogPanel } from './cost-log-panel.ts';
+import { getAppPassword, onAppPassword } from './app-password.ts';
 import { createTown } from './town.ts';
 import type { ActionKind } from '../../sim/actions.ts';
 import type { SimState } from '../../sim/state.ts';
@@ -318,6 +319,12 @@ const worker = new Worker(new URL('./worker.ts', import.meta.url), {
 const hud = createHud(worker);
 const needsPanel = createNeedsPanel();
 const lifeLog = createLifeLog();
+
+// The sim worker holds the mind (step 6.6). When the app password is entered
+// (once per session), hand it over so the planner can call the proxy. The
+// password is never stored; it only lives in memory in this tab.
+onAppPassword((password) => worker.postMessage({ password }));
+(globalThis as { __appPassword?: string }).__appPassword = getAppPassword();
 
 let prevState: SimState | null = null;
 let currState: SimState | null = null;

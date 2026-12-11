@@ -29,6 +29,8 @@ export interface CostLogRow {
   quotaRemaining: number | null;
   ok: boolean;
   errorKind: string | null;
+  /** Completion tokens the model spent on hidden reasoning (subset of tokensOut). */
+  reasoningTokens?: number;
 }
 
 export interface CostLogQuery {
@@ -80,6 +82,8 @@ export interface RawCostRow {
   quota_remaining: number | bigint | null;
   ok: number | bigint;
   error_kind: string | null;
+  /** Added by migration_2; rows written before it read as 0. */
+  reasoning_tokens?: number | bigint | null;
 }
 
 export function fromRawCostRow(row: RawCostRow): CostLogRow {
@@ -95,6 +99,7 @@ export function fromRawCostRow(row: RawCostRow): CostLogRow {
     quotaRemaining: row.quota_remaining === null ? null : Number(row.quota_remaining),
     ok: Number(row.ok) === 1,
     errorKind: row.error_kind,
+    reasoningTokens: Number(row.reasoning_tokens ?? 0),
   };
 }
 
@@ -114,4 +119,7 @@ export const MIGRATIONS: readonly string[] = [
      error_kind TEXT
    );
    CREATE INDEX IF NOT EXISTS idx_cost_log_life_at ON cost_log (life_id, at);`,
+  // Migration 2 (step 6.6): the provider's reasoning tokens, so a call that
+  // burns its budget thinking is visible in the cost log.
+  `ALTER TABLE cost_log ADD COLUMN reasoning_tokens INTEGER NOT NULL DEFAULT 0;`,
 ];

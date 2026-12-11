@@ -111,9 +111,9 @@ describe('day plan replies', () => {
     const result = validateReply(
       plan(
         [
-          { startHour: 7, startHour_: undefined, endHour: 9, kind: 'eat', targetId: 'fridge_home', label: 'breakfast' },
-          { startHour: 9, endHour: 17, kind: 'work', targetId: 'desk_office' },
-          { startHour: 17, endHour: 23, kind: 'relax', targetId: 'sofa_home' },
+          { startHour: 7, startHour_: undefined, endHour: 9, kind: 'eat', label: 'breakfast' },
+          { startHour: 9, endHour: 17, kind: 'work' },
+          { startHour: 17, endHour: 23, kind: 'relax' },
         ],
         ',"note":"a normal Tuesday"',
       ),
@@ -155,17 +155,28 @@ describe('day plan replies', () => {
     }
   });
 
-  it('rejects a garbage note and a plan with one bad block', () => {
+  it('rejects a garbage note and a plan with one unknown kind', () => {
     expect(reject(plan([{ startHour: 8, endHour: 9, kind: 'wait' }], ',"note":7'))?.reason).toBe(
       'bad_note',
     );
     const good = { startHour: 8, endHour: 9, kind: 'wait' };
-    const bad = { startHour: 10, endHour: 11, kind: 'work', targetId: 'desk_moon' };
-    expect(reject(plan([good, bad]))?.reason).toBe('unknown_target');
+    const bad = { startHour: 10, endHour: 11, kind: 'fly' };
+    expect(reject(plan([good, bad]))?.reason).toBe('unknown_kind');
+  });
+
+  it('ignores a targetId in a block: the sim picks the place', () => {
+    const result = validateReply(
+      plan([{ startHour: 9, endHour: 17, kind: 'work', targetId: 'coffee_office' }]),
+      target,
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok && result.shape === 'plan') {
+      expect(result.blocks[0]?.request).toEqual({ kind: 'work' });
+    }
   });
 
   it('allows a block to run past midnight (23 → 31)', () => {
-    const result = validateReply(plan([{ startHour: 23, endHour: 31, kind: 'sleep', targetId: 'bed_home' }]), target);
+    const result = validateReply(plan([{ startHour: 23, endHour: 31, kind: 'sleep' }]), target);
     expect(result.ok).toBe(true);
   });
 

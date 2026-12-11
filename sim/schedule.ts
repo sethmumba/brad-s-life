@@ -26,6 +26,10 @@ export interface Schedule {
   blocks: readonly ScheduleBlock[];
 }
 
+/** Bonus a plan block adds (step 6.6). Same order as the routine nudge: a
+ *  preference, never a hard rule, so a real need still wins. */
+export const PLAN_BONUS = 0.5;
+
 /** The default weekday: wake at 07:00, work 09:00–17:00, home for the evening,
  * sleep from 23:00. Mirrors `job.ts` hours so the routine and pay agree. The
  * night bonus equals `timeBonus`'s, so the routine is the only nudge. */

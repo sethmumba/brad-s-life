@@ -200,6 +200,70 @@ describe('adapter direct', () => {
       kind: 'invalid_response',
     });
   });
+
+  it('names a length-capped reasoning reply instead of using reasoning_content', async () => {
+    const deps = async () =>
+      jsonResponse({
+        choices: [
+          {
+            finish_reason: 'length',
+            message: { content: null, reasoning_content: 'thinking hard for a long time' },
+          },
+        ],
+      });
+    await expect(callLLM(config, { messages: [] }, deps)).rejects.toMatchObject({
+      kind: 'invalid_response',
+      message: expect.stringContaining('token cap'),
+    });
+  });
+
+  it('never runs more provider calls at once than maxConcurrent', async () => {
+    let active = 0;
+    let peak = 0;
+    const deps = {
+      config: { ...config, maxConcurrent: 2 },
+      fetchFn: async () => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        active -= 1;
+        return jsonResponse(okBody);
+      },
+    };
+    await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        handleLlmRequest(request({ ip: `10.0.0.${i}` }), deps),
+      ),
+    );
+    expect(peak).toBeLessThanOrEqual(2);
+  });
+
+  it('carries the reasoning token count from usage', async () => {
+    const deps = async () =>
+      jsonResponse({
+        model: 'm',
+        choices: [{ finish_reason: 'stop', message: { content: '{"action":null}' } }],
+        usage: {
+          prompt_tokens: 5,
+          completion_tokens: 40,
+          completion_tokens_details: { reasoning_tokens: 33 },
+        },
+      });
+    const reply = await callLLM(config, { messages: [] }, deps);
+    expect(reply.reasoningTokens).toBe(33);
+  });
+
+  it('asks the provider not to think first when LLM_THINKING=off', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const capture = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return jsonResponse(okBody);
+    }) as unknown as typeof fetch;
+    await callLLM({ ...config, thinking: false }, { messages: [] }, capture);
+    await callLLM({ ...config, thinking: true }, { messages: [] }, capture);
+    expect(bodies[0]?.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(bodies[1]).not.toHaveProperty('chat_template_kwargs');
+  });
 });
 
 describe('proxy llm client (mind layer)', () => {

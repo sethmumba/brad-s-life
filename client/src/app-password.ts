@@ -3,12 +3,21 @@
 
 let sessionPassword = '';
 
+/** Notified when a password is set, so the sim worker can start using the mind. */
+const listeners = new Set<(password: string) => void>();
+
+export function onAppPassword(listener: (password: string) => void): void {
+  listeners.add(listener);
+  if (sessionPassword) listener(sessionPassword);
+}
+
 export function getAppPassword(): string {
   return sessionPassword;
 }
 
 export function setAppPassword(value: string): void {
   sessionPassword = value;
+  for (const listener of listeners) listener(value);
 }
 
 export function hasAppPassword(): boolean {
@@ -23,6 +32,8 @@ export function requestAppPassword(): string | null {
   if (sessionPassword) return sessionPassword;
   const entered = window.prompt('App password (asked once per session)');
   if (!entered) return null;
-  sessionPassword = entered.trim();
-  return sessionPassword || null;
+  const trimmed = entered.trim();
+  if (!trimmed) return null;
+  setAppPassword(trimmed);
+  return trimmed;
 }

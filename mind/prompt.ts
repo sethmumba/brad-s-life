@@ -116,14 +116,28 @@ function needsLine(needs: Needs): string {
   return `${parts.join(', ')} (all: ${rest.join(', ')})`;
 }
 
-function objectLine(object: NearbyObject): string {
-  const away = object.distance === undefined ? '' : `, ${Math.round(object.distance)} m away`;
-  return `- ${object.id} "${object.name}" offers ${object.offers.join('/')}${away}`;
+/**
+ * Objects grouped by the action they offer. The model picks a target far more
+ * reliably from "work: desk_office" than from a flat list of ids that each list
+ * several offers (measured in step 6.6: it chose a coffee machine for "work").
+ */
+function objectGroups(objects: readonly NearbyObject[]): string[] {
+  const groups = new Map<string, string[]>();
+  for (const object of objects) {
+    const away = object.distance === undefined ? '' : ` (${Math.round(object.distance)} m)`;
+    const entry = `${object.id} "${object.name}"${away}`;
+    for (const kind of object.offers) {
+      const list = groups.get(kind);
+      if (list) list.push(entry);
+      else groups.set(kind, [entry]);
+    }
+  }
+  return [...groups].map(([kind, entries]) => `- ${kind}: ${entries.join('; ')}`);
 }
 
 function placeLine(place: OpenPlace): string {
   const nodes = place.nodeIds.slice(0, 2).join(', ');
-  return `- ${place.id} "${place.name}" (${place.type}); go_to ${nodes || '—'}`;
+  return `- ${place.id} "${place.name}" (${place.type}); ${nodes || '—'}`;
 }
 
 function stateBlock(input: PromptInput): string {
@@ -140,7 +154,7 @@ function stateBlock(input: PromptInput): string {
       (state.foodStock === undefined ? '' : `, ${state.foodStock} meals at home`),
   );
   if (input.objects.length > 0) {
-    lines.push('Objects near you right now:', ...input.objects.map(objectLine));
+    lines.push('Objects near you right now, grouped by the action they offer:', ...objectGroups(input.objects));
   } else {
     lines.push('Objects near you right now: none.');
   }
@@ -150,11 +164,33 @@ function stateBlock(input: PromptInput): string {
   return lines.join('\n');
 }
 
+function schemaLine(task: PromptTask): string {
+  if (task === 'plan') {
+    // Plan blocks name a kind only: game code picks the place for it. That is
+    // both shorter and impossible to get wrong (step 6.6).
+    return [
+      'Reply JSON shape: {"plan":[{"startHour":9,"endHour":17,"kind":"work"}]}',
+      'startHour/endHour are whole hours 0–48; blocks must not overlap; no targetId, no label, no note.',
+    ].join('\n');
+  }
+  return `Reply schema (one of action or plan):\n${JSON.stringify(RESPONSE_SCHEMA)}`;
+}
+
 function systemBlock(profile: CharacterProfile, task: PromptTask): string {
   const ask =
     task === 'plan'
-      ? 'Write today\'s plan as non-overlapping time blocks from the current hour to bedtime (kind "sleep").'
+      ? 'Write today\'s plan as 4–6 non-overlapping whole-hour blocks from now to bedtime, ending with kind "sleep".'
       : 'Choose the single next action.';
+  const rules =
+    task === 'plan'
+      ? ['Name only the kind of each block: game code finds the object and the place.']
+      : [
+          'targetId must be an id copied exactly from the lists below — never invent one.',
+          'An action may only target an id from its own group (work takes a work object).',
+          'go_to/drive_to need a graph node id from a place line (e.g. "- home_alex ...; -80,-5"), not the place id.',
+          'talk_to takes a person id.',
+          'wait needs no target.',
+        ];
   return [
     `You are the mind of ${profile.name}, ${profile.age}. Job: ${profile.job}.`,
     `Personality: ${profile.personality}.`,
@@ -163,13 +199,11 @@ function systemBlock(profile: CharacterProfile, task: PromptTask): string {
     'You decide WHAT and WHY. Game code handles movement, timing and animation.',
     ask,
     'Answer with strict JSON only. No prose, no code fences.',
-    `Allowed kinds: ${ACTION_KINDS.join(', ')}.`,
-    'targetId must be an id copied exactly from the lists below — never invent one.',
-    'go_to/drive_to take a place\'s go_to node id. talk_to takes a person id.',
-    'wait needs no target.',
+    'Do not call tools or functions. Reply with the JSON object only.',
+    `Allowed kinds: ${ACTION_KINDS.join(', ')}. Use only these, spelled exactly.`,
+    ...rules,
     '',
-    'Reply schema (one of action or plan):',
-    JSON.stringify(RESPONSE_SCHEMA),
+    schemaLine(task),
   ].join('\n');
 }
 

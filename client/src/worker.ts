@@ -13,7 +13,11 @@ import type { ActionState } from '../../sim/state.ts';
 import { Traffic } from '../../sim/traffic.ts';
 import type { WalkerSnapshot } from '../../sim/walker.ts';
 import { createWorld } from '../../sim/world.ts';
-
+import { ProxyLLMClient } from '../../mind/proxy-client.ts';
+import { DayPlanner } from '../../mind/planner.ts';
+import type { PlanOutcome } from '../../mind/planner.ts';
+import { targetWorld, nearbyObjects, openPlaces, locationNameAt } from '../../mind/world-view.ts';
+import type { PlanState } from '../../sim/state.ts';
 const world0 = createWorld();
 const clock = new SimClock({ startMinutes: 7 * 60 });
 // Start just inside the front door, facing north into the room.
@@ -40,9 +44,78 @@ const world: AgentWorld = {
   traffic: () => traffic.snapshots(),
 };
 let actionState: ActionState | null = null;
-
+/** Today's plan, once the LLM answers (step 6.6); null means default routine. */
+let planState: PlanState | null = null;
+// It only ever replaces the agent's schedule; the tick never waits for it.
+const mind = new ProxyLLMClient({ password: '' });
+const planner = new DayPlanner(mind);
+let planning = false;
+const VIEW = { graph: world0.graph, registry: world0.registry, locations: world0.locations };
+const TARGET_WORLD = targetWorld(VIEW);
 let lastTime = performance.now();
 let tick = 0;
+
+/** Set by the host page before the first plan; the password never leaves memory. */
+let hasPassword = false;
+
+/** Called when the host hands over the app password. */
+function enableMind(password: string): void {
+  if (!password) return;
+  mind.setPassword(password);
+  hasPassword = true;
+  startPlan();
+}
+
+function startPlan(): void {
+  if (planning || !hasPassword) return; // no password: plain routine
+  if (!planner.needsPlan(clock.state)) return;
+  planning = true;
+  const pos = agent.position;
+  const outcome: Promise<PlanOutcome> = planner.ensurePlan({
+    clock: clock.state,
+    state: {
+      weekday: clock.state.weekday,
+      hour: clock.state.hour,
+      minute: clock.state.minute,
+      season: clock.state.season,
+      locationName: locationNameAt(VIEW, pos.x, pos.z),
+      needs: agent.needs,
+      cash: agent.ledger.cash,
+      debt: agent.ledger.debt,
+      foodStock: agent.foodStock,
+      currentAction: null,
+      trigger: 'morning: plan the day',
+    },
+    objects: nearbyObjects(VIEW, pos.x, pos.z),
+    places: openPlaces(VIEW, clock.state),
+    world: TARGET_WORLD,
+  });
+  void outcome
+    .then((result) => {
+      world.schedule = result.schedule;
+      planState = {
+        source: result.source,
+        ...(result.reason === undefined ? {} : { reason: result.reason }),
+        ...(result.blocks === undefined
+          ? {}
+          : {
+              blocks: result.blocks.map((block) => ({
+                startHour: block.startHour,
+                endHour: block.endHour,
+                label: block.label,
+                kind: block.prefer[0] ?? 'wait',
+              })),
+            }),
+      };
+      post();
+    })
+    .catch(() => {
+      // A dead planner is a non-event: the default routine is already in use.
+    })
+    .finally(() => {
+      planning = false;
+    });
+}
 
 function post(): void {
   postMessage(
@@ -57,6 +130,7 @@ function post(): void {
       agent.ledger,
       traffic.snapshots(),
       car.pose(),
+      planState ?? undefined,
     ),
   );
 }
@@ -95,6 +169,9 @@ function step(): void {
         }
       : null;
     tick += ticksRun;
+    // Once the morning plan window opens, ask the mind; it answers later and the
+    // tick never waits for it (step 6.6).
+    if (clock.state.hour >= 5 && clock.state.hour < 12) startPlan();
     post();
   }
 
@@ -105,17 +182,22 @@ function step(): void {
 post();
 setTimeout(step, 16);
 
-// The client sends one of three messages: a speed change, a walk target (the
-// node id nearest the clicked ground point), or a food-stock override for a
-// step check. Anything else is ignored.
+// The client sends a speed change, a walk target (the node id nearest the
+// clicked ground point), a food-stock override for a step check, or the app
+// password once the user enters it. Anything else is ignored.
 type ClientMessage =
   | { speed: number }
   | { walkTo: string }
-  | { foodStock: number };
+  | { foodStock: number }
+  | { password: string };
 
 self.addEventListener('message', (event: MessageEvent<ClientMessage>) => {
   const data = event.data;
   if (!data || typeof data !== 'object') return;
+  if ('password' in data) {
+    if (typeof data.password === 'string') enableMind(data.password);
+    return;
+  }
   if ('foodStock' in data) {
     if (typeof data.foodStock === 'number') {
       agent.foodStock = data.foodStock;
