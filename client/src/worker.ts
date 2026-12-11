@@ -23,6 +23,8 @@ import type { Trigger } from '../../mind/triggers.ts';
 import { targetWorld, nearbyObjects, openPlaces, locationNameAt, placeAt } from '../../mind/world-view.ts';
 import type { PlanState } from '../../sim/state.ts';
 import { MemorySync } from './memory-sync.ts';
+import { recallMemoryLines } from './memory-recall.ts';
+import { worstNeeds } from '../../mind/prompt.ts';
 import { MemoryWatcher } from '../../sim/memory-events.ts';
 const world0 = createWorld();
 const clock = new SimClock({ startMinutes: 7 * 60 });
@@ -85,6 +87,41 @@ let lastMemoryHour = -1;
 // after the agent has run, so the action log it sees is current.
 const memoryWatcher = new MemoryWatcher();
 
+// Retrieved memories for prompts (step 7.4). Refreshed at most once per
+// game-hour: the situation cannot change fast enough to justify more reads.
+let recalledMemories: string[] = [];
+let recalledHour = -1;
+
+/** The words that make a memory relevant right now: place, pressures, reason. */
+function situationKeywords(triggerLabel: string): string[] {
+  const pos = agent.position;
+  const words = [
+    locationNameAt(VIEW, pos.x, pos.z),
+    ...worstNeeds(agent.needs, 3),
+    ...triggerLabel.split(/[^a-z0-9']+/i),
+  ];
+  return words.filter((word) => word.length > 1);
+}
+
+/**
+ * Prompt memories for this moment. The server read uses the bounded slices from
+ * step 7.3; a locked or offline server falls back to the local cache, so a
+ * prompt still carries the session's memories. Never throws.
+ */
+async function recallFor(triggerLabel: string): Promise<string[]> {
+  const hour = Math.floor(clock.totalSecondsElapsed / 3600);
+  if (hour === recalledHour) return recalledMemories;
+  recalledMemories = await recallMemoryLines(
+    { getPassword: () => appPassword, local: () => memorySync.recent() },
+    {
+      now: clock.totalSecondsElapsed * 1000,
+      keywords: situationKeywords(triggerLabel),
+    },
+  );
+  recalledHour = hour;
+  return recalledMemories;
+}
+
 /** Called when the host hands over the app password. */
 function enableMind(password: string): void {
   if (!password) return;
@@ -107,35 +144,38 @@ function requestTrigger(trigger: Trigger): void {
   deciding = true;
   const pos = agent.position;
   const gameSeconds = clock.totalSecondsElapsed;
-  void triggerMind
-    .decide(
-      {
-        clock: clock.state,
-        state: {
-          weekday: clock.state.weekday,
-          hour: clock.state.hour,
-          minute: clock.state.minute,
-          season: clock.state.season,
-          locationName: locationNameAt(VIEW, pos.x, pos.z),
-          needs: agent.needs,
-          cash: agent.ledger.cash,
-          debt: agent.ledger.debt,
-          foodStock: agent.foodStock,
-          currentAction: agent.current
-            ? {
-                kind: agent.current.kind,
-                ...(agent.current.targetId === undefined
-                  ? {}
-                  : { targetId: agent.current.targetId }),
-              }
-            : null,
+  void recallFor(trigger.label)
+    .then((memories) =>
+      triggerMind.decide(
+        {
+          clock: clock.state,
+          state: {
+            weekday: clock.state.weekday,
+            hour: clock.state.hour,
+            minute: clock.state.minute,
+            season: clock.state.season,
+            locationName: locationNameAt(VIEW, pos.x, pos.z),
+            needs: agent.needs,
+            cash: agent.ledger.cash,
+            debt: agent.ledger.debt,
+            foodStock: agent.foodStock,
+            currentAction: agent.current
+              ? {
+                  kind: agent.current.kind,
+                  ...(agent.current.targetId === undefined
+                    ? {}
+                    : { targetId: agent.current.targetId }),
+                }
+              : null,
+          },
+          objects: nearbyObjects(VIEW, pos.x, pos.z),
+          places: openPlaces(VIEW, clock.state),
+          memories,
+          world: TARGET_WORLD,
+          trigger,
         },
-        objects: nearbyObjects(VIEW, pos.x, pos.z),
-        places: openPlaces(VIEW, clock.state),
-        world: TARGET_WORLD,
-        trigger,
-      },
-      gameSeconds,
+        gameSeconds,
+      ),
     )
     .then((outcome) => {
       // A validated decision is queued; the tick never waited for it. No answer
@@ -165,25 +205,28 @@ function startPlan(): void {
   if (!planner.needsPlan(clock.state)) return;
   planning = true;
   const pos = agent.position;
-  const outcome: Promise<PlanOutcome> = planner.ensurePlan({
-    clock: clock.state,
-    state: {
-      weekday: clock.state.weekday,
-      hour: clock.state.hour,
-      minute: clock.state.minute,
-      season: clock.state.season,
-      locationName: locationNameAt(VIEW, pos.x, pos.z),
-      needs: agent.needs,
-      cash: agent.ledger.cash,
-      debt: agent.ledger.debt,
-      foodStock: agent.foodStock,
-      currentAction: null,
-      trigger: 'morning: plan the day',
-    },
-    objects: nearbyObjects(VIEW, pos.x, pos.z),
-    places: openPlaces(VIEW, clock.state),
-    world: TARGET_WORLD,
-  });
+  const outcome: Promise<PlanOutcome> = recallFor('morning: plan the day').then((memories) =>
+    planner.ensurePlan({
+      clock: clock.state,
+      state: {
+        weekday: clock.state.weekday,
+        hour: clock.state.hour,
+        minute: clock.state.minute,
+        season: clock.state.season,
+        locationName: locationNameAt(VIEW, pos.x, pos.z),
+        needs: agent.needs,
+        cash: agent.ledger.cash,
+        debt: agent.ledger.debt,
+        foodStock: agent.foodStock,
+        currentAction: null,
+        trigger: 'morning: plan the day',
+      },
+      objects: nearbyObjects(VIEW, pos.x, pos.z),
+      places: openPlaces(VIEW, clock.state),
+      memories,
+      world: TARGET_WORLD,
+    }),
+  );
   void outcome
     .then((result) => {
       world.schedule = result.schedule;

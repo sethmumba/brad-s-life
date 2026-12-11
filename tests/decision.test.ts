@@ -64,6 +64,19 @@ describe('decideAction', () => {
     expect(user).toContain('Why now: could not eat at fridge_home');
   });
 
+  it('carries retrieved memories into the sent prompt (step 7.4)', async () => {
+    const llm = new MockLLM([goodDecision]);
+    const outcome = await decideAction(
+      llm,
+      input({ memories: ['Money is running low.', 'Ate at home yesterday.'] }),
+    );
+    expect(outcome.prompt).toContain('Things you remember');
+    expect(outcome.prompt).toContain('- Money is running low.');
+    // The memories ride in the user message, before the objects list.
+    const user = llm.calls[0]?.find((m) => m.role === 'user')?.content ?? '';
+    expect(user).toContain('- Ate at home yesterday.');
+  });
+
   it('rejects a hallucinated target and asks for no action', async () => {
     const llm = new MockLLM(['{"action":{"kind":"eat","targetId":"fridge_mars"}}']);
     const outcome = await decideAction(llm, input());

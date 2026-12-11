@@ -77,6 +77,8 @@ export interface PromptInput {
   state: PromptState;
   objects: readonly NearbyObject[];
   places: readonly OpenPlace[];
+  /** Retrieved memories (step 7.4), most relevant first, one line each. */
+  memories?: readonly string[];
   profile?: CharacterProfile;
   /** Soft token target; the builder trims lists to fit. Default 1500. */
   tokenBudget?: number;
@@ -91,6 +93,7 @@ export interface BuiltPrompt {
 
 const MAX_OBJECTS = 12;
 const MAX_PLACES = 8;
+const MAX_MEMORIES = 10;
 const MAX_TOKENS = 1500;
 
 /** The two worst needs, so the model sees the pressure without a wall of numbers. */
@@ -140,7 +143,19 @@ function placeLine(place: OpenPlace): string {
   return `- ${place.id} "${place.name}" (${place.type}); ${nodes || '—'}`;
 }
 
-function stateBlock(input: PromptInput): string {
+/** The memory block: what the character recalls that bears on right now. */
+function memoryBlock(memories: readonly string[]): string[] {
+  if (memories.length === 0) return [];
+  return [
+    'Things you remember (most relevant first; the past, not the present):',
+    ...memories.map((text) => `- ${text}`),
+  ];
+}
+
+function stateBlock(
+  input: PromptInput,
+  memories: readonly string[],
+): string {
   const { state } = input;
   const lines = [
     `Time: ${clockLine(state)}`,
@@ -153,6 +168,7 @@ function stateBlock(input: PromptInput): string {
     `Money: $${Math.round(state.cash)} cash, $${Math.round(state.debt)} debt` +
       (state.foodStock === undefined ? '' : `, ${state.foodStock} meals at home`),
   );
+  lines.push(...memoryBlock(memories));
   if (input.objects.length > 0) {
     lines.push('Objects near you right now, grouped by the action they offer:', ...objectGroups(input.objects));
   } else {
@@ -190,6 +206,7 @@ function systemBlock(profile: CharacterProfile, task: PromptTask): string {
           'go_to/drive_to need a graph node id from a place line (e.g. "- home_alex ...; -80,-5"), not the place id.',
           'talk_to takes a person id.',
           'wait needs no target.',
+          'Let your memories inform the choice, but never take a target id from them.',
         ];
   return [
     `You are the mind of ${profile.name}, ${profile.age}. Job: ${profile.job}.`,
@@ -218,20 +235,34 @@ export function buildPrompt(input: PromptInput): BuiltPrompt {
 
   const objects = input.objects.slice(0, MAX_OBJECTS);
   const places = input.places.slice(0, MAX_PLACES);
-  let trimmed = objects.length < input.objects.length || places.length < input.places.length;
+  // Step 7.2 writes one memory per action start, so identical lines repeat;
+  // collapse them before spending prompt tokens on each.
+  const memories = [...new Set(input.memories ?? [])].slice(0, MAX_MEMORIES);
+  let trimmed =
+    objects.length < input.objects.length ||
+    places.length < input.places.length ||
+    memories.length < (input.memories ?? []).length;
 
   const compose = (): LLMMessage[] => [
     { role: 'system', content: system },
     {
       role: 'user',
-      content: stateBlock({ ...input, objects, places }),
+      content: stateBlock({ ...input, objects, places }, memories),
     },
   ];
 
   let messages = compose();
   let estimatedTokens = estimateMessagesTokens(messages);
 
-  // Trim the expensive lists, places first (objects are more useful), then objects.
+  // Trim the expensive lists, lowest value first: memories are re-derivable and
+  // the model can still act without them, then places, then objects (the most
+  // useful for picking a target).
+  while (estimatedTokens > budget && memories.length > 0) {
+    memories.pop();
+    trimmed = true;
+    messages = compose();
+    estimatedTokens = estimateMessagesTokens(messages);
+  }
   while (estimatedTokens > budget && places.length > 0) {
     places.pop();
     trimmed = true;

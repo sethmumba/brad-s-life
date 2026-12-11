@@ -2305,3 +2305,74 @@ keyword extraction from the current state until 7.4 decides what matters. A dead
 store returns no memories (retrieval is best-effort, never blocks a prompt).
 
 **Next:** Step 7.4 — include retrieved memories in the prompt builder.
+
+---
+
+## Step 7.4 — Memories in prompts
+
+**Done:**
+
+- `mind/prompt.ts` — `PromptInput.memories?: readonly string[]` renders a
+  "Things you remember (most relevant first; the past, not the present)" block in
+  the user message, between the money line and the objects list. Used by both the
+  decision prompt and the plan prompt, so they cannot drift.
+  - Cap `MAX_MEMORIES = 10`; identical lines are collapsed first, because step 7.2
+    writes one memory per action start and repeats are common.
+  - Under a tight token budget memories are dropped **first**, then places, then
+    objects: a memory is re-derivable and the model can still choose a target
+    without it, while objects are the most useful list for picking one.
+  - The decide task gained one rule: "Let your memories inform the choice, but
+    never take a target id from them" — memories are prose, not ids.
+- `mind/planner.ts` / `mind/decision.ts` — `PlanInput.memories` and
+  `DecisionInput.memories` flow straight into `buildPrompt`; optional, so every
+  older caller and test is unchanged.
+- `client/src/memory-recall.ts` (new) — `recallMemoryLines(options, query)`:
+  reads the two bounded slices (`limit=200` recent, `limit=100 order=importance`)
+  from `GET /api/memories`, ranks them with step 7.3's `retrieveMemories`, and
+  returns the memory texts. A locked password, network failure, 401 or bad JSON
+  falls back to ranking the browser's local `MemorySync` cache, so a prompt still
+  carries this session's memories. Never throws.
+- `client/src/worker.ts` — `recallFor(triggerLabel)` refreshes the recalled
+  memories at most once per game-hour (cached), builds keywords from the current
+  place name, the three worst needs and the trigger words, and passes the lines
+  into both `triggerMind.decide(...)` and `planner.ensurePlan(...)`.
+- Tests:
+  - `tests/prompt.test.ts` +4 — memory block present and ordered, absent when
+    empty, repeated lines collapsed, capped and dropped first under a tight
+    budget.
+  - `tests/memory-recall.test.ts` (5, new) — reads the exact two-slice shape and
+    ranks, sends the `x-app-password` header, falls back to the local cache on a
+    network error, uses only the cache when locked, empty result when nothing
+    exists.
+  - `tests/decision.test.ts` +1 and `tests/planner.test.ts` +1 — the memory block
+    reaches the prompt that is actually sent.
+- Dev scripts: `scripts/check-prompt.mjs` now prints the memory block;
+  `scripts/check-recall.mjs` writes rows through the real HTTP handler and reads
+  them back via `recallMemoryLines`; `scripts/check-recall-live.mjs` drives the
+  real app (wrong password so no LLM cost) and confirms the block in the posted
+  prompt.
+
+**Verify:**
+
+- `npm test` → 51 files, 455 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- `node scripts/check-recall.mjs` (dev API on :8787) → save 200, then the
+  rent-relevant memory ranked first for keywords `rent, home`.
+- Headless Chrome (`scripts/check-recall-live.mjs`, dev on :5183): the posted
+  prompt contained
+  `Things you remember (most relevant first; the past, not the present):` with
+  `- Had a meal at Alex's house.`, `- Rent was charged: ¤600.`,
+  `- Worked at Brightwater Logistics.` and no repeated line after the dedupe.
+- `node scripts/check-prompt.mjs` → the decide prompt with 3 memories measured
+  830 tokens, under the 1500 budget, `trimmed false`.
+
+**Known issues:** keywords are place + worst needs + trigger words, not a proper
+salience model; retrieval cannot yet weight people (no person store until Phase
+8). The local-cache fallback only holds this session's memories, so a fresh
+session with the store offline starts with no memories in the prompt until new
+ones are produced. Memories are not persisted across reloads yet (saves are Step
+7.6). Character choices reference memories indirectly (they are in the prompt);
+proving the model *acts* on them needs the real LLM, not run here to avoid cost.
+
+**Next:** Step 7.5 — nightly reflection (summarise the day into 1–3 beliefs).

@@ -53,6 +53,16 @@ const goodPlan = JSON.stringify({
 });
 
 describe('planner turns a valid plan into a schedule', () => {
+  it('puts retrieved memories into the plan prompt (step 7.4)', async () => {
+    const llm = new MockLLM([goodPlan]);
+    const result = await planDay(
+      llm,
+      input({ memories: ['Rent is due soon.', 'Slept badly last night.'] }),
+    );
+    expect(result.prompt).toContain('Things you remember');
+    expect(result.prompt).toContain('- Rent is due soon.');
+  });
+
   it('uses the LLM plan and adds a night block', async () => {
     const llm = new MockLLM([goodPlan]);
     const result = await planDay(llm, input());

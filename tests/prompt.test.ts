@@ -137,3 +137,37 @@ describe('prompt builder', () => {
     expect(built.estimatedTokens).toBe(estimateMessagesTokens(built.messages));
   });
 });
+
+describe('memories in the prompt', () => {
+  it('lists retrieved memories as a past block, most relevant first', () => {
+    const text = promptText(
+      buildPrompt({ ...base, memories: ['Paid the rent yesterday.', 'Rent is tight.'] }),
+    );
+    expect(text).toContain('Things you remember');
+    expect(text).toContain('- Paid the rent yesterday.');
+    const first = text.indexOf('- Paid the rent yesterday.');
+    const second = text.indexOf('- Rent is tight.');
+    expect(first).toBeGreaterThan(-1);
+    expect(second).toBeGreaterThan(first);
+  });
+
+  it('omits the block when there are no memories', () => {
+    expect(promptText(buildPrompt(base))).not.toContain('Things you remember');
+  });
+
+  it('collapses repeated memory lines', () => {
+    const text = promptText(
+      buildPrompt({ ...base, memories: ['Had a meal.', 'Had a meal.', 'Worked.'] }),
+    );
+    expect(text.match(/- Had a meal\./g)).toHaveLength(1);
+  });
+
+  it('caps memories before measuring and drops them first under a tight budget', () => {
+    const many = Array.from({ length: 20 }, (_, i) => `memory number ${i}`);
+    const built = buildPrompt({ ...base, memories: many, tokenBudget: 750 });
+    expect(built.estimatedTokens).toBeLessThanOrEqual(750);
+    expect(built.trimmed).toBe(true);
+    // The character and time survive even when the memory list goes.
+    expect(promptText(built)).toContain('Tuesday 08:15');
+  });
+});

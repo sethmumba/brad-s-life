@@ -42,6 +42,8 @@ export interface PlanInput {
   state: PromptState;
   objects: readonly NearbyObject[];
   places: readonly OpenPlace[];
+  /** Retrieved memories, most relevant first (step 7.4). */
+  memories?: readonly string[];
   world: TargetWorld;
 }
 
@@ -95,6 +97,7 @@ export function buildPlanPrompt(input: PlanInput, tokenBudget?: number): BuiltPr
     state: input.state,
     objects: input.objects,
     places: input.places,
+    ...(input.memories === undefined ? {} : { memories: input.memories }),
     ...(tokenBudget === undefined ? {} : { tokenBudget }),
   });
 }

@@ -40,6 +40,11 @@ for (const task of ['decide', 'plan']) {
     },
     objects,
     places,
+    memories: [
+      'Money is running low.',
+      'Rent was charged: $600.',
+      'Bought groceries at Main Street Supermarket.',
+    ],
   });
   console.log(`\n===== ${task} — ${built.estimatedTokens} tokens (trimmed ${built.trimmed}) =====\n`);
   console.log(promptText(built));

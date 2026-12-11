@@ -495,3 +495,27 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   depends on a two-method shape, not on the `Store` class, so the worker can
   later hand it an HTTP reader and the tests hand it SQLite, with no Three.js or
   DOM imported.
+
+## Step 7.4
+
+- **Memories are prompt lines, not a new input type** — `PromptInput.memories` is
+  `string[]`, and both the decide and plan prompts render the same block. The
+  ranked objects from 7.3 carry scores the model does not need; only the text
+  goes in, so the prompt stays short and the sim/mind contract stays small.
+- **Memories are trimmed before anything else under budget pressure** — a memory
+  is re-derivable and the model can still pick a target without it, whereas the
+  objects list is what it copies ids from. Order of sacrifice: memories, places,
+  objects.
+- **Duplicate memory lines are collapsed in the builder, not the producers** —
+  step 7.2 emits one memory per action start, so "Had a meal at home." repeats.
+  Deduping at the prompt boundary fixes every producer at once without changing
+  memory records (importance/recency still work on the full set).
+- **The prompt tells the model not to take target ids from memories** — memories
+  are prose; a plausible-looking id in a sentence must never become a `targetId`.
+  The validator already rejects invented ids, but the rule cuts the rejection
+  rate rather than relying on the guard.
+- **Recall falls back to the local cache, and the read is cached for a game
+  hour** — the server read is two LIMIT queries through the existing endpoint; a
+  locked/offline server still yields a useful block from `MemorySync.recent()`.
+  One refresh per game-hour keeps the read cost flat and matches how fast the
+  situation actually changes.

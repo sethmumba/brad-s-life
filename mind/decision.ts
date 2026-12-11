@@ -57,6 +57,7 @@ export function buildDecisionPrompt(
     state: { ...input.state, trigger: input.trigger.label },
     objects: input.objects,
     places: input.places,
+    ...(input.memories === undefined ? {} : { memories: input.memories }),
     ...(tokenBudget === undefined ? {} : { tokenBudget }),
   });
 }
