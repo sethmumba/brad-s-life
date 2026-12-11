@@ -314,3 +314,17 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **The app password is asked once per session and held in memory only** — no
   localStorage/sessionStorage (verified by the browser check: 0 keys), matching
   CLAUDE.md §13's "does not store it permanently".
+
+## Step 6.4
+
+- **Validation by hand, not a schema library** — the rules are ~150 lines and
+  need world lookups (does this node exist? does this object offer `sleep`?), which
+  no generic validator can do. A dependency would still need the same checks.
+  `RESPONSE_SCHEMA` is exported for the prompt, not for validation.
+- **Two reply shapes, one validator** (`action` now, `plan` for 6.6) so the day
+  planner cannot invent a second, looser path. Both hit the same `validateRequest`.
+- **Every rejection has a machine reason plus a human message** — the planner logs
+  the reason (for the brain inspector) and the 6.7 cache can distinguish "model
+  was confused" (`not_json`) from "model was creative" (`unknown_target`).
+- **Plans may run past midnight** (hours up to 48, e.g. 23 → 31) because sleep
+  does; overlap is checked on the normalised window.

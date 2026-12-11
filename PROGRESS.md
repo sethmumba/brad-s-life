@@ -1797,3 +1797,40 @@ owner sets up at Step 13.4 (`npm run db:migrate`). The cost-log panel shows the
 last 200 rows; no per-workflow breakdown until the brain logs purposes (Step 6.6).
 
 **Next:** Step 6.4 — action schema and validator.
+
+---
+
+## Step 6.4 — Action schema and validator
+
+**Done:**
+
+- `mind/validator.ts` — the reply contract and its guard. Handles both shapes the
+  brain uses: `{action:{kind,targetId}}` and `{plan:[{startHour,endHour,kind,targetId,label}],note}`.
+  - `stripCodeFences` / `parseModelJson` — unwraps ```json fences and pulls the
+    first JSON block out of a chatty reply (JSON mode is undocumented, §7b).
+  - `validateRequest` — kind must be in the fixed `ACTION_KINDS`; `go_to`/
+    `drive_to` must name a real walk-graph node; `talk_to` a known person; object
+    actions must name a real object **and** one that advertises the offer
+    (`offerFor`), so "sleep at the fridge" is rejected.
+  - `validateReply` — rejects `not_json`, `not_object`, `no_action` (including a
+    reply with *both* shapes), `empty_plan`, `plan_too_long` (>12 blocks),
+    `bad_time` (non-numeric, out of 0–48, end ≤ start), `overlap` (sorted window
+    check), `bad_note`. No path throws.
+  - `RESPONSE_SCHEMA` — the same contract as JSON Schema, for the 6.5 prompt.
+- Tests: `tests/validator.test.ts` (25) — fence stripping and chatty replies;
+  every rejection reason above driven by a table of bad inputs including
+  hallucinated kinds, fake objects/nodes, the wrong object for the action, and a
+  past-midnight block that must pass.
+
+**Verify:**
+
+- `npm test` → 40 files, 339 tests passed. `npm run lint` → no issues.
+  `npx tsc --noEmit` clean. `npm run build` clean.
+
+**Known issues:** the validator checks ids and offers, not whether the object is
+reachable now or the place is open at that hour — the prompt only lists open
+places (6.5), and a plan block that names a closed place is caught at execution
+by the sim. Person ids are empty until NPCs arrive (Phase 8), so `talk_to` will
+reject until then, as intended.
+
+**Next:** Step 6.5 — prompt builder.
