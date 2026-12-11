@@ -14,6 +14,7 @@ import { createLifeLog } from './life-log.ts';
 import { createNeedsPanel } from './needs-panel.ts';
 import { createStatsOverlay } from './stats.ts';
 import { createCostLogPanel } from './cost-log-panel.ts';
+import { createMindPanel } from './mind-panel.ts';
 import { getAppPassword, onAppPassword } from './app-password.ts';
 import { createTown } from './town.ts';
 import type { ActionKind } from '../../sim/actions.ts';
@@ -319,6 +320,7 @@ const worker = new Worker(new URL('./worker.ts', import.meta.url), {
 const hud = createHud(worker);
 const needsPanel = createNeedsPanel();
 const lifeLog = createLifeLog();
+const mindPanel = createMindPanel();
 
 // The sim worker holds the mind (step 6.6). When the app password is entered
 // (once per session), hand it over so the planner can call the proxy. The
@@ -344,6 +346,7 @@ worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   hud.update(event.data);
   needsPanel.update(event.data);
   lifeLog.update(event.data);
+  mindPanel.update(event.data);
 });
 
 function lerp(a: number, b: number, t: number): number {

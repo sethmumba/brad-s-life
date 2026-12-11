@@ -57,6 +57,8 @@ export interface AgentWorld {
   traffic?: TrafficFeed;
   /** Today's plan when the mind has one (step 6.6); else the default routine. */
   schedule?: Schedule;
+  /** Called when a chosen action cannot be started at all (step 6.7 trigger). */
+  onBlocked?: (request: ActionRequest) => void;
 }
 
 /** Beyond this many metres, walking to an object first heads for its building door. */
@@ -225,7 +227,8 @@ export class CharacterAgent {
     // object directly. Either way the request is retried on arrival.
     if (!request.targetId) {
       this.pending = null;
-      return; // cannot run it at all; drop it
+      world.onBlocked?.(request);
+      return; // cannot run it at all; tell the mind, then drop it
     }
     const doorNode = this.entranceNodeFor(request.targetId, world);
     if (doorNode) {
@@ -246,6 +249,7 @@ export class CharacterAgent {
       return;
     }
     this.pending = null; // cannot run it at all; drop it
+    world.onBlocked?.(request);
   }
 
   /**

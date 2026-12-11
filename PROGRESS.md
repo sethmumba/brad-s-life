@@ -1944,3 +1944,70 @@ empty content even with thinking off; those cost one retry and then fall back.
 error, and belongs to the renderer budget in Phase 12.
 
 **Next:** Step 6.7 — trigger-based decisions and the call budget.
+
+## Step 6.7 — Trigger-based decisions
+
+**Done:**
+
+- `mind/triggers.ts` — what wakes the mind, plus the budget and cache:
+  - `NeedTriggerDetector` fires **once each time a need crosses a threshold**
+    (hunger 30/20, energy 25, bladder 20, hygiene 20, fun 20, social 15,
+    stress 70/85, money 20), then stays quiet until it recovers across the line.
+    The first update only records a baseline.
+  - `CallBudget` — a per-game-hour bucket of
+    `LLM_CALL_BUDGET_PER_GAME_HOUR` (default 6). It counts a call **before** the
+    request, so a slow provider cannot exceed the cap by queueing more.
+  - `DecisionCache` — bounded FIFO; a repeated situation in the same 2-game-hour
+    window reuses its earlier decision for free.
+  - `planBlockedTrigger` / `speechTrigger` / `needTrigger` all build a stable
+    key + a readable "Why now" line.
+- `mind/decision.ts` — `decideAction` asks the LLM for ONE next action, validates
+  it with the step 6.4 validator, and returns a `DecisionOutcome`
+  (`llm | cache | budget`) or null; never throws. `TriggerMind` glues the budget,
+  the cache and the call together and keeps counters (`calls`, `cacheHits`,
+  `budgetSkips`, `declines`) for the debug UI.
+- `sim/agent.ts` — `AgentWorld.onBlocked`: when a chosen request cannot be
+  started at all (no target, no object in reach, unknown node), the agent reports
+  it. The sim stays headless; the worker turns it into a `plan_blocked` trigger.
+- `client/src/worker.ts` — owns the `NeedTriggerDetector` and a `TriggerMind`.
+  Each tick it feeds the detector the agent's needs and asks the mind for a
+  decision on every fired trigger, **never awaiting** the call; a validated
+  answer is enqueued on the agent's action queue, so it runs after the current
+  action. `onBlocked` fires the plan-blocked trigger. No password or no budget
+  leaves the utility AI in charge. `SimState.mind` carries the counters.
+- `client/src/mind-panel.ts` — top-left panel: `calls · n/N this hour`, cache
+  hits, budget skips, declines (updates only when the text changes).
+- Tests:
+  - `tests/triggers.test.ts` (11) — budget allow/refuse/reset and bad input,
+    cache store/evict, need fires once per crossing, re-arms on recovery, stress
+    rising fires, baseline/reset, stable keys.
+  - `tests/decision.test.ts` (7) — a good reply becomes a decision with the
+    trigger in the prompt; a hallucinated target and a failing call return null
+    with a reason; the cache saves a repeat; the budget refuses once spent; a bad
+    reply is not cached; **and a real 3-day agent run** proves the calls in every
+    game hour never exceed `LLM_CALL_BUDGET_PER_GAME_HOUR` and that the utility
+    AI still drives the whole day.
+- `scripts/check-mind.mjs` — manual headless-browser check (not in the suite).
+
+**Verify:**
+
+- `npm test` → 44 files, 391 tests passed. `npm run lint` → no issues.
+  `npx tsc --noEmit` clean. `npm run build` clean (pre-existing Three chunk
+  note only).
+- `grep -rn three mind/` → no matches.
+- Headless browser (`scripts/check-mind.mjs`, dev :5183): the mind panel reads
+  `mind: calls 0 · 0/6 this hour` (no password = no calls), `__state.mind`
+  matches, and the character still lived the day (`drive_to office…` at 09:00,
+  `moving true`), so the trigger mind never blocks or crashes the sim.
+- 3-day budget proof: across three simulated days every game hour used at most
+  6 calls (`maxPerHour ≤ LLM_CALL_BUDGET_PER_GAME_HOUR`), with the utility AI
+  running the day whenever the mind was not asked.
+
+**Known issues:** with no password the trigger mind makes no calls at all, so the
+live browser check cannot exercise a real budget spend — that is covered by the
+3-day unit run with `TriggerMind` directly. Speech and random events will add
+their own triggers in Phase 8/10 (`speechTrigger` already exists). The panel is
+DOM only and shows counters, not the last decision; Step 6.9's brain inspector
+takes that over.
+
+**Next:** Step 6.8 — fallback guarantee (watchdog + "fallback used" flag).

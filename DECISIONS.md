@@ -395,3 +395,29 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   a call that spent 6K tokens thinking and 100 answering is visible.
 - **A night block is appended when the plan stops before 23:00** — otherwise the
   character could idle until dawn; the block is a preference, not a rule.
+
+## Step 6.7
+
+- **Trigger detection lives in `/mind` and is pure** — `NeedTriggerDetector`
+  fires once per threshold crossing (not every tick below it), so a need that
+  sits low does not keep waking the mind. Recovering past the line re-arms it.
+  The first update only records a baseline, so starting hungry costs nothing.
+- **The call budget is a per-game-hour bucket, not a rolling window** — each
+  game hour gets `LLM_CALL_BUDGET_PER_GAME_HOUR` fresh calls. A rolling window
+  would punish the roster of triggers that fires at a day boundary; a bucket
+  keeps the hard cap simple to prove (the 3-day test asserts the max per hour).
+- **Budget default is duplicated in `mind/triggers.ts`** — the worker is browser
+  code and cannot read server env vars; the server's own budget is only a runaway
+  guard. The two defaults must be kept equal (both 6).
+- **The decision cache keys on trigger + a 2-game-hour bucket** — the same
+  blocked action or crossed need in the same stretch of the day reuses its
+  earlier decision and costs nothing. A rejected/failed reply is never cached, so
+  it can retry.
+- **Decision budget is spent before the call, not after** — a slow call still
+  counts, so a hanging provider cannot exceed the cap by piling up requests.
+- **The agent reports blocked requests via `AgentWorld.onBlocked`** — the sim
+  stays headless; the worker turns that into a `plan_blocked` trigger. A request
+  with no way to run at all is the "plan blocked" case the step names.
+- **Every trigger path ends in the utility AI when the mind cannot help** — budget
+  skip, failure, invalid reply, or no password all return null, and the agent's
+  own `chooseAction` keeps the character living.

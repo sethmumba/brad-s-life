@@ -4,6 +4,7 @@
 import { CharacterAgent } from '../../sim/agent.ts';
 import type { AgentWorld } from '../../sim/agent.ts';
 import { SimClock, GAME_SECONDS_PER_TICK, type Speed } from '../../sim/clock.ts';
+import type { ActionRequest } from '../../sim/actions.ts';
 import { NEED_START } from '../../sim/needs.ts';
 import { createCrossingGate } from '../../sim/signals.ts';
 import { PlayerCar } from '../../sim/car.ts';
@@ -16,6 +17,9 @@ import { createWorld } from '../../sim/world.ts';
 import { ProxyLLMClient } from '../../mind/proxy-client.ts';
 import { DayPlanner } from '../../mind/planner.ts';
 import type { PlanOutcome } from '../../mind/planner.ts';
+import { TriggerMind } from '../../mind/decision.ts';
+import { NeedTriggerDetector, planBlockedTrigger } from '../../mind/triggers.ts';
+import type { Trigger } from '../../mind/triggers.ts';
 import { targetWorld, nearbyObjects, openPlaces, locationNameAt } from '../../mind/world-view.ts';
 import type { PlanState } from '../../sim/state.ts';
 const world0 = createWorld();
@@ -43,12 +47,18 @@ const world: AgentWorld = {
   parking: parkingSpots(world0.lanes),
   traffic: () => traffic.snapshots(),
 };
+world.onBlocked = (request) => onBlocked(request);
 let actionState: ActionState | null = null;
 /** Today's plan, once the LLM answers (step 6.6); null means default routine. */
 let planState: PlanState | null = null;
 // It only ever replaces the agent's schedule; the tick never waits for it.
 const mind = new ProxyLLMClient({ password: '' });
 const planner = new DayPlanner(mind);
+// Trigger-based decisions (step 6.7): the LLM is asked only when a need crosses
+// a threshold or a plan block is blocked, inside the per-game-hour budget.
+const triggers = new NeedTriggerDetector();
+const triggerMind = new TriggerMind(mind);
+let deciding = false;
 let planning = false;
 const VIEW = { graph: world0.graph, registry: world0.registry, locations: world0.locations };
 const TARGET_WORLD = targetWorld(VIEW);
@@ -63,7 +73,63 @@ function enableMind(password: string): void {
   if (!password) return;
   mind.setPassword(password);
   hasPassword = true;
+  triggers.update(agent.needs); // baseline: do not fire on the starting state
   startPlan();
+}
+
+/** The sim hit a request it could not run; wake the mind (step 6.7). */
+function onBlocked(request: ActionRequest): void {
+  if (!hasPassword) return;
+  requestTrigger(planBlockedTrigger(request));
+}
+
+/** Ask the LLM for one next action on a trigger, then queue it for the agent. */
+function requestTrigger(trigger: Trigger): void {
+  if (!hasPassword || deciding) return;
+  deciding = true;
+  const pos = agent.position;
+  const gameSeconds = clock.totalSecondsElapsed;
+  void triggerMind
+    .decide(
+      {
+        clock: clock.state,
+        state: {
+          weekday: clock.state.weekday,
+          hour: clock.state.hour,
+          minute: clock.state.minute,
+          season: clock.state.season,
+          locationName: locationNameAt(VIEW, pos.x, pos.z),
+          needs: agent.needs,
+          cash: agent.ledger.cash,
+          debt: agent.ledger.debt,
+          foodStock: agent.foodStock,
+          currentAction: agent.current
+            ? {
+                kind: agent.current.kind,
+                ...(agent.current.targetId === undefined
+                  ? {}
+                  : { targetId: agent.current.targetId }),
+              }
+            : null,
+        },
+        objects: nearbyObjects(VIEW, pos.x, pos.z),
+        places: openPlaces(VIEW, clock.state),
+        world: TARGET_WORLD,
+        trigger,
+      },
+      gameSeconds,
+    )
+    .then((outcome) => {
+      // A validated decision is queued; the tick never waited for it. No answer
+      // (budget, failure, invalid) leaves the utility AI in charge.
+      if (outcome.request) agent.queue.enqueue(outcome.request);
+    })
+    .catch(() => {
+      // A dead mind is a non-event: the utility AI keeps the character living.
+    })
+    .finally(() => {
+      deciding = false;
+    });
 }
 
 function startPlan(): void {
@@ -131,6 +197,14 @@ function post(): void {
       traffic.snapshots(),
       car.pose(),
       planState ?? undefined,
+      {
+        calls: triggerMind.stats.calls,
+        cacheHits: triggerMind.stats.cacheHits,
+        budgetSkips: triggerMind.stats.budgetSkips,
+        declines: triggerMind.stats.declines,
+        perGameHour: triggerMind.budget.perGameHour,
+        usedThisHour: triggerMind.budget.usedThisHour,
+      },
     ),
   );
 }
@@ -172,6 +246,9 @@ function step(): void {
     // Once the morning plan window opens, ask the mind; it answers later and the
     // tick never waits for it (step 6.6).
     if (clock.state.hour >= 5 && clock.state.hour < 12) startPlan();
+    // Threshold triggers (step 6.7): a need crossing a line wakes the mind. The
+    // budget and cache live in the TriggerMind; a fired trigger is not awaited.
+    for (const trigger of triggers.update(agent.needs)) requestTrigger(trigger);
     post();
   }
 

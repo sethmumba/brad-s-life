@@ -40,6 +40,16 @@ export interface PlanState {
   }[];
 }
 
+/** Trigger-mind counters, for the debug UI and the budget proof (step 6.7). */
+export interface MindState {
+  calls: number;
+  cacheHits: number;
+  budgetSkips: number;
+  declines: number;
+  perGameHour: number;
+  usedThisHour: number;
+}
+
 export interface SimState {
   tick: number;
   totalSeconds: number;
@@ -67,6 +77,8 @@ export interface SimState {
   playerCar?: PlayerCarView;
   /** Today's plan and where it came from (Step 6.6). */
   plan?: PlanState;
+  /** Trigger-mind counters (Step 6.7). */
+  mind?: MindState;
 }
 
 // The character's body comes from the Walker (which walked an A* path) or the
@@ -83,6 +95,7 @@ export function computeState(
   cars?: readonly CarSnapshot[],
   playerCar?: PlayerCarView,
   plan?: PlanState,
+  mind?: MindState,
 ): SimState {
   const s = clock.state;
   return {
@@ -109,5 +122,6 @@ export function computeState(
     ...(cars ? { cars } : {}),
     ...(playerCar ? { playerCar } : {}),
     ...(plan ? { plan } : {}),
+    ...(mind ? { mind } : {}),
   };
 }
