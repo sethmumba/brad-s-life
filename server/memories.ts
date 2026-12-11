@@ -133,6 +133,7 @@ async function readSlice(
   const limit = clampMemoryLimit(Number.isFinite(rawLimit) ? rawLimit : undefined);
   const since = Number(query.since ?? '');
   const minImportance = Number(query.minImportance ?? '');
+  const orderBy = query.order === 'importance' ? ('importance' as const) : undefined;
 
   try {
     const rows = await deps.store.queryMemories({
@@ -140,6 +141,7 @@ async function readSlice(
       limit,
       ...(Number.isFinite(since) && since > 0 ? { since } : {}),
       ...(Number.isFinite(minImportance) && minImportance > 1 ? { minImportance } : {}),
+      ...(orderBy ? { orderBy } : {}),
     });
     return { status: 200, body: { rows, storeOffline: false } };
   } catch {

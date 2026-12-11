@@ -12,6 +12,7 @@ import {
   clampMemoryLimit,
   fromRawCostRow,
   fromRawMemoryRow,
+  memoryOrderBy,
   normaliseMemoryInput,
 } from './store.ts';
 import { SQLiteStore } from './sqlite-store.ts';
@@ -262,7 +263,7 @@ export class TursoStore implements Store {
     }
     const sql = `SELECT id, life_id, at, text, importance, type, people, places
                  FROM memories WHERE ${clauses.join(' AND ')}
-                 ORDER BY at DESC, id DESC LIMIT ?`;
+                 ORDER BY ${memoryOrderBy(query.orderBy)} LIMIT ?`;
     const [result] = await this.pipeline([{ sql, args: [...args, int(limit)] }]);
     const columns = result?.cols.map((col) => col.name) ?? [];
     return (result?.rows ?? []).map((row) => {

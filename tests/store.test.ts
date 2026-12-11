@@ -65,7 +65,11 @@ function memoryStore(): Store & { rows: CostLogRow[]; memories: MemoryRow[] } {
             (query.since === undefined || m.at >= query.since) &&
             (query.minImportance === undefined || m.importance >= query.minImportance),
         )
-        .sort((a, b) => b.at - a.at)
+        .sort(
+          (a, b) =>
+            (query.orderBy === 'importance' ? b.importance - a.importance : 0) ||
+            b.at - a.at,
+        )
         .slice(0, clampMemoryLimit(query.limit));
     },
     async close() {},
@@ -181,6 +185,26 @@ function storeContract(name: string, make: () => Promise<Store> | Store): void {
       const [row] = await store.queryMemories({ lifeId: 'life-a' });
       expect(row?.people).toEqual(['Mum', 'Boss']);
       expect(row?.places).toEqual(['home_alex', 'office']);
+      await store.close();
+    });
+
+    it('walks the importance index for orderBy: importance (step 7.3)', async () => {
+      const store = await make();
+      await store.migrate();
+      await store.appendMemories([
+        memory({ at: 1, text: 'fresh but trivial', importance: 1 }),
+        memory({ at: 2, text: 'old but big', importance: 9 }),
+        memory({ at: 3, text: 'middle', importance: 5 }),
+      ]);
+      const byImportance = await store.queryMemories({
+        lifeId: 'life-a',
+        orderBy: 'importance',
+        limit: 2,
+      });
+      expect(byImportance.map((m) => m.text)).toEqual(['old but big', 'middle']);
+      // The default stays newest-first.
+      const recent = await store.queryMemories({ lifeId: 'life-a', limit: 1 });
+      expect(recent[0]?.text).toBe('middle');
       await store.close();
     });
   });

@@ -470,3 +470,28 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   seeded new games. That keeps the client free of a fictional id.
 - **Nothing produces memories yet** — the worker flushes the queue once per
   game-hour, which is a no-op while empty. Step 7.2 adds the producers.
+
+## Step 7.3
+
+- **Relevance is keyword matching in code, not embeddings** — the provider has
+  no documented embeddings endpoint (CLAUDE.md §7b). `tokenize` lowercases and
+  splits on non-word characters; a memory's text, people and places form its
+  haystack, and relevance is the fraction of current keywords it contains.
+  Keywords are supplied by the caller (place, people, need, trigger); an empty
+  keyword list scores every memory 0 there, so recency + importance decide.
+- **Two bounded reads instead of one table scan** — `retrieveMemories` asks the
+  store for the 200 most recent (`orderBy: 'recent'`) and the 100 most important
+  (`orderBy: 'importance'`), which are the exact two indexes migration 3 built.
+  The union is ranked in code. Turso bills rows scanned, so the candidate set is
+  fixed no matter how long the life runs.
+- **`orderBy` is a store query option, not a new method** — `MemoryQuery` gained
+  `orderBy?: 'recent' | 'importance'` and a shared `memoryOrderBy()` picks the
+  ORDER BY, so SQLite and Turso stay identical and the HTTP route can pass
+  `?order=importance` without a second endpoint.
+- **Weighting: 0.45 recency, 0.30 importance, 0.25 relevance** — recency uses a
+  2-day half-life, so last week's routine meals fade while a fresh meal still
+  counts. Ties break on newer `at`, then higher id, so ranking is deterministic.
+- **Retrieval lives in `/mind` with a structural `MemorySource`** — the module
+  depends on a two-method shape, not on the `Store` class, so the worker can
+  later hand it an HTTP reader and the tests hand it SQLite, with no Three.js or
+  DOM imported.

@@ -68,6 +68,18 @@ export interface MemoryQuery {
   since?: number;
   /** Only memories at least this important (1–10). */
   minImportance?: number;
+  /**
+   * Which index to walk (step 7.3 retrieval reads both slices):
+   * 'recent' (default) → `(life_id, at)`, 'importance' → `(life_id, importance)`.
+   */
+  orderBy?: 'recent' | 'importance';
+}
+
+/** The ORDER BY for a query, matching one of the two memory indexes. */
+export function memoryOrderBy(orderBy: MemoryQuery['orderBy']): string {
+  return orderBy === 'importance'
+    ? 'importance DESC, at DESC, id DESC'
+    : 'at DESC, id DESC';
 }
 
 export const DEFAULT_MEMORY_LIMIT = 200;

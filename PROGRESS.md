@@ -2253,3 +2253,55 @@ worker, so a headless test drives it directly (as `sim/headless.ts` does).
 
 **Next:** Step 7.3 — retrieval (rank memories by recency + importance +
 relevance from a bounded candidate set).
+
+## Step 7.3 — Retrieval
+
+**Done:**
+
+- `mind/retrieval.ts` (new, headless, no Three.js/DOM) — ranks memories by
+  recency + importance + relevance from a bounded candidate set:
+  - `tokenize` (lowercase, keep apostrophes) and `scoreMemory` (`recency` =
+    0.5^(age / 2-day half-life); `relevance` = fraction of keyword set found in
+    the memory's text, people or places; `score` = 0.45 recency + 0.30
+    importance/10 + 0.25 relevance).
+  - `mergeCandidates` unions the recent and important slices, deduping by id
+    (else `at` + text).
+  - `rankMemories` sorts by score, then newer `at`, then higher id — fully
+    deterministic — and slices to `limit` (default `TOP_MEMORIES` = 10).
+  - `retrieveMemories(source, query)` does the two bounded reads in parallel:
+    the most recent `RECENT_CANDIDATES` (200) and the most important
+    `IMPORTANT_CANDIDATES` (100), then ranks. `MemorySource` is a structural
+    two-method shape, so the worker can pass an HTTP reader later and tests pass
+    SQLite.
+- `server/store.ts` — `MemoryQuery.orderBy?: 'recent' | 'importance'` plus a
+  shared `memoryOrderBy()` so both stores pick the ORDER BY that matches an
+  index (`(life_id, at)` or `(life_id, importance)`).
+- `server/sqlite-store.ts` / `server/turso-store.ts` — `queryMemories` uses
+  `memoryOrderBy(query.orderBy)`; default stays newest-first.
+- `server/memories.ts` — `GET /api/memories` accepts `?order=importance` and
+  passes it through. No new endpoint: the same limited read serves both slices.
+- Tests:
+  - `tests/retrieval.test.ts` (11) — tokenizer, recency/importance/relevance
+    scoring, a relevant-but-older memory beating a fresher irrelevant one, an
+    important memory beating a trivial one, the top-ten default + custom limit,
+    deterministic ties, candidate merge/dedupe, the exact two-slice read shape,
+    an old important memory surfaced through the importance slice, and a real
+    SQLite run returning the situation-relevant memory (all lives isolated).
+  - `tests/store.test.ts` — the shared contract now also asserts `orderBy:
+    'importance'` walks the importance index, for both SQLite and the in-memory
+    reference store (its `queryMemories` honours `orderBy`).
+
+**Verify:**
+
+- `npm test` → 50 files, 444 tests passed.
+- `npm run lint` → no issues. `npx tsc --noEmit` → no errors. `npm run build` →
+  clean (pre-existing Three chunk-size note only).
+- `grep -rn three mind/retrieval.ts` → no matches.
+
+**Known issues:** nothing calls `retrieveMemories` from the live worker yet —
+that is Step 7.4 (memories in prompts), which will supply the HTTP `MemorySource`
+and the keywords. Keywords are whatever the caller passes; there is no automatic
+keyword extraction from the current state until 7.4 decides what matters. A dead
+store returns no memories (retrieval is best-effort, never blocks a prompt).
+
+**Next:** Step 7.4 — include retrieved memories in the prompt builder.

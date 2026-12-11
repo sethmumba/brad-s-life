@@ -10,6 +10,7 @@ import {
   clampMemoryLimit,
   fromRawCostRow,
   fromRawMemoryRow,
+  memoryOrderBy,
   normaliseMemoryInput,
 } from './store.ts';
 import type {
@@ -171,7 +172,7 @@ export class SQLiteStore implements Store {
         .prepare(
           `SELECT id, life_id, at, text, importance, type, people, places
            FROM memories WHERE ${clauses.join(' AND ')}
-           ORDER BY at DESC, id DESC LIMIT ?`,
+           ORDER BY ${memoryOrderBy(query.orderBy)} LIMIT ?`,
         )
         .all(...args, limit);
       return (rows as unknown as RawMemoryRow[]).map(fromRawMemoryRow);
