@@ -4,12 +4,24 @@
 // Vercel runtime alike, and everything is batched into one request so Turso
 // scans and round trips stay small.
 
-import { MIGRATIONS, StoreUnavailableError, clampLimit, fromRawCostRow } from './store.ts';
+import {
+  MAX_MEMORY_BATCH,
+  MIGRATIONS,
+  StoreUnavailableError,
+  clampLimit,
+  clampMemoryLimit,
+  fromRawCostRow,
+  fromRawMemoryRow,
+  normaliseMemoryInput,
+} from './store.ts';
 import { SQLiteStore } from './sqlite-store.ts';
 import type {
   CostLogQuery,
   CostLogRow,
+  MemoryQuery,
+  MemoryRow,
   RawCostRow,
+  RawMemoryRow,
   Store,
 } from './store.ts';
 
@@ -205,6 +217,58 @@ export class TursoStore implements Store {
       const record: Record<string, unknown> = {};
       for (const [index, name] of columns.entries()) record[name] = valueToJs(row[index]!);
       return fromRawCostRow(record as unknown as RawCostRow);
+    });
+  }
+
+  async appendMemories(rows: readonly MemoryRow[]): Promise<void> {
+    if (rows.length === 0) return;
+    if (rows.length > MAX_MEMORY_BATCH) {
+      throw new TypeError(`memory batch larger than ${MAX_MEMORY_BATCH}`);
+    }
+    const clean = rows.map(normaliseMemoryInput);
+    // One pipeline request: all inserts plus the close, in one round trip.
+    await this.pipeline(
+      clean.map((row) => ({
+        sql: `INSERT INTO memories (life_id, at, text, importance, type, people, places)
+              VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          text(row.lifeId),
+          int(row.at),
+          text(row.text),
+          int(row.importance),
+          text(row.type),
+          text(row.people.join(',')),
+          text(row.places.join(',')),
+        ],
+      })),
+    );
+  }
+
+  async queryMemories(query: MemoryQuery): Promise<MemoryRow[]> {
+    const limit = clampMemoryLimit(query.limit);
+    const minImportance =
+      Number.isFinite(query.minImportance) && query.minImportance! > 1
+        ? Math.min(Math.floor(query.minImportance!), 10)
+        : null;
+    const clauses = ['life_id = ?'];
+    const args: Arg[] = [text(query.lifeId)];
+    if (query.since !== undefined && Number.isFinite(query.since)) {
+      clauses.push('at >= ?');
+      args.push(int(query.since));
+    }
+    if (minImportance !== null) {
+      clauses.push('importance >= ?');
+      args.push(int(minImportance));
+    }
+    const sql = `SELECT id, life_id, at, text, importance, type, people, places
+                 FROM memories WHERE ${clauses.join(' AND ')}
+                 ORDER BY at DESC, id DESC LIMIT ?`;
+    const [result] = await this.pipeline([{ sql, args: [...args, int(limit)] }]);
+    const columns = result?.cols.map((col) => col.name) ?? [];
+    return (result?.rows ?? []).map((row) => {
+      const record: Record<string, unknown> = {};
+      for (const [index, name] of columns.entries()) record[name] = valueToJs(row[index]!);
+      return fromRawMemoryRow(record as unknown as RawMemoryRow);
     });
   }
 

@@ -22,6 +22,7 @@ import { NeedTriggerDetector, planBlockedTrigger } from '../../mind/triggers.ts'
 import type { Trigger } from '../../mind/triggers.ts';
 import { targetWorld, nearbyObjects, openPlaces, locationNameAt } from '../../mind/world-view.ts';
 import type { PlanState } from '../../sim/state.ts';
+import { MemorySync } from './memory-sync.ts';
 const world0 = createWorld();
 const clock = new SimClock({ startMinutes: 7 * 60 });
 // Start just inside the front door, facing north into the room.
@@ -69,10 +70,21 @@ let tick = 0;
 
 /** Set by the host page before the first plan; the password never leaves memory. */
 let hasPassword = false;
+/** The app password for the memory sync (set with the mind). */
+let appPassword = '';
+
+// Memories (step 7.1): collected here, pushed to /api/memories about once per
+// game-hour, kept in a bounded local cache, retried if a save fails. Step 7.2
+// supplies the producers; this is the pipeline they will feed.
+const memorySync = new MemorySync({
+  getPassword: () => appPassword,
+});
+let lastMemoryHour = -1;
 
 /** Called when the host hands over the app password. */
 function enableMind(password: string): void {
   if (!password) return;
+  appPassword = password;
   mind.setPassword(password);
   hasPassword = true;
   triggers.update(agent.needs); // baseline: do not fire on the starting state
@@ -270,8 +282,13 @@ function step(): void {
         }
       : null;
     tick += ticksRun;
-    // Once the morning plan window opens, ask the mind; it answers later and the
-    // tick never waits for it (step 6.6).
+    // Once per game-hour, push collected memories (step 7.1). Nothing produces
+    // them until step 7.2; the flush is a no-op while the queue is empty.
+    const hour = Math.floor(clock.totalSecondsElapsed / 3600);
+    if (hour !== lastMemoryHour) {
+      lastMemoryHour = hour;
+      void memorySync.flush();
+    }
     if (clock.state.hour >= 5 && clock.state.hour < 12) startPlan();
     // Threshold triggers (step 6.7): a need crossing a line wakes the mind. The
     // budget and cache live in the TriggerMind; a fired trigger is not awaited.

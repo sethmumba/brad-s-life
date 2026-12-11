@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SQLiteStore } from '../server/sqlite-store.ts';
 import { TursoStore, storeFromEnv } from '../server/turso-store.ts';
-import { StoreUnavailableError, clampLimit } from '../server/store.ts';
-import type { CostLogRow, Store } from '../server/store.ts';
+import { StoreUnavailableError, clampLimit, clampMemoryLimit, normaliseMemoryInput } from '../server/store.ts';
+import type { CostLogRow, MemoryRow, Store } from '../server/store.ts';
 import { CostLog, handleCostLogRequest } from '../server/cost-log.ts';
 import { summariseCostLog } from '../client/src/cost-log-panel.ts';
 
@@ -23,11 +23,24 @@ const row = (overrides: Partial<CostLogRow> = {}): CostLogRow => ({
   ...overrides,
 });
 
+const memory = (overrides: Partial<MemoryRow> = {}): MemoryRow => ({
+  lifeId: 'life-a',
+  at: 1000,
+  text: 'did something notable',
+  importance: 5,
+  type: 'event',
+  people: [],
+  places: [],
+  ...overrides,
+});
+
 /** A tiny in-memory store implementing the same interface, for the Turso tests. */
-function memoryStore(): Store & { rows: CostLogRow[] } {
+function memoryStore(): Store & { rows: CostLogRow[]; memories: MemoryRow[] } {
   const rows: CostLogRow[] = [];
+  const memories: MemoryRow[] = [];
   return {
     rows,
+    memories,
     async migrate() {},
     async appendCostLog(batch) {
       for (const entry of batch) rows.push({ ...entry, id: rows.length + 1 });
@@ -37,6 +50,23 @@ function memoryStore(): Store & { rows: CostLogRow[] } {
         .filter((r) => r.lifeId === query.lifeId && (query.since === undefined || r.at >= query.since))
         .sort((a, b) => b.at - a.at)
         .slice(0, clampLimit(query.limit));
+    },
+    async appendMemories(batch) {
+      // Validate the whole batch first, like the real stores: nothing is
+      // written when any row is bad.
+      const clean = batch.map(normaliseMemoryInput);
+      for (const entry of clean) memories.push({ ...entry, id: memories.length + 1 });
+    },
+    async queryMemories(query) {
+      return memories
+        .filter(
+          (m) =>
+            m.lifeId === query.lifeId &&
+            (query.since === undefined || m.at >= query.since) &&
+            (query.minImportance === undefined || m.importance >= query.minImportance),
+        )
+        .sort((a, b) => b.at - a.at)
+        .slice(0, clampMemoryLimit(query.limit));
     },
     async close() {},
   };
@@ -98,6 +128,59 @@ function storeContract(name: string, make: () => Promise<Store> | Store): void {
       await store.appendCostLog([]);
       expect(await store.recentCostLog({ lifeId: 'life-a' })).toEqual([]);
       await store.close();
+      await store.close();
+    });
+
+    it('appends memories and reads them back newest-first with filters', async () => {
+      const store = await make();
+      await store.migrate();
+      await store.appendMemories([
+        memory({ at: 1000, text: 'bought cling film', importance: 2 }),
+        memory({ at: 3000, text: 'rent is due', importance: 9, type: 'reflection', people: ['Mum'] }),
+        memory({ at: 2000, text: 'ate at the cafe', importance: 4 }),
+      ]);
+      const all = await store.queryMemories({ lifeId: 'life-a' });
+      expect(all.map((m) => m.at)).toEqual([3000, 2000, 1000]);
+      expect(all[0]?.people).toEqual(['Mum']);
+
+      const important = await store.queryMemories({ lifeId: 'life-a', minImportance: 5 });
+      expect(important.map((m) => m.at)).toEqual([3000]);
+
+      const recent = await store.queryMemories({ lifeId: 'life-a', since: 2000, limit: 5 });
+      expect(recent.map((m) => m.at)).toEqual([3000, 2000]);
+
+      const limited = await store.queryMemories({ lifeId: 'life-a', limit: 1 });
+      expect(limited).toHaveLength(1);
+      await store.close();
+    });
+
+    it('isolates lives and rejects a bad batch without writing any of it', async () => {
+      const store = await make();
+      await store.migrate();
+      await store.appendMemories([memory({ lifeId: 'life-b', at: 5 })]);
+      expect(await store.queryMemories({ lifeId: 'life-a' })).toEqual([]);
+      expect(await store.queryMemories({ lifeId: 'life-b' })).toHaveLength(1);
+
+      const bad = [
+        memory({ at: 6 }),
+        memory({ at: 7, importance: 0 }),
+        memory({ at: 8 }),
+      ];
+      await expect(store.appendMemories(bad)).rejects.toThrow(/importance/);
+      // Atomic: the good rows of the rejected batch were not written.
+      expect(await store.queryMemories({ lifeId: 'life-a' })).toEqual([]);
+      await store.close();
+    });
+
+    it('round-trips people and places as lists', async () => {
+      const store = await make();
+      await store.migrate();
+      await store.appendMemories([
+        memory({ at: 10, people: ['Mum', 'Boss'], places: ['home_alex', 'office'] }),
+      ]);
+      const [row] = await store.queryMemories({ lifeId: 'life-a' });
+      expect(row?.people).toEqual(['Mum', 'Boss']);
+      expect(row?.places).toEqual(['home_alex', 'office']);
       await store.close();
     });
   });

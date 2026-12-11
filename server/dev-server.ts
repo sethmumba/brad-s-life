@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { configFromEnv } from './proxy-config.ts';
 import { MemoryCounters, handleLlmRequest } from './llm-handler.ts';
 import { CostLog, handleCostLogRequest } from './cost-log.ts';
+import { handleMemoriesRequest } from './memories.ts';
 import { storeFromEnv } from './turso-store.ts';
 
 const PORT = Number(process.env.API_PORT ?? 8787);
@@ -47,6 +48,29 @@ createServer(async (req, res) => {
   }
 
   const headers = { ...req.headers } as Record<string, string | string[] | undefined>;
+
+  if (url.pathname.startsWith('/api/memories')) {
+    const query: Record<string, string | undefined> = {};
+    url.searchParams.forEach((value, key) => {
+      query[key] = value;
+    });
+    const body = req.method === 'POST' ? await readBody(req) : undefined;
+    const result = await handleMemoriesRequest(
+      {
+        method: req.method ?? 'GET',
+        headers,
+        query,
+        ...(body === undefined ? {} : { body }),
+      },
+      { store, appPassword: config.appPassword, defaultLifeId: lifeId },
+    );
+    res.writeHead(result.status, {
+      'content-type': 'application/json',
+      ...(result.headers ?? {}),
+    });
+    res.end(JSON.stringify(result.body));
+    return;
+  }
 
   if (url.pathname.startsWith('/api/cost-log')) {
     const query: Record<string, string | undefined> = {};
@@ -105,3 +129,13 @@ createServer(async (req, res) => {
 }).listen(PORT, () => {
   console.log(`api dev server listening on http://localhost:${PORT} (POST /api/llm, GET /api/cost-log)`);
 });
+
+/** Read a request body once, capped, so a routed POST works the same as /api/llm. */
+async function readBody(req: NodeJS.ReadableStream): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer));
+    if (chunks.reduce((sum, part) => sum + part.length, 0) > 300 * 1024) break;
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}

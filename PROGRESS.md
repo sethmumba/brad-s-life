@@ -2120,3 +2120,75 @@ the inspector will show them for free because it prints the whole prompt).
 `last prompt` shows the most recent plan or decision, whichever came last.
 
 **Next:** Step 7.1 — memory store.
+
+## Step 7.1 — Memory store
+
+**Done:**
+
+- `server/store.ts` — the memory contract:
+  - `MemoryRow` (`lifeId`, `at`, `text`, `importance` 1–10, `type`, `people[]`,
+    `places[]`) and `MemoryQuery` (`lifeId`, `limit`, `since`, `minImportance`).
+  - `Store` gained `appendMemories(rows)` (batched) and `queryMemories(query)`
+    (limited, filtered). `clampMemoryLimit` (default 200, hard cap 1000) and
+    `normaliseMemoryInput`, which validates and cleans one row (non-empty text
+    ≤2000 chars, whole-number importance 1–10, short `type`, string lists).
+  - Migration 3 creates `memories` with two indexes: `(life_id, at)` for the
+    recent slice and `(life_id, importance)` for the important one. People and
+    places are comma-joined text (DECISIONS.md explains why).
+- `server/sqlite-store.ts` — `appendMemories` validates the whole batch, then
+  inserts in one `BEGIN`/`COMMIT` so a bad row writes nothing; `queryMemories`
+  builds `WHERE` clauses on life/since/importance and always ends in `LIMIT`.
+- `server/turso-store.ts` — the same two methods, batched into **one** HTTP
+  pipeline request per call (attempts + the trailing close), typed values, no
+  token in any error.
+- `server/memories.ts` — the plain handler behind `/api/memories`:
+  `GET` reads a limited slice, `POST` saves a batch. Password required
+  (constant-time), 401 without it, 405 for other methods, 413 over 512 kB, 400
+  for an invalid batch. The request's life id is stamped onto every row. A
+  store failure answers `200 { storeOffline: true }`; the caller keeps the
+  batch.
+- `client/src/memory-sync.ts` — the browser pipeline: add a memory (bounded
+  recent cache, newest last), queue it, flush in batches. No password locks the
+  queue without retrying; a network/5xx/offline failure keeps the batch and
+  retries with exponential backoff (5 s base, capped at 5 min, one flush at a
+  time); a 4xx drops the bad batch rather than retrying forever; the queue is
+  bounded at 500 with the oldest dropped. Stats (`queued/saved/dropped/
+  failures/lastError`) for the debug UI later.
+- `server/dev-server.ts` — routes `/api/memories` to the handler and gained a
+  capped `readBody` helper.
+- `api/memories.ts` — thin Vercel wrapper, same handler, store from env.
+- `client/src/worker.ts` — owns one `MemorySync`, hands it the session password
+  when the app is unlocked, and flushes once per game-hour. Nothing produces
+  memories yet (Step 7.2); the flush is a no-op while the queue is empty.
+- Tests:
+  - `tests/store.test.ts` — the shared contract now also covers memories
+    against **both** SQLite and the in-memory reference: append + newest-first
+    read, importance/since/limit filters, life isolation, a bad batch rejecting
+    with nothing written, and people/places round-tripping as lists.
+  - `tests/memories.test.ts` — 13 tests: handler password/401, save then read,
+    life id stamped over a spoofed body id, malformed batch → 400 + no write,
+    store-down → `storeOffline`, method allow-list, and `MemorySync` batching,
+    locked-queue-then-unlock, retry-without-loss, offline keeps the batch,
+    400 drops it, bounded cache, plus a note that `/api/cost-log` still rejects
+    POST.
+- `scripts/check-memories.mjs` — manual check (not in the suite): with the
+  store down the queue holds the memory; once it is back the memory is saved.
+
+**Verify:**
+
+- `npm test` → 48 files, 423 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three
+  chunk-size note only). `npx tsc --noEmit` clean.
+- No Three.js in `server/memories.ts` or `client/src/memory-sync.ts`.
+- `node scripts/check-memories.mjs` → `after outage: queued 1, saved 0, error
+  "store offline"` then `after recovery: queued 0, saved 1, lifeId dev-life` —
+  a failed save retried and kept the memory.
+
+**Known issues:** no producer yet — the character does not create memories
+until Step 7.2, so the live queue stays empty and the once-per-game-hour flush
+does nothing. The browser cache is in-memory only (a reload loses unsaved
+memories, which is what a real outage would mean anyway); persistent local
+backup is Step 7.6. Step 7.6 also replaces the server-default life id with a
+real per-game one.
+
+**Next:** Step 7.2 — event to memory (turn notable sim events into memories).

@@ -17,6 +17,7 @@ dist
 dist-ssr
 build
 coverage
+.vitest
 
 # logs
 notifications.log

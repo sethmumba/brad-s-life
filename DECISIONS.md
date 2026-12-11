@@ -440,3 +440,33 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **Every trigger path ends in the utility AI when the mind cannot help** — budget
   skip, failure, invalid reply, or no password all return null, and the agent's
   own `chooseAction` keeps the character living.
+
+## Step 7.1
+
+- **People/places are comma-joined text columns, not a join table** — both are
+  short labels used as retrieval hints (step 7.3), never queried by element.
+  One row per memory keeps the batch write cheap on Turso, where rows scanned
+  cost money. If a later step needs to query by person, add a table then.
+- **Two indexes, exactly the two reads the step names** — `(life_id, at)` for
+  the recent slice and `(life_id, importance)` for the important slice. Every
+  memory query carries `LIMIT` (default 200, hard cap 1000), so 7.3 can scan a
+  bounded candidate set.
+- **The batch is validated before any row is written** — `normaliseMemoryInput`
+  runs on the whole batch in the store and again in the HTTP handler. A bad row
+  rejects the batch with 400 and writes nothing, so a half-saved batch cannot
+  desync the browser queue from the table.
+- **The server stamps its own life id onto every posted row** — a client body
+  cannot choose which life it writes into. Step 7.6 turns the default into a
+  real per-game `life_id`.
+- **A failed save is a 200 with `storeOffline: true`, not a 5xx** — that is the
+  existing cost-log convention (6.3): the game keeps running, the browser keeps
+  the batch, and a 5xx would be retried forever by proxies. A 400 (invalid data)
+  is the one case where the browser drops the batch instead of retrying.
+- **Retry uses exponential backoff capped at 5 minutes, one flush at a time** —
+  no retry storm while the store is down, and the queue is bounded (500) with
+  the oldest dropped, so a long outage cannot eat the tab's memory.
+- **`MemorySync` sends no `lifeId` for now** — the server's configured default
+  (`LIFESIM_LIFE_ID`, `main` in production) is the single life until 7.6 adds
+  seeded new games. That keeps the client free of a fictional id.
+- **Nothing produces memories yet** — the worker flushes the queue once per
+  game-hour, which is a no-op while empty. Step 7.2 adds the producers.

@@ -43,6 +43,83 @@ export interface CostLogQuery {
 export const DEFAULT_COST_LIMIT = 200;
 export const MAX_COST_LIMIT = 1000;
 
+/** A memory row (instruction.md step 7.1). `id` is assigned by the store. */
+export interface MemoryRow {
+  id?: number;
+  lifeId: LifeId;
+  /** Epoch ms, the sim/game time the memory is about. */
+  at: number;
+  text: string;
+  /** 1 (trivial) … 10 (life-changing). */
+  importance: number;
+  /** Free-form kind: 'event' | 'reflection' | 'conversation' | … */
+  type: string;
+  /** Related person names/ids. */
+  people: string[];
+  /** Related place ids. */
+  places: string[];
+}
+
+export interface MemoryQuery {
+  lifeId: LifeId;
+  /** Hard row cap; defaults to DEFAULT_MEMORY_LIMIT and never exceeds MAX. */
+  limit?: number;
+  /** Only memories at or after this epoch ms. */
+  since?: number;
+  /** Only memories at least this important (1–10). */
+  minImportance?: number;
+}
+
+export const DEFAULT_MEMORY_LIMIT = 200;
+export const MAX_MEMORY_LIMIT = 1000;
+export const MAX_MEMORY_TEXT = 2000;
+export const MAX_MEMORY_BATCH = 200;
+
+export function clampMemoryLimit(limit: number | undefined): number {
+  if (limit === undefined) return DEFAULT_MEMORY_LIMIT;
+  if (!Number.isFinite(limit) || limit <= 0) return DEFAULT_MEMORY_LIMIT;
+  return Math.min(Math.floor(limit), MAX_MEMORY_LIMIT);
+}
+
+function stringList(value: unknown, field: string): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new TypeError(`memory ${field} must be a list`);
+  return value.map((item) => {
+    if (typeof item !== 'string') throw new TypeError(`memory ${field} must hold strings`);
+    return item.trim();
+  }).filter((item) => item.length > 0);
+}
+
+/**
+ * Validate a memory at the trust boundary and return a clean copy. Both store
+ * implementations and the HTTP handler run it, so a malformed row can never
+ * reach the table (CLAUDE.md §2.3: validate everything from outside).
+ */
+export function normaliseMemoryInput(input: MemoryRow): MemoryRow {
+  if (!input || typeof input !== 'object') throw new TypeError('memory must be an object');
+  const lifeId = typeof input.lifeId === 'string' ? input.lifeId.trim() : '';
+  if (!lifeId) throw new TypeError('memory needs a life id');
+  if (!Number.isFinite(input.at)) throw new TypeError('memory needs a timestamp');
+  const text = typeof input.text === 'string' ? input.text.trim() : '';
+  if (!text) throw new TypeError('memory text is empty');
+  if (text.length > MAX_MEMORY_TEXT) throw new TypeError('memory text is too long');
+  const importance = input.importance;
+  if (!Number.isInteger(importance) || importance < 1 || importance > 10) {
+    throw new TypeError('memory importance must be a whole number 1–10');
+  }
+  const type = typeof input.type === 'string' ? input.type.trim() : '';
+  if (!type || type.length > 32) throw new TypeError('memory type missing or too long');
+  return {
+    lifeId,
+    at: Math.trunc(input.at),
+    text,
+    importance,
+    type,
+    people: stringList(input.people, 'people'),
+    places: stringList(input.places, 'places'),
+  };
+}
+
 export interface Store {
   /** Run pending migrations; safe to call more than once. */
   migrate(): Promise<void>;
@@ -50,6 +127,10 @@ export interface Store {
   appendCostLog(rows: readonly CostLogRow[]): Promise<void>;
   /** Recent rows, newest first, hard-capped by a LIMIT. */
   recentCostLog(query: CostLogQuery): Promise<CostLogRow[]>;
+  /** Append memories in one batch; the whole batch is validated first. */
+  appendMemories(rows: readonly MemoryRow[]): Promise<void>;
+  /** Limited memory query, newest first, optionally filtered. */
+  queryMemories(query: MemoryQuery): Promise<MemoryRow[]>;
   close(): Promise<void>;
 }
 
@@ -122,4 +203,53 @@ export const MIGRATIONS: readonly string[] = [
   // Migration 2 (step 6.6): the provider's reasoning tokens, so a call that
   // burns its budget thinking is visible in the cost log.
   `ALTER TABLE cost_log ADD COLUMN reasoning_tokens INTEGER NOT NULL DEFAULT 0;`,
+  // Migration 3 (step 7.1): the memory table. People/places are comma-joined
+  // text because the provider has no list type and both are short hints for
+  // retrieval, never queried by element. Two indexes cover the two reads the
+  // step names: recent (life_id, at) and important (life_id, importance).
+  `CREATE TABLE IF NOT EXISTS memories (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     life_id TEXT NOT NULL,
+     at INTEGER NOT NULL,
+     text TEXT NOT NULL,
+     importance INTEGER NOT NULL,
+     type TEXT NOT NULL,
+     people TEXT NOT NULL DEFAULT '',
+     places TEXT NOT NULL DEFAULT ''
+   );
+   CREATE INDEX IF NOT EXISTS idx_memories_life_at ON memories (life_id, at);
+   CREATE INDEX IF NOT EXISTS idx_memories_life_importance ON memories (life_id, importance);`,
 ];
+
+/** Row as the store returns it, before conversion to `MemoryRow`. */
+export interface RawMemoryRow {
+  id: number | bigint;
+  life_id: string;
+  at: number | bigint;
+  text: string;
+  importance: number | bigint;
+  type: string;
+  people: string | null;
+  places: string | null;
+}
+
+function splitList(value: string | null): string[] {
+  if (!value) return [];
+  return value
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+}
+
+export function fromRawMemoryRow(row: RawMemoryRow): MemoryRow {
+  return {
+    id: Number(row.id),
+    lifeId: row.life_id,
+    at: Number(row.at),
+    text: row.text,
+    importance: Number(row.importance),
+    type: row.type,
+    people: splitList(row.people),
+    places: splitList(row.places),
+  };
+}

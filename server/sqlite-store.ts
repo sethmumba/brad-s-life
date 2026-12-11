@@ -2,11 +2,23 @@
 // no dependency and no binary to ship). Same schema and migrations as Turso.
 
 import { DatabaseSync } from 'node:sqlite';
-import { MIGRATIONS, StoreUnavailableError, clampLimit, fromRawCostRow } from './store.ts';
+import {
+  MAX_MEMORY_BATCH,
+  MIGRATIONS,
+  StoreUnavailableError,
+  clampLimit,
+  clampMemoryLimit,
+  fromRawCostRow,
+  fromRawMemoryRow,
+  normaliseMemoryInput,
+} from './store.ts';
 import type {
   CostLogQuery,
   CostLogRow,
+  MemoryQuery,
+  MemoryRow,
   RawCostRow,
+  RawMemoryRow,
   Store,
 } from './store.ts';
 
@@ -104,6 +116,67 @@ export class SQLiteStore implements Store {
               .all(query.lifeId, query.since, limit);
       return (rows as unknown as RawCostRow[]).map(fromRawCostRow);    } catch (error) {
       throw new StoreUnavailableError('could not read the cost log', { cause: error });
+    }
+  }
+
+  async appendMemories(rows: readonly MemoryRow[]): Promise<void> {
+    if (rows.length === 0) return;
+    if (rows.length > MAX_MEMORY_BATCH) {
+      throw new TypeError(`memory batch larger than ${MAX_MEMORY_BATCH}`);
+    }
+    // Validate the whole batch first: a bad row never half-writes a batch.
+    const clean = rows.map(normaliseMemoryInput);
+    const insert = this.db.prepare(
+      `INSERT INTO memories (life_id, at, text, importance, type, people, places)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    this.db.exec('BEGIN');
+    try {
+      for (const row of clean) {
+        insert.run(
+          row.lifeId,
+          row.at,
+          row.text,
+          row.importance,
+          row.type,
+          row.people.join(','),
+          row.places.join(','),
+        );
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw new StoreUnavailableError('could not write memories', { cause: error });
+    }
+  }
+
+  async queryMemories(query: MemoryQuery): Promise<MemoryRow[]> {
+    const limit = clampMemoryLimit(query.limit);
+    const minImportance =
+      Number.isFinite(query.minImportance) && query.minImportance! > 1
+        ? Math.min(Math.floor(query.minImportance!), 10)
+        : null;
+    const clauses = ['life_id = ?'];
+    const args: Array<string | number> = [query.lifeId];
+    if (query.since !== undefined && Number.isFinite(query.since)) {
+      clauses.push('at >= ?');
+      args.push(query.since);
+    }
+    if (minImportance !== null) {
+      clauses.push('importance >= ?');
+      args.push(minImportance);
+    }
+    try {
+      const rows = this.db
+        .prepare(
+          `SELECT id, life_id, at, text, importance, type, people, places
+           FROM memories WHERE ${clauses.join(' AND ')}
+           ORDER BY at DESC, id DESC LIMIT ?`,
+        )
+        .all(...args, limit);
+      return (rows as unknown as RawMemoryRow[]).map(fromRawMemoryRow);
+    } catch (error) {
+      throw new StoreUnavailableError('could not read memories', { cause: error });
     }
   }
 
