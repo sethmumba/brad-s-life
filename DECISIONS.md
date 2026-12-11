@@ -328,3 +328,20 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   was confused" (`not_json`) from "model was creative" (`unknown_target`).
 - **Plans may run past midnight** (hours up to 48, e.g. 23 → 31) because sleep
   does; overlap is checked on the normalised window.
+
+## Step 6.5
+
+- **The prompt is assembled from typed inputs, not string templates scattered in
+  the mind** — `buildPrompt` takes `PromptInput` and returns `LLMMessage[]` plus
+  its estimated size. Step 6.6/6.7 call it with different tasks and get the same
+  contract, so the prompt cannot drift per call site.
+- **The token cap is enforced in code, not by trusting the model** — lists are
+  capped (12 objects, 8 places) and then popped from the tail until
+  `estimateMessagesTokens` fits the budget. A full world currently measures
+  ~690–700 tokens, so trimming is a guard, not a normal path.
+- **The schema is pasted, not described** — `RESPONSE_SCHEMA` goes into the prompt
+  verbatim (JSON mode is undocumented), and the same object is what 6.4's
+  validator enforces, so the prompt and the guard cannot disagree.
+- **Character data lives in `DEFAULT_PROFILE` and is passed in** — every field can
+  be replaced per call. Moving it to `sim/data/character.json` (world.md §4) is
+  Phase 10 work; the type is already the shape that file will have.

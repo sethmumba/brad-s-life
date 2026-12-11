@@ -1834,3 +1834,47 @@ by the sim. Person ids are empty until NPCs arrive (Phase 8), so `talk_to` will
 reject until then, as intended.
 
 **Next:** Step 6.5 — prompt builder.
+
+---
+
+## Step 6.5 — Prompt builder
+
+**Done:**
+
+- `mind/prompt.ts` — builds the two messages the mind sends:
+  - **system** — name/age/job, personality line, life goals, "you decide what
+    and why", the task question (decide vs plan), the fixed action kinds, the
+    target-id rule ("copy an id from the lists, never invent one"), and the
+    `RESPONSE_SCHEMA` pasted as JSON.
+  - **user** — time and season, place, what the character is doing, the trigger
+    that woke the mind, the needs (worst 4 with numbers plus a compact tail),
+    cash/debt/meals, nearby objects with their offers and distance, and the
+    places open now with the node ids `go_to` must use.
+  - `buildPrompt` caps the lists (12 objects, 8 places), measures with
+    `estimateMessagesTokens`, and drops places then objects from the tail until
+    it fits the budget (default 1500). It reports `trimmed` so the brain inspector
+    can show that the prompt was cut.
+  - `promptText` renders it for the console and the inspector.
+- Tests: `tests/prompt.test.ts` (9) — contains the personality/state/world data;
+  ≤1500 tokens with a 20-object world; caps respected; a 700-token budget still
+  keeps the character and time; `trimmed` is false for a small world; the plan
+  task wording; `worstNeeds` order; "none" and a missing pantry; the estimate
+  matches the LLM client's own count.
+- `scripts/check-prompt.mjs` prints both prompts (decide and plan) with their
+  token counts.
+
+**Verify:**
+
+- `npm test` → 41 files, 348 tests passed. `npm run lint` → no issues.
+  `npx tsc --noEmit` and `npm run build` clean.
+- Printed prompt (18:40 Wednesday, office, pantry empty): **685 tokens** for
+  `decide`, **702** for `plan` — under the ~1500 budget, and readable: the
+  personality sentence, "needs hunger 18, social 33…", and every object with its
+  offers (`fridge_home "fridge" offers eat/cook`).
+
+**Known issues:** objects in the prompt are the whole registry (11 today) with a
+placeholder distance supplied by the caller; the real "nearby only" filter needs
+the sim to hand the mind a filtered list, which Step 6.6 does when it wires the
+agent. `talk_to` will have no person ids to list until Phase 8.
+
+**Next:** Step 6.6 — day planner.
