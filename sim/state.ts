@@ -52,6 +52,18 @@ export interface MindState {
   fallbacks?: number;
   /** One line naming the last fallback, for the debug UI. */
   lastFallback?: string;
+  /** The last trigger handled, for the brain inspector (step 6.9). */
+  lastTrigger?: string;
+}
+
+/** The last LLM exchange, posted only when it changes (step 6.9). */
+export interface BrainExchange {
+  /** The exact prompt sent (or that would have been sent). */
+  prompt: string;
+  /** The raw reply; empty when the call failed before answering. */
+  response: string;
+  /** Why the mind woke, for the inspector's headline. */
+  trigger?: string;
 }
 
 export interface SimState {
@@ -83,6 +95,8 @@ export interface SimState {
   plan?: PlanState;
   /** Trigger-mind counters (Step 6.7). */
   mind?: MindState;
+  /** The last LLM prompt/reply, for the brain inspector (Step 6.9). */
+  brain?: BrainExchange;
 }
 
 // The character's body comes from the Walker (which walked an A* path) or the
@@ -100,6 +114,7 @@ export function computeState(
   playerCar?: PlayerCarView,
   plan?: PlanState,
   mind?: MindState,
+  brain?: BrainExchange,
 ): SimState {
   const s = clock.state;
   return {
@@ -127,5 +142,6 @@ export function computeState(
     ...(playerCar ? { playerCar } : {}),
     ...(plan ? { plan } : {}),
     ...(mind ? { mind } : {}),
+    ...(brain ? { brain } : {}),
   };
 }

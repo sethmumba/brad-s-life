@@ -7,7 +7,7 @@
 import type { ActionRequest } from '../sim/actions.ts';
 import type { LLMClient } from './llm.ts';
 import { LLMError } from './llm.ts';
-import { buildPrompt } from './prompt.ts';
+import { buildPrompt, promptText } from './prompt.ts';
 import type { BuiltPrompt } from './prompt.ts';
 import type { PlanInput } from './planner.ts';
 import { validateReply } from './validator.ts';
@@ -30,6 +30,8 @@ export interface DecisionOutcome {
   /** Why there is no LLM answer, when there is none. */
   reason?: RejectReason | LLMError['kind'] | 'timeout' | 'budget';
   promptTokens?: number;
+  /** The full prompt text that was sent, for the brain inspector (step 6.9). */
+  prompt?: string;
   rawReply?: string;
   latencyMs?: number;
 }
@@ -70,6 +72,7 @@ export async function decideAction(
 ): Promise<DecisionOutcome> {
   const prompt = buildDecisionPrompt(input, options.tokenBudget);
   const promptTokens = prompt.estimatedTokens;
+  const promptMessage = promptText(prompt);
   const started = Date.now();
   try {
     const response = await llm.complete(prompt.messages, {
@@ -86,6 +89,7 @@ export async function decideAction(
         request: result.request,
         source: 'llm',
         promptTokens,
+        prompt: promptMessage,
         rawReply: response.text,
         latencyMs,
       };
@@ -95,6 +99,7 @@ export async function decideAction(
       source: 'llm',
       reason: result.ok ? 'no_action' : result.reason,
       promptTokens,
+      prompt: promptMessage,
       rawReply: response.text,
       latencyMs,
     };
@@ -104,6 +109,7 @@ export async function decideAction(
       source: 'llm',
       reason: error instanceof LLMError ? error.kind : 'timeout',
       promptTokens,
+      prompt: promptMessage,
       latencyMs: Date.now() - started,
     };
   }

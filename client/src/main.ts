@@ -15,7 +15,7 @@ import { createLifeLog } from './life-log.ts';
 import { createNeedsPanel } from './needs-panel.ts';
 import { createStatsOverlay } from './stats.ts';
 import { createCostLogPanel } from './cost-log-panel.ts';
-import { createMindPanel } from './mind-panel.ts';
+import { createBrainInspector } from './brain-inspector.ts';
 import { getAppPassword, onAppPassword } from './app-password.ts';
 import { createTown } from './town.ts';
 import type { ActionKind } from '../../sim/actions.ts';
@@ -323,28 +323,7 @@ const hud = createHud(worker, hudRoot['top-right']);
 const needsPanel = createNeedsPanel(hudRoot['top-left']);
 const lifeLog = createLifeLog(hudRoot['bottom-right']);
 const stats = createStatsOverlay(renderer, hudRoot['top-left']);
-const mindPanel = createMindPanel(stats.debug);
-const plannerPanel = document.createElement('div');
-plannerPanel.style.whiteSpace = 'pre';
-plannerPanel.textContent = 'planner: off';
-stats.debug.appendChild(plannerPanel);
-let lastPlannerText = 'planner: off';
-function updatePlanner(state: SimState): void {
-  const plan = state.plan;
-  const text = plan
-    ? `planner: ${plan.source}${plan.reason ? ` (${plan.reason})` : ''}` +
-      (plan.blocks && plan.blocks.length > 0
-        ? `\n${plan.blocks
-            .slice(0, 4)
-            .map((b) => `${b.startHour}-${b.endHour} ${b.label}`)
-            .join('\n')}`
-        : '')
-    : 'planner: off';
-  if (text !== lastPlannerText) {
-    lastPlannerText = text;
-    plannerPanel.textContent = text;
-  }
-}
+const brainInspector = createBrainInspector(stats.debug);
 createHint(hudRoot['bottom-left']);
 
 // Cost log (step 6.3) lives inside the debug panel; it reads /api/cost-log once
@@ -376,8 +355,7 @@ worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   hud.update(event.data);
   needsPanel.update(event.data);
   lifeLog.update(event.data);
-  mindPanel.update(event.data);
-  updatePlanner(event.data);
+  brainInspector.update(event.data);
 });
 
 function lerp(a: number, b: number, t: number): number {

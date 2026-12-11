@@ -83,7 +83,7 @@ try {
   const before = await evaluate('globalThis.__state?.tick ?? 0');
   await sleep(8000);
   const state = await evaluate(
-    '({ tick: globalThis.__state?.tick, mind: globalThis.__state?.mind, action: globalThis.__state?.action, hour: globalThis.__state?.hour, moving: globalThis.__state?.character?.moving, panel: document.getElementById("mind")?.textContent })',
+    '({ tick: globalThis.__state?.tick, mind: globalThis.__state?.mind, action: globalThis.__state?.action, hour: globalThis.__state?.hour, moving: globalThis.__state?.character?.moving, panel: document.getElementById("brain")?.textContent })',
   );
 
   console.log('tick before:', before, 'after:', state?.tick);

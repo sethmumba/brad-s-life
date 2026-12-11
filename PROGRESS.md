@@ -2061,3 +2061,62 @@ shows the last reason only.
 
 **Next:** Step 6.9 — brain inspector (drives, plan, last prompt, last response,
 fallback flag).
+
+## Step 6.9 — Brain inspector
+
+**Done:**
+
+- `client/src/brain-inspector.ts` — the debug-panel section from `world.md` §12.
+  It shows, top to bottom:
+  - **drives** — the three needs pressing hardest right now (`stress 90,
+    energy 12`). Stress ranks high-is-bad like the needs bar; everything else
+    ranks low-is-worse. Pure `describeDrives` / `planLines` helpers are exported
+    and unit-tested without a DOM.
+  - **plan** — source (`llm` or `fallback` + reason) and one line per block
+    (`9-17 work`). Falls back to `plan: default routine` when the mind is off.
+  - **mind counters** — the step 6.7 numbers (`calls · n/N this h · cache ·
+    budget skips · declines`), merged into this one panel.
+  - **last trigger** and **fallback used N (<reason>)**.
+  - Two collapsible `<details>` blocks: **last prompt** and **last response**,
+    scrollable, showing the exact text the mind sent and the raw reply.
+- `mind/decision.ts` — `DecisionOutcome.prompt` now carries the exact prompt text
+  (`promptText(buildPrompt(...))`), so the inspector can show it rather than a
+  reconstruction. `rawReply` already existed.
+- `mind/planner.ts` already returned `prompt` / `rawReply`; the worker now keeps
+  the latest of either as the brain exchange.
+- `sim/state.ts` — `BrainExchange { prompt, response, trigger? }` and
+  `SimState.brain`; `computeState` takes it as the 13th optional argument.
+- `client/src/worker.ts` — records the last exchange from a decide or a plan and
+  re-posts. A cached decision sent no prompt, so the previous exchange stays
+  (no misleading blank). `MindState.lastTrigger` is posted too.
+- `client/src/main.ts` — the new panel replaces the old `plannerPanel` and the
+  `mind-panel.ts` counter panel (6.7 said 6.9 would take that over). Both files
+  removed; `scripts/check-fallback.mjs` now reads `#brain`.
+- Tests: `tests/brain-inspector.test.ts` (4) — drive ranking with inverted stress,
+  worst-need lead, plan lines with no plan, and a `decideAction` reply carrying
+  the exact prompt text (`You are the mind of Alex Morgan`, `Why now: …`) and raw
+  reply.
+- `scripts/check-brain.mjs` — manual headless-browser check (not in the suite).
+
+**Verify:**
+
+- `npm test` → 47 files, 404 tests passed. `npm run lint` → no issues.
+  `npx tsc --noEmit` → clean. `npm run build` → clean (pre-existing Three
+  chunk-note only).
+- Headless browser (`scripts/check-brain.mjs`, dev :5183) with the proxy dead and
+  a bogus password: the panel read `brain / drives: money 40, fun 47, social 51 /
+  plan: fallback (network) / mind: 1 calls · 1/6 this h · 0 cache · 0 budget skips
+  · 1 declines / last trigger: could not go_to at no_such_node / fallback used 1
+  (mind: network)`, and `__state.brain.prompt` began `--- system --- You are the
+  mind of Alex Morgan, 29.` — the exact prompt that was tried.
+- `scripts/check-fallback.mjs` still passes with the merged panel: 48 ticks
+  advanced, `drive_to office…` at 09:00, fallback flagged.
+
+**Known issues:** the inspector lives inside the collapsible debug panel (F3),
+so the prompt/response are one click away. A failed call shows an empty
+response, which is correct but not labelled; the `fallback used` line names the
+reason. Retrieved memories are not shown yet (Phase 7 adds them to the prompt;
+the inspector will show them for free because it prints the whole prompt).
+`last prompt` shows the most recent plan or decision, whichever came last.
+
+**Next:** Step 7.1 — memory store.

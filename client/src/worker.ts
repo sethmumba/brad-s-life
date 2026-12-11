@@ -10,7 +10,7 @@ import { createCrossingGate } from '../../sim/signals.ts';
 import { PlayerCar } from '../../sim/car.ts';
 import { parkingSpots } from '../../sim/parking.ts';
 import { computeState } from '../../sim/state.ts';
-import type { ActionState } from '../../sim/state.ts';
+import type { ActionState, BrainExchange } from '../../sim/state.ts';
 import { Traffic } from '../../sim/traffic.ts';
 import type { WalkerSnapshot } from '../../sim/walker.ts';
 import { createWorld } from '../../sim/world.ts';
@@ -51,6 +51,8 @@ world.onBlocked = (request) => onBlocked(request);
 let actionState: ActionState | null = null;
 /** Today's plan, once the LLM answers (step 6.6); null means default routine. */
 let planState: PlanState | null = null;
+/** The last LLM exchange, for the brain inspector (step 6.9). */
+let brainExchange: BrainExchange | null = null;
 // It only ever replaces the agent's schedule; the tick never waits for it.
 const mind = new ProxyLLMClient({ password: '' });
 const planner = new DayPlanner(mind);
@@ -123,6 +125,16 @@ function requestTrigger(trigger: Trigger): void {
       // A validated decision is queued; the tick never waited for it. No answer
       // (budget, failure, invalid) leaves the utility AI in charge.
       if (outcome.request) agent.queue.enqueue(outcome.request);
+      // Show the exchange in the brain inspector (step 6.9). A cached answer
+      // sent no prompt, so the previous exchange stays.
+      if (outcome.prompt !== undefined) {
+        brainExchange = {
+          prompt: outcome.prompt,
+          response: outcome.rawReply ?? '',
+          trigger: trigger.label,
+        };
+        post();
+      }
     })
     .catch(() => {
       // A dead mind is a non-event: the utility AI keeps the character living.
@@ -173,6 +185,13 @@ function startPlan(): void {
               })),
             }),
       };
+      if (result.prompt !== undefined) {
+        brainExchange = {
+          prompt: result.prompt,
+          response: result.rawReply ?? '',
+          trigger: 'morning: plan the day',
+        };
+      }
       post();
     })
     .catch(() => {
@@ -208,7 +227,11 @@ function post(): void {
         ...(triggerMind.stats.lastFallback === undefined
           ? {}
           : { lastFallback: triggerMind.stats.lastFallback }),
+        ...(triggerMind.stats.lastTrigger === undefined
+          ? {}
+          : { lastTrigger: triggerMind.stats.lastTrigger }),
       },
+      brainExchange ?? undefined,
     ),
   );
 }
