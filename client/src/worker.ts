@@ -46,6 +46,8 @@ import { createCrowdHubs, crowdStates } from '../../sim/crowd.ts';
 import type { CrowdState } from '../../sim/crowd.ts';
 import { PedestrianCrowd } from '../../sim/pedestrians.ts';
 import type { PedestrianState } from '../../sim/pedestrians.ts';
+import { Animals } from '../../sim/animals.ts';
+import type { AnimalState } from '../../sim/animals.ts';
 
 const world0 = createWorld();
 const LIFESIM_START_MINUTES = 7 * 60;
@@ -61,6 +63,10 @@ const crowdScratch: CrowdState = { counts: [], people: [] };
 // Seeded, so the same seed gives the same morning commute.
 const pedestrians = new PedestrianCrowd(world0.graph, 0x9ed2);
 const pedestrianScratch: PedestrianState[] = [];
+// Tier-4 animals (step 9.4): birds over the park, ducks on the pond, cats in the
+// west row, deer in the east field. Seeded and rule-based like the pedestrians.
+const animals = new Animals(0xa419);
+const animalScratch: AnimalState[] = [];
 // Biscuit the dog (step 8.7): a small state machine beside Alex, seeded so his
 // wandering is the same every run. He starts in the front garden by his bowl.
 const DOG_BOWL = dogBowlPosition(world0.home.footprint.door);
@@ -268,6 +274,7 @@ function newGame(seed: number): void {
   car.restoreBay('park_home');
   dog.restore(DOG_BOWL);
   pedestrians.clear();
+  animals.clear();
   body = { x: START_BODY.x, z: START_BODY.z, heading: Math.PI, moving: false };
   planState = null;
   brainExchange = null;
@@ -696,6 +703,7 @@ function post(): void {
       dog.snapshot(),
       crowdScratch,
       pedestrians.snapshot(pedestrianScratch),
+      animals.snapshot(animalScratch),
     ),
   );
 }
@@ -734,6 +742,15 @@ function step(): void {
       // the lanes, mid-afternoon runs clear.
       traffic.setDensity(trafficTargetCount(clock.state));
       traffic.tick(GAME_SECONDS_PER_TICK * clock.speed, clock.secondsOfDay);
+      // Birds, ducks, cats and deer graze, wander, sleep and flee (step 9.4).
+      // Ticked after traffic so a fleeing animal this tick reacts to this tick's
+      // car positions, not last tick's.
+      animals.tick(
+        GAME_SECONDS_PER_TICK * clock.speed,
+        clock.state,
+        agent.position,
+        traffic.snapshots(),
+      );
     }
     const walking = agent.current?.bodySnapshot;
     if (walking) {

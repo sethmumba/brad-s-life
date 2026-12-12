@@ -6,6 +6,7 @@ import { createNpcMeshes } from './npc-meshes.ts';
 import { createDogMesh } from './dog-mesh.ts';
 import { createCrowdMesh } from './crowd-mesh.ts';
 import { createPedestrianMesh } from './pedestrian-mesh.ts';
+import { createAnimalMesh } from './animal-mesh.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
@@ -162,6 +163,10 @@ scene.add(crowdMesh.group);
 const pedestrianMesh = createPedestrianMesh();
 scene.add(pedestrianMesh.group);
 (globalThis as { __pedestrians?: typeof pedestrianMesh }).__pedestrians = pedestrianMesh;
+// Tier-4 animals (step 9.4): one instanced mesh per species, four draw calls.
+const animalMesh = createAnimalMesh();
+scene.add(animalMesh.group);
+(globalThis as { __animals?: typeof animalMesh }).__animals = animalMesh;
 // Debug handle so the headless check can read the camera; harmless in prod.
 (globalThis as { __cam?: THREE.PerspectiveCamera }).__cam = camera;
 // Same reason, for rendering a one-off frame from a fixed viewpoint.
@@ -392,6 +397,7 @@ worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   if (event.data.dog) dogMesh.update(event.data.dog);
   crowdMesh.update(event.data.crowd?.people ?? []);
   pedestrianMesh.update(event.data.pedestrians ?? []);
+  animalMesh.update(event.data.animals ?? []);
 });
 
 // ---- NPC hover labels (step 8.2) ----
@@ -577,6 +583,7 @@ renderer.setAnimationLoop((nowMs) => {
   npcMeshes.smooth(dt);
   dogMesh.smooth(dt);
   pedestrianMesh.smooth(dt);
+  animalMesh.smooth(dt);
 
   rig.update(dt);
   // Fade the action label when the camera is far (one cheap distance check).
