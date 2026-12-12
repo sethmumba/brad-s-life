@@ -3120,3 +3120,59 @@ with no obstacle check, so a panicking deer can cross a road. Birds bob by a
 sine of their x only, so a flock reads a little synchronised.
 
 **Next:** Step 9.5 — weather.
+
+## Step 9.5 — Weather
+
+**Goal:** rain, fog and snow change the sky, the fog density, the particles and
+the behaviour of the crowd.
+
+**Done:**
+
+- `sim/weather.ts` (new): `WeatherState { kind, intensity }`, `weatherAt(clock,
+  seed)` and `weatherCrowdFactor(weather)`. The forecast is stateless — a pure
+  function of a 3-game-hour block index, the season and one seed — so nothing
+  extra needs saving and a resumed day replays the same sky. Season weights:
+  clear most of the time, more rain in spring/autumn, snow only in winter.
+- `sim/pedestrians.ts`: `pedestrianTargetCount(clock, weather?)` scales the
+  hourly target by the weather factor; the pool sheds extras immediately when
+  the target drops, so rain thins the street in a tick, not after a walk-out.
+- `sim/crowd.ts`: `crowdCountAt(hub, clock, weather?)` and `crowdStates(..., weather?)`
+  multiply the place count by the same factor, so the park and the shop queue
+  empty in bad weather. Both new arguments are optional, so old callers and
+  tests are unchanged.
+- `sim/state.ts`: `SimState.weather` plus a trailing `weather` argument on
+  `computeState`.
+- `client/src/worker.ts`: `weather()` per tick (`weatherOverride` for checks),
+  fed to pedestrians, the crowd and the state. New client message `{ weather }`
+  pins clear/rain/fog/snow or `'auto'`.
+- `client/src/weather-mesh.ts` (new): one `Points` mesh, 1200 seeded particles,
+  a box that follows the camera, rain or snow style swapped once per change,
+  draw range scaled by intensity. Hidden for clear/fog.
+- `client/src/main.ts`: `WEATHER_MOOD` table tints the day/night sky toward a
+  weather grey, closes the fog (40–140 m clear vs 8–45 m in fog) and dims the
+  sun by intensity, so the light matches the sky.
+- `tests/weather.test.ts` (new, 6 tests): deterministic forecast, stable within
+  a block, seed changes it, snow only in winter, intensity in range, crowd and
+  place counts thin in rain/snow, walking pool shrinks at once.
+- `scripts/check-weather.mjs` (new): headless Chrome check that forces clear →
+  snow → rain and compares sky hex, fog far, particle visibility, pedestrian
+  count, place counts and screenshots.
+
+**Verify:**
+
+- `npm test` → 64 files, 601 tests passed (595 before, +6).
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (pre-existing
+  Three chunk-size note only).
+- `npm run sim:headless` → unchanged lived day for Alex.
+- `APP_URL=http://localhost:5201 node scripts/check-weather.mjs` → PASS: sky
+  `d2a997` → `cabebb` (snow), fog 140 m → 75 m, particles on, pedestrians 20 → 9,
+  place counts 7 → 3, 38 draw calls, screenshots differ.
+
+**Known issues:** weather is per 3-game-hour block, so it never changes within a
+block and can change abruptly at the boundary (no gradual transition). Rain does
+not wet the ground, snow does not accumulate, fog draws no volumetric layer.
+Wind is a fixed sideways drift. Weather does not affect traffic speed or the
+agent's own plans — only the crowd. Crowd bodies and walking pedestrians thin,
+but NPCs, the dog and animals keep their routines.
+
+**Next:** Step 9.6 — night life and details.

@@ -14,6 +14,7 @@ import type { DogState } from './dog.ts';
 import type { CrowdState } from './crowd.ts';
 import type { PedestrianState } from './pedestrians.ts';
 import type { AnimalState } from './animals.ts';
+import type { WeatherState } from './weather.ts';
 /** What the character is doing right now, for the renderer (Step 3.6). */
 export interface ActionState {
   kind: ActionKind;
@@ -161,6 +162,8 @@ export interface SimState {
   pedestrians?: readonly PedestrianState[];
   /** Tier-4 birds, ducks, cats and deer (9.4). */
   animals?: readonly AnimalState[];
+  /** Sky, fog and precipitation (9.5). */
+  weather?: WeatherState;
 }
 
 // The character's body comes from the Walker (which walked an A* path) or the
@@ -187,6 +190,7 @@ export function computeState(
   crowd?: CrowdState,
   pedestrians?: readonly PedestrianState[],
   animals?: readonly AnimalState[],
+  weather?: WeatherState,
 ): SimState {
   const s = clock.state;
   return {
@@ -223,5 +227,6 @@ export function computeState(
     ...(crowd ? { crowd } : {}),
     ...(pedestrians ? { pedestrians } : {}),
     ...(animals ? { animals } : {}),
+    ...(weather ? { weather } : {}),
   };
 }

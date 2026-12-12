@@ -11,6 +11,8 @@
 
 import type { ClockState } from './clock.ts';
 import type { Graph } from './graph.ts';
+import { weatherCrowdFactor } from './weather.ts';
+import type { WeatherState } from './weather.ts';
 import { createRng } from './rng.ts';
 import type { Rng } from './rng.ts';
 import { Walker, walkTo } from './walker.ts';
@@ -54,15 +56,16 @@ const ROLE_SPEED: Record<PedestrianRole, number> = {
   stroller: 0.75,
 };
 
-/** How many pedestrians the streets hold at this hour, before the cap. */
-export function pedestrianTargetCount(clock: ClockState): number {
+/**
+ * How many pedestrians the streets hold at this hour, before the cap. Bad
+ * weather thins the crowd (step 9.5), so a rainy rush hour is quieter.
+ */
+export function pedestrianTargetCount(clock: ClockState, weather?: WeatherState): number {
   const t = clock.hour + clock.minute / 60;
   const weekend = clock.weekday >= 5;
   const rush = (t >= 7 && t < 9.5) || (t >= 16 && t < 18.5);
-  if (!weekend && rush) return 20;
-  if (t < 6 || t >= 22) return 3;
-  if (weekend) return t < 9 || t >= 20 ? 6 : 12;
-  return 10;
+  const hourly = !weekend && rush ? 20 : t < 6 || t >= 22 ? 3 : weekend ? (t < 9 || t >= 20 ? 6 : 12) : 10;
+  return Math.round(hourly * weatherCrowdFactor(weather));
 }
 
 /** Relative how-often each role appears at this hour (0 = never). */
@@ -129,7 +132,12 @@ export class PedestrianCrowd {
    * by the clock speed); `focus` is Alex, who decides who is near enough to
    * simulate and draw.
    */
-  tick(gameSeconds: number, focus: { x: number; z: number }, clock: ClockState): void {
+  tick(
+    gameSeconds: number,
+    focus: { x: number; z: number },
+    clock: ClockState,
+    weather?: WeatherState,
+  ): void {
     if (gameSeconds > 0) {
       for (let i = this.people.length - 1; i >= 0; i -= 1) {
         const ped = this.people[i]!;
@@ -146,7 +154,7 @@ export class PedestrianCrowd {
         if (!ped.walker.moving) this.reroute(ped);
       }
     }
-    this.spawnUpTo(focus, clock);
+    this.spawnUpTo(focus, clock, weather);
   }
 
   /** Fill the renderer's array; reuses it so a per-tick call allocates no array. */
@@ -168,8 +176,15 @@ export class PedestrianCrowd {
     return out;
   }
 
-  private spawnUpTo(focus: { x: number; z: number }, clock: ClockState): void {
-    const target = Math.min(this.max, pedestrianTargetCount(clock));
+  private spawnUpTo(
+    focus: { x: number; z: number },
+    clock: ClockState,
+    weather?: WeatherState,
+  ): void {
+    const target = Math.min(this.max, pedestrianTargetCount(clock, weather));
+    // Weather can cut the target under the current head count; shed the extras
+    // now rather than wait for them to walk out of range.
+    while (this.people.length > target) this.people.pop();
     if (this.people.length >= target) return;
     const candidates = this.graph.nodes().filter((node) => {
       const d = Math.hypot(node.x - focus.x, node.z - focus.z);

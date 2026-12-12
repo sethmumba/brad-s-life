@@ -7,6 +7,7 @@ import { createDogMesh } from './dog-mesh.ts';
 import { createCrowdMesh } from './crowd-mesh.ts';
 import { createPedestrianMesh } from './pedestrian-mesh.ts';
 import { createAnimalMesh } from './animal-mesh.ts';
+import { createWeatherMesh } from './weather-mesh.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
@@ -26,6 +27,7 @@ import { getAppPassword, onAppPassword } from './app-password.ts';
 import { createTown } from './town.ts';
 import type { ActionKind } from '../../sim/actions.ts';
 import type { SimState } from '../../sim/state.ts';
+import type { WeatherState } from '../../sim/weather.ts';
 import { MAX_CARS } from '../../sim/traffic.ts';
 import { createWorld } from '../../sim/world.ts';
 
@@ -167,6 +169,10 @@ scene.add(pedestrianMesh.group);
 const animalMesh = createAnimalMesh();
 scene.add(animalMesh.group);
 (globalThis as { __animals?: typeof animalMesh }).__animals = animalMesh;
+// Weather (step 9.5): rain or snow falling around the camera, drawn from the
+// sim's weather state like everything else.
+const weatherMesh = createWeatherMesh();
+scene.add(weatherMesh.group);
 // Debug handle so the headless check can read the camera; harmless in prod.
 (globalThis as { __cam?: THREE.PerspectiveCamera }).__cam = camera;
 // Same reason, for rendering a one-off frame from a fixed viewpoint.
@@ -304,13 +310,31 @@ function colourForFraction(fraction: number): number {
   return lerpColour(0x0b0a2a, 0x0b0a2a, fraction);
 }
 
-function applyDayNight(secondsOfDay: number): void {
+// What each weather does to the look (step 9.5): a greyed sky, tighter fog and
+// a dimmer sun. `tint` is how far toward `sky` the time-of-day colour moves.
+const WEATHER_MOOD: Record<
+  WeatherState['kind'],
+  { sky: number; tint: number; near: number; far: number; sun: number }
+> = {
+  clear: { sky: 0x87b8d8, tint: 0, near: 40, far: 140, sun: 1 },
+  rain: { sky: 0x5a6470, tint: 0.7, near: 22, far: 85, sun: 0.45 },
+  fog: { sky: 0x9aa3a8, tint: 0.85, near: 8, far: 45, sun: 0.3 },
+  snow: { sky: 0xc6ced6, tint: 0.7, near: 20, far: 75, sun: 0.55 },
+};
+
+function applyDayNight(secondsOfDay: number, weather?: WeatherState): void {
   const fraction = secondsOfDay / DAY_SECONDS;
   const sky = colourForFraction(fraction);
-  // background and fog colour are created once below; mutate them in place so
-  // the frame loop never allocates a Color.
-  (scene.background as THREE.Color).setHex(sky);
-  scene.fog?.color.setHex(sky);
+  // Weather tints the sky toward its own grey and closes in the fog (step 9.5).
+  const mood = WEATHER_MOOD[weather?.kind ?? 'clear'];
+  const strength = weather ? weather.intensity * mood.tint : 0;
+  const tinted = strength > 0 ? lerpColour(sky, mood.sky, strength) : sky;
+  (scene.background as THREE.Color).setHex(tinted);
+  scene.fog?.color.setHex(tinted);
+  if (scene.fog instanceof THREE.Fog) {
+    scene.fog.near = mood.near;
+    scene.fog.far = mood.far;
+  }
 
   // Sun elevation: 0 at 6am/6pm, +1 at noon, -1 at midnight.
   const elevation = Math.sin(((secondsOfDay / 3600 - 6) / 12) * Math.PI);
@@ -324,7 +348,9 @@ function applyDayNight(secondsOfDay: number): void {
   sun.lookAt(0, 0, 0);
 
   // Brighter in day, dim at night. Never fully off so things stay readable.
-  const intensity = Math.max(0.25, elevation);
+  // Cloud cuts the sun: the heavier the weather, the flatter the light.
+  const cloud = 1 - (1 - mood.sun) * (weather?.intensity ?? 0);
+  const intensity = Math.max(0.25, elevation) * cloud;
   sun.intensity = 2.2 * intensity;
   hemi.intensity = 0.9 * (0.4 + 0.6 * intensity);
 }
@@ -560,7 +586,7 @@ renderer.setAnimationLoop((nowMs) => {
 
   if (currState) {
     const daySeconds = currState.totalSeconds % DAY_SECONDS;
-    applyDayNight(daySeconds);
+    applyDayNight(daySeconds, currState.weather);
     // The cost panel's "calls per game-hour" needs elapsed game hours.
     const gameHours = Math.floor(currState.totalSeconds / 3600);
     if (gameHours !== gameHoursLogged) {
@@ -584,6 +610,7 @@ renderer.setAnimationLoop((nowMs) => {
   dogMesh.smooth(dt);
   pedestrianMesh.smooth(dt);
   animalMesh.smooth(dt);
+  weatherMesh.update(dt, camera, currState?.weather);
 
   rig.update(dt);
   // Fade the action label when the camera is far (one cheap distance check).

@@ -11,6 +11,8 @@
 
 import type { ClockState } from './clock.ts';
 import type { WorldData } from './world.ts';
+import { weatherCrowdFactor } from './weather.ts';
+import type { WeatherState } from './weather.ts';
 
 export type CrowdPlace = 'shop' | 'cafe' | 'school' | 'clinic' | 'park' | 'office';
 
@@ -152,13 +154,18 @@ function baseCount(place: CrowdPlace, t: number, weekend: boolean): number {
 }
 
 /** People at one place right now. Stable within the hour, varies by day. */
-export function crowdCountAt(hub: CrowdHub, clock: ClockState): number {
+export function crowdCountAt(
+  hub: CrowdHub,
+  clock: ClockState,
+  weather?: WeatherState,
+): number {
   // Hour granularity on purpose: a crowd that changes every game minute would
   // pop bodies in and out under Alex's eyes.
   const base = baseCount(hub.place, clock.hour, clock.weekday >= 5);
   if (base === 0) return 0;
   const sway = 0.75 + 0.5 * hash(hashId(hub.id), clock.dayOfYear * 24 + clock.hour);
-  return Math.max(0, Math.round(base * sway));
+  // Weather empties the park and thins the queue outside the shop (step 9.5).
+  return Math.max(0, Math.round(base * sway * weatherCrowdFactor(weather)));
 }
 
 /**
@@ -173,6 +180,7 @@ export function crowdStates(
   clock: ClockState,
   focus: { x: number; z: number },
   out: CrowdState,
+  weather?: WeatherState,
 ): CrowdState {
   out.counts.length = 0;
   out.people.length = 0;
@@ -181,7 +189,7 @@ export function crowdStates(
   for (const hub of hubs) {
     const distance = Math.hypot(hub.x - focus.x, hub.z - focus.z);
     if (distance > CROWD_NEAR_METRES + hub.radius) continue;
-    const count = crowdCountAt(hub, clock);
+    const count = crowdCountAt(hub, clock, weather);
     if (count <= 0) continue;
     local.push({ hub, distance, count });
   }

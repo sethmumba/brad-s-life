@@ -48,6 +48,8 @@ import { PedestrianCrowd } from '../../sim/pedestrians.ts';
 import type { PedestrianState } from '../../sim/pedestrians.ts';
 import { Animals } from '../../sim/animals.ts';
 import type { AnimalState } from '../../sim/animals.ts';
+import { weatherAt } from '../../sim/weather.ts';
+import type { WeatherKind, WeatherState } from '../../sim/weather.ts';
 
 const world0 = createWorld();
 const LIFESIM_START_MINUTES = 7 * 60;
@@ -67,6 +69,10 @@ const pedestrianScratch: PedestrianState[] = [];
 // west row, deer in the east field. Seeded and rule-based like the pedestrians.
 const animals = new Animals(0xa419);
 const animalScratch: AnimalState[] = [];
+// Weather (step 9.5): a pure function of the clock and season, so a saved day
+// replays the same sky. A step check may pin it to prove the crowd thins.
+let weatherOverride: WeatherState | null = null;
+const weather = (): WeatherState => weatherOverride ?? weatherAt(clock.state);
 // Biscuit the dog (step 8.7): a small state machine beside Alex, seeded so his
 // wandering is the same every run. He starts in the front garden by his bowl.
 const DOG_BOWL = dogBowlPosition(world0.home.footprint.door);
@@ -666,7 +672,8 @@ async function speakWith(npcId: string, name: string): Promise<void> {
 
 function post(): void {
   // Crowd bodies follow Alex: materialise near him, vanish behind him (9.1).
-  crowdStates(crowdHubs, clock.state, body, crowdScratch);
+  const sky = weather();
+  crowdStates(crowdHubs, clock.state, body, crowdScratch, sky);
   postMessage(
     computeState(
       clock,
@@ -704,6 +711,7 @@ function post(): void {
       crowdScratch,
       pedestrians.snapshot(pedestrianScratch),
       animals.snapshot(animalScratch),
+      sky,
     ),
   );
 }
@@ -722,10 +730,11 @@ function step(): void {
       agent.tick(gameMinutes, world);
       // Each named person lives their own day on the same clock (step 8.2).
       for (const npc of npcs) npc.tick(gameMinutes, clock.state);
-      // Unnamed pedestrians walk the graph near Alex (step 9.2).
+      // Unnamed pedestrians walk the graph near Alex (step 9.2). Weather thins
+      // the street (step 9.5).
       {
         const pos = agent.position;
-        pedestrians.tick(GAME_SECONDS_PER_TICK * clock.speed, pos, clock.state);
+        pedestrians.tick(GAME_SECONDS_PER_TICK * clock.speed, pos, clock.state, weather());
       }
       // Biscuit follows Alex when he walks, eats from his bowl, and goes out
       // when he has been cooped up too long (step 8.7).
@@ -845,11 +854,24 @@ type ClientMessage =
   | { foodStock: number }
   | { password: string }
   | { newGame: number }
-  | { saveNow: boolean };
+  | { saveNow: boolean }
+  | { weather: WeatherKind | 'auto' };
 
 self.addEventListener('message', (event: MessageEvent<ClientMessage>) => {
   const data = event.data;
   if (!data || typeof data !== 'object') return;
+  if ('weather' in data) {
+    // Debug override for a step check; 'auto' restores the seeded forecast.
+    const kind = data.weather;
+    weatherOverride =
+      kind === 'rain' || kind === 'fog' || kind === 'snow'
+        ? { kind, intensity: 0.8 }
+        : kind === 'clear'
+          ? { kind: 'clear', intensity: 0 }
+          : null;
+    post();
+    return;
+  }
   if ('saveNow' in data) {
     // Manual save from the HUD: bypass the once-per-hour guard.
     const save = currentSave();
