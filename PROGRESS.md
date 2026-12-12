@@ -3063,3 +3063,60 @@ small test map, so 78 cars is heavy traffic, not a city; a bigger map would want
 the density table retuned. No per-lane turn indicators; a car does not signal.
 
 **Next:** Step 9.4 — animals.
+
+---
+
+## Step 9.4 — Animals
+
+**Goal (instruction.md):** Add Tier-4 animals (birds, ducks, cats, deer) as state
+machines and instanced meshes. Done when animals wander, graze, and flee.
+
+**Done:**
+
+- `sim/animals.ts` (new): `Animals`, a seeded Tier-4 state machine for 23 animals
+  — 12 birds over the park, 4 ducks on the pond, 3 cats in the gardens north of
+  the west row, 4 deer in the field east of the school. States: `idle`, `wander`,
+  `graze`, `sleep`, `flee`. Each species has its own habitat disc, pace and flee
+  speed, so deer bolt and birds stay in the air (y comes from the habitat).
+  No LLM, no pathfinding, no Three.js, no DOM.
+- Behaviour: daytime picks graze/wander/idle by per-species weights; night puts
+  everything but cats to sleep. A person inside a species' spook radius, or a car
+  faster than a walking pace inside 13 m, sets `flee`: the animal bolts directly
+  away 16 m, keeps running while the threat stays close, and only settles once
+  the threat is gone and it has arrived. Activity timers pick a fresh quiet
+  activity, so nothing is yanked mid-behaviour.
+- `sim/state.ts`: `SimState.animals` + a trailing `animals` argument on
+  `computeState` (same pattern as pedestrians), so old callers are unchanged.
+- `client/src/worker.ts`: `Animals` ticked after traffic each tick, so a flee
+  reacts to this tick's car positions; snapshot reuses `animalScratch`.
+  `animals.clear()` on a new game.
+- `client/src/animal-mesh.ts` (new): one `InstancedMesh` per species (four draw
+  calls total), bodies eased at 60 fps with a y height so a standing animal sits
+  on the ground and birds fly. Sleeper bug caught and fixed here: `slots` was
+  empty until the first state arrived, so the first `smooth` frame threw.
+- `client/src/main.ts`: mesh created, updated from `event.data.animals`, and
+  `__animals` exposed for the headless check.
+- `tests/animals.test.ts` (new, 8 tests): species head count, seed determinism,
+  wandering and grazing over a day inside the map, night sleeping, fleeing a
+  person then settling, fleeing a fast car but ignoring a crawling one, snapshot
+  array reuse, bad tick input.
+- `scripts/check-animals.mjs` (new): headless Chrome check for drawn count,
+  movement, recorded activities and an observed flee.
+
+**Verify:**
+
+- `npm test` → 63 files, 595 tests passed (587 before, +8).
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (pre-existing
+  Three chunk-size note only).
+- `npm run sim:headless` → unchanged lived day for Alex.
+- `APP_URL=http://localhost:5201 node scripts/check-animals.mjs` → PASS: 23
+  animals drawn (12 birds, 4 ducks, 3 cats, 4 deer), all moved, activities
+  `flee/graze/wander/idle` seen, 34 draw calls, 8398 tris, flee observed.
+
+**Known issues:** animals do not avoid buildings or the pond edge — a wander
+target can sit in grass inside a footprint, though habitats are placed clear of
+buildings. Deer and cats walk through park furniture. Fleeing is a straight bolt
+with no obstacle check, so a panicking deer can cross a road. Birds bob by a
+sine of their x only, so a flock reads a little synchronised.
+
+**Next:** Step 9.5 — weather.
