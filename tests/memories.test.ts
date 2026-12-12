@@ -32,6 +32,10 @@ function fakeStore(): Store & { memories: MemoryRow[] } {
       const row = saves.get(lifeId);
       return row ? { lifeId, at: row.at, data: row.data } : null;
     },
+    async saveRelationships() {},
+    async loadRelationships() {
+      return [];
+    },
     async close() {},
   };
 }

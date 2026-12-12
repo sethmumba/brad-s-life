@@ -8,10 +8,14 @@ import {
   StoreUnavailableError,
   clampLimit,
   clampMemoryLimit,
+  clampRelationshipLimit,
   fromRawCostRow,
   fromRawMemoryRow,
+  fromRawRelationshipRow,
+  joinRelationshipNotes,
   memoryOrderBy,
   normaliseMemoryInput,
+  normaliseRelationshipInput,
 } from './store.ts';
 import type {
   CostLogQuery,
@@ -20,6 +24,8 @@ import type {
   MemoryRow,
   RawCostRow,
   RawMemoryRow,
+  RawRelationshipRow,
+  RelationshipRow,
   SaveRow,
   Store,
 } from './store.ts';
@@ -203,6 +209,40 @@ export class SQLiteStore implements Store {
       return row ? { lifeId: row.life_id, at: Number(row.at), data: row.data } : null;
     } catch (error) {
       throw new StoreUnavailableError('could not read the save', { cause: error });
+    }
+  }
+
+  async saveRelationships(rows: readonly RelationshipRow[]): Promise<void> {
+    if (rows.length === 0) return;
+    const clean = rows.map(normaliseRelationshipInput);
+    const upsert = this.db.prepare(
+      `INSERT INTO relationships (life_id, npc_id, score, last_at, notes) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(life_id, npc_id) DO UPDATE SET
+         score = excluded.score, last_at = excluded.last_at, notes = excluded.notes`,
+    );
+    this.db.exec('BEGIN');
+    try {
+      for (const row of clean) {
+        upsert.run(row.lifeId, row.npcId, row.score, row.lastAt, joinRelationshipNotes(row.notes));
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw new StoreUnavailableError('could not write relationships', { cause: error });
+    }
+  }
+
+  async loadRelationships(lifeId: string, limit?: number): Promise<RelationshipRow[]> {
+    try {
+      const rows = this.db
+        .prepare(
+          `SELECT life_id, npc_id, score, last_at, notes FROM relationships
+           WHERE life_id = ? ORDER BY score DESC, npc_id ASC LIMIT ?`,
+        )
+        .all(lifeId, clampRelationshipLimit(limit));
+      return (rows as unknown as RawRelationshipRow[]).map(fromRawRelationshipRow);
+    } catch (error) {
+      throw new StoreUnavailableError('could not read relationships', { cause: error });
     }
   }
 

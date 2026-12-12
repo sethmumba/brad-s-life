@@ -17,7 +17,6 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   committed on top of it rather than re-initialising the repo.
 
 ## Step 0.2
-
 - **TypeScript** — required by `CLAUDE.md` §4.
 - **Vite** — client dev server and bundler, required by §4.
 - **Vitest** — test runner, required by §4; shares Vite's transform pipeline so
@@ -545,3 +544,18 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **No new dependency** — the Node fast-forward uses the sim's own seeded RNG and
   `node:fs`, nothing added.
 
+
+## Step 8.3
+
+- **Relationships live in their own table** (elationships, keyed
+  (life_id, npc_id)) rather than in the save JSON: an interaction is a small
+  UPSERT, and a save never has to be rewritten just because a score moved.
+- **Notes are newline-joined, not comma-joined** (unlike a memory's people list):
+  a note is a sentence and may contain commas, so a comma separator would split
+  it. joinRelationshipNotes/splitLines are the two halves.
+- **Interaction scores come from the action log**, not the mind's request: a
+  	alk_to only counts once the sim actually started it, so a rejected or
+  never-run LLM decision can never change a score. This also makes a headless
+  day score exactly like the live app.
+- **No new dependency** � the client, handler and both stores reuse the existing
+  Store/etch shape.

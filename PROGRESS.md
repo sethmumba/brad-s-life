@@ -2624,4 +2624,62 @@ shells.
 
 **Next:** Step 8.3 — relationships through the Store.
 
+---
+
+## Step 8.3 — Relationships
+
+**Done:**
+
+- `sim/relationships.ts` (new) — pure score arithmetic: `InteractionKind`
+  (`greet` +2, `chat` +5, `favour` +8, `argument` -10), `applyInteraction`
+  (pure, clamped -100..100, keeps the newest 20 notes), `describeRelationship`
+  (rival/strained/stranger/friendly/friend/close), note validation.
+- `sim/relationships-book.ts` (new) — `RelationshipBook` per life: starter scores
+  (`npc_mother` 60, `npc_friend` 45, `npc_boss` 10), `interact`, `drainChanged`,
+  `markChanged` (retry after a failed write), `changed`, `all`, `restore`,
+  `reset`, and `observeHistory` — a new `talk_to` in the action log becomes a
+  `chat`. History-driven so a headless day scores exactly like the live app.
+- `server/store.ts` — `RelationshipRow`, `normaliseRelationshipInput` (clamps
+  score, id length, note count/length), `clampRelationshipLimit`, migration 5
+  (`relationships` table keyed `(life_id, npc_id)` + `(life_id, score DESC)`
+  index, notes newline-joined), `fromRawRelationshipRow`, plus
+  `saveRelationships` / `loadRelationships` on the `Store` interface.
+- `server/sqlite-store.ts`, `server/turso-store.ts` — UPSERT on
+  `(life_id, npc_id)`; reads ordered by score then id with a hard LIMIT.
+- `server/relationships.ts` (new) — `GET`/`POST /api/relationships`; password
+  required, life id stamped server-side, batch validated before any write,
+  store outage answers `storeOffline` (200) so the game keeps its in-memory
+  scores. `api/relationships.ts` (new) is the thin Vercel wrapper; the dev
+  server routes it.
+- `client/src/relationship-sync.ts` (new) — `RelationshipClient.push`/`load`.
+- `client/src/worker.ts` — owns the `RelationshipBook`, applies new `talk_to`
+  entries from the action log each tick, pushes changes on the hourly flush
+  (failed push re-marks them dirty), restores stored scores once the password
+  arrives, `reset()` on a new game. `TARGET_WORLD.people` now lists the three
+  NPC ids, so `talk_to` passes validation.
+- `mind/world-view.ts` — `targetWorld(view, people)` takes the known ids
+  instead of always an empty set.
+- `tests/relationships.test.ts` (new, 23 tests) — arithmetic, notes cap,
+  clamping, descriptions, book dirty tracking/restore/reset, history→interaction,
+  endpoint auth/validation/store-offline, row validation, browser client.
+- `tests/store.test.ts` +2 (schema contract for both implementations, atomic
+  reject) and the three test fakes gained the two new `Store` methods.
+
+**Verify:**
+
+- `npm test` → 57 files, 521 tests passed.
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (pre-existing
+  Three chunk-size note only).
+- `npm run sim:headless` → unchanged lived day; Alex's run unaffected by the
+  new layer.
+
+**Known issues:** scores change only from `talk_to` (the LLM rarely picks it
+until dialogue lands in 8.5); no encounter yet (8.4), so most days leave the
+starter scores alone. Notes are not yet fed into prompts. A relationship write
+rides the hourly memory flush, so a score can be up to one game-hour behind in
+the store.
+
+**Next:** Step 8.4 — encounters.
+
+
 

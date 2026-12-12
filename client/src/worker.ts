@@ -31,7 +31,8 @@ import { snapshotLife, normaliseSave, restoreLife } from '../../sim/save.ts';
 import type { SimSave } from '../../sim/save.ts';
 import { worstNeeds } from '../../mind/prompt.ts';
 import { MemoryWatcher } from '../../sim/memory-events.ts';
-import { createNpcs, npcStates } from '../../sim/npcs.ts';
+import { createNpcs, npcStates, NPC_DEFINITIONS } from '../../sim/npcs.ts';import { RelationshipBook } from '../../sim/relationships-book.ts';
+import { RelationshipClient } from './relationship-sync.ts';
 import type { NpcState } from '../../sim/state.ts';
 const world0 = createWorld();
 const LIFESIM_START_MINUTES = 7 * 60;
@@ -78,7 +79,16 @@ const triggerMind = new TriggerMind(mind);
 let deciding = false;
 let planning = false;
 const VIEW = { graph: world0.graph, registry: world0.registry, locations: world0.locations };
-const TARGET_WORLD = targetWorld(VIEW);
+const TARGET_WORLD = targetWorld(VIEW, NPC_DEFINITIONS.map((npc) => npc.id));
+// Relationships with the named people (step 8.3): kept in memory, mirrored to
+// the store one game-hour at a time and restored when a life loads.
+const relationships = new RelationshipBook();
+const relationshipClient = new RelationshipClient({
+  getPassword: () => appPassword,
+  getLifeId: () => lifeId,
+});
+/** History length the relationship book has already seen. */
+let relationshipsSeen = 0;
 let lastTime = performance.now();
 let tick = 0;
 
@@ -170,9 +180,19 @@ function enableMind(password: string): void {
   hasPassword = true;
   triggers.update(agent.needs); // baseline: do not fire on the starting state
   startPlan();
+  // Restore stored relationship scores (step 8.3), then the save (step 7.6).
+  void loadRemoteRelationships();
   // Resume from the server copy if this tab started empty (step 7.6). The
   // local copy already loaded at boot, so this only fills a cleared browser.
   if (bootedFromLocal) void loadRemoteSave();
+}
+
+/** Read the stored relationship scores once the password is known. */
+async function loadRemoteRelationships(): Promise<void> {
+  const rows = await relationshipClient.load();
+  if (rows.length === 0) return;
+  relationships.restore(rows);
+  post();
 }
 
 /** Everything a save needs right now, or null when the life must not be saved. */
@@ -204,6 +224,9 @@ function newGame(seed: number): void {
   lastSaveHour = -1;
   planner.reset();
   reflector.reset();
+  // A new life meets everyone at their starter score (step 8.3).
+  relationships.reset();
+  relationshipsSeen = 0;
   void saveClient.save(currentSave()!);
   post();
 }
@@ -215,6 +238,18 @@ function autosave(): void {
   lastSaveHour = hour;
   const save = currentSave();
   if (save) void saveClient.save(save);
+}
+
+/**
+ * Push relationships changed since the last flush (step 8.3). Locked or offline
+ * just leaves them dirty, so the next hourly flush retries.
+ */
+async function flushRelationships(): Promise<void> {
+  const changed = relationships.changed();
+  if (changed.length === 0) return;
+  const ok = await relationshipClient.push(changed);
+  // A failed write keeps the scores dirty, so the next hourly flush retries.
+  if (!ok) relationships.markChanged(changed.map((row) => row.npcId));
 }
 
 /**
@@ -511,6 +546,14 @@ function step(): void {
         }
       : null;
     tick += ticksRun;
+    // A `talk_to` that started (step 8.3) is an interaction: warm the score and
+    // let the next hourly flush persist it. The action log is the only record of
+    // what actually ran, so it drives this, not the mind's request.
+    relationshipsSeen = relationships.observeHistory(
+      agent.history,
+      relationshipsSeen,
+      clock.totalSecondsElapsed * 1000,
+    );
     // Notable events → memories (step 7.2). The watcher only reads the state the
     // tick just produced, so it adds no cost to the frame loop.
     // A new game day starts with an empty day log, whatever the watcher reports.
@@ -543,6 +586,8 @@ function step(): void {
     if (hour !== lastMemoryHour) {
       lastMemoryHour = hour;
       void memorySync.flush();
+      // The hourly flush carries any relationship change (step 8.3) too.
+      void flushRelationships();
     }
     // Autosave once per game-hour (step 7.6): local always, server when unlocked.
     autosave();

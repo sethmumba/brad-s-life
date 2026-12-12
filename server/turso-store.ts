@@ -10,10 +10,14 @@ import {
   StoreUnavailableError,
   clampLimit,
   clampMemoryLimit,
+  clampRelationshipLimit,
   fromRawCostRow,
   fromRawMemoryRow,
+  fromRawRelationshipRow,
+  joinRelationshipNotes,
   memoryOrderBy,
   normaliseMemoryInput,
+  normaliseRelationshipInput,
 } from './store.ts';
 import { SQLiteStore } from './sqlite-store.ts';
 import type {
@@ -23,6 +27,8 @@ import type {
   MemoryRow,
   RawCostRow,
   RawMemoryRow,
+  RawRelationshipRow,
+  RelationshipRow,
   SaveRow,
   Store,
 } from './store.ts';
@@ -294,6 +300,42 @@ export class TursoStore implements Store {
     const row = result?.rows[0];
     if (!row) return null;
     return { lifeId: String(valueToJs(row[0]!)), at: Number(valueToJs(row[1]!)), data: String(valueToJs(row[2]!)) };
+  }
+
+  async saveRelationships(rows: readonly RelationshipRow[]): Promise<void> {
+    if (rows.length === 0) return;
+    const clean = rows.map(normaliseRelationshipInput);
+    await this.pipeline(
+      clean.map((row) => ({
+        sql: `INSERT INTO relationships (life_id, npc_id, score, last_at, notes)
+              VALUES (?, ?, ?, ?, ?)
+              ON CONFLICT(life_id, npc_id) DO UPDATE SET
+                score = excluded.score, last_at = excluded.last_at, notes = excluded.notes`,
+        args: [
+          text(row.lifeId),
+          text(row.npcId),
+          int(row.score),
+          int(row.lastAt),
+          text(joinRelationshipNotes(row.notes)),
+        ],
+      })),
+    );
+  }
+
+  async loadRelationships(lifeId: string, limit?: number): Promise<RelationshipRow[]> {
+    const [result] = await this.pipeline([
+      {
+        sql: `SELECT life_id, npc_id, score, last_at, notes FROM relationships
+              WHERE life_id = ? ORDER BY score DESC, npc_id ASC LIMIT ?`,
+        args: [text(lifeId), int(clampRelationshipLimit(limit))],
+      },
+    ]);
+    const columns = result?.cols.map((col) => col.name) ?? [];
+    return (result?.rows ?? []).map((row) => {
+      const record: Record<string, unknown> = {};
+      for (const [index, name] of columns.entries()) record[name] = valueToJs(row[index]!);
+      return fromRawRelationshipRow(record as unknown as RawRelationshipRow);
+    });
   }
 
   async close(): Promise<void> {

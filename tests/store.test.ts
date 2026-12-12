@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SQLiteStore } from '../server/sqlite-store.ts';
 import { TursoStore, storeFromEnv } from '../server/turso-store.ts';
-import { StoreUnavailableError, clampLimit, clampMemoryLimit, normaliseMemoryInput } from '../server/store.ts';
-import type { CostLogRow, MemoryRow, Store } from '../server/store.ts';
+import { StoreUnavailableError, clampLimit, clampMemoryLimit, clampRelationshipLimit, normaliseMemoryInput, normaliseRelationshipInput } from '../server/store.ts';
+import type { CostLogRow, MemoryRow, RelationshipRow, Store } from '../server/store.ts';
 import { CostLog, handleCostLogRequest } from '../server/cost-log.ts';
 import { summariseCostLog } from '../client/src/cost-log-panel.ts';
 
@@ -39,6 +39,7 @@ function memoryStore(): Store & { rows: CostLogRow[]; memories: MemoryRow[] } {
   const rows: CostLogRow[] = [];
   const memories: MemoryRow[] = [];
   const saves = new Map<string, { at: number; data: string }>();
+  const relationships = new Map<string, RelationshipRow>();
   return {
     rows,
     memories,
@@ -79,6 +80,17 @@ function memoryStore(): Store & { rows: CostLogRow[]; memories: MemoryRow[] } {
     async loadSave(lifeId) {
       const row = saves.get(lifeId);
       return row ? { lifeId, at: row.at, data: row.data } : null;
+    },
+    async saveRelationships(batch) {
+      // Validate the whole batch first, like the real stores.
+      const clean = batch.map(normaliseRelationshipInput);
+      for (const entry of clean) relationships.set(`${entry.lifeId}/${entry.npcId}`, { ...entry });
+    },
+    async loadRelationships(lifeId, limit) {
+      return [...relationships.values()]
+        .filter((r) => r.lifeId === lifeId)
+        .sort((a, b) => b.score - a.score || (a.npcId < b.npcId ? -1 : 1))
+        .slice(0, clampRelationshipLimit(limit));
     },
     async close() {},
   };
@@ -213,6 +225,47 @@ function storeContract(name: string, make: () => Promise<Store> | Store): void {
       // The default stays newest-first.
       const recent = await store.queryMemories({ lifeId: 'life-a', limit: 1 });
       expect(recent[0]?.text).toBe('middle');
+      await store.close();
+    });
+
+    it('upserts relationship scores per life and keeps lives apart (step 8.3)', async () => {
+      const store = await make();
+      await store.migrate();
+      await store.saveRelationships([
+        { lifeId: 'life-a', npcId: 'npc_boss', score: 10, notes: ['said hello'], lastAt: 100 },
+        { lifeId: 'life-a', npcId: 'npc_mother', score: 60, notes: [], lastAt: 50 },
+        { lifeId: 'life-b', npcId: 'npc_boss', score: -20, notes: [], lastAt: 10 },
+      ]);
+      // A second write UPSERTs the score instead of adding a row.
+      await store.saveRelationships([
+        { lifeId: 'life-a', npcId: 'npc_boss', score: 15, notes: ['said hello', 'had a chat'], lastAt: 200 },
+      ]);
+      const rows = await store.loadRelationships('life-a');
+      expect(rows.map((r) => r.npcId)).toEqual(['npc_mother', 'npc_boss']);
+      expect(rows[1]).toEqual({
+        lifeId: 'life-a',
+        npcId: 'npc_boss',
+        score: 15,
+        notes: ['said hello', 'had a chat'],
+        lastAt: 200,
+      });
+      const limited = await store.loadRelationships('life-a', 1);
+      expect(limited.map((r) => r.npcId)).toEqual(['npc_mother']);
+      expect(await store.loadRelationships('life-missing')).toEqual([]);
+      expect((await store.loadRelationships('life-b'))[0]?.score).toBe(-20);
+      await store.close();
+    });
+
+    it('rejects a bad relationship row without writing any of the batch', async () => {
+      const store = await make();
+      await store.migrate();
+      await expect(
+        store.saveRelationships([
+          { lifeId: 'life-a', npcId: 'npc_boss', score: 1, notes: [], lastAt: 1 },
+          { lifeId: 'life-a', npcId: '', score: 1, notes: [], lastAt: 1 },
+        ]),
+      ).rejects.toThrow(/npc id/);
+      expect(await store.loadRelationships('life-a')).toEqual([]);
       await store.close();
     });
 

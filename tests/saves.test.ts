@@ -25,6 +25,10 @@ function fakeStore(): Store & { saves: Map<string, SaveRow> } {
     async loadSave(lifeId) {
       return saves.get(lifeId) ?? null;
     },
+    async saveRelationships() {},
+    async loadRelationships() {
+      return [];
+    },
     async close() {},
   };
 }

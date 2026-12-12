@@ -17,14 +17,17 @@ export interface WorldView {
 }
 
 /** The fixed ids the validator will accept for this world. */
-export function targetWorld(view: WorldView): TargetWorld {
+export function targetWorld(
+  view: WorldView,
+  people: Iterable<string> = [],
+): TargetWorld {
   return {
     graphNodes: new Set(view.graph.nodes().map((node) => node.id)),
     objectOffers: new Map(
       view.registry.all().map((object) => [object.id, [...object.offers]]),
     ),
-    // No named people in the sim yet (Phase 8); talk_to stays rejected until then.
-    people: new Set<string>(),
+    // Named people the sim knows (step 8.3), so `talk_to` can target them.
+    people: new Set(people),
   };
 }
 

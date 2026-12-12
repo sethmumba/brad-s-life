@@ -132,6 +132,51 @@ export function normaliseMemoryInput(input: MemoryRow): MemoryRow {
   };
 }
 
+/**
+ * One life's relationship with one person (step 8.3). `score` is -100..100;
+ * notes are the newest few, newline-joined (they are sentences, so commas are
+ * common and unsafe as a separator).
+ */
+export interface RelationshipRow {
+  lifeId: LifeId;
+  npcId: string;
+  score: number;
+  notes: string[];
+  /** Epoch ms of the last interaction; 0 when there has never been one. */
+  lastAt: number;
+}
+
+export const DEFAULT_RELATIONSHIP_LIMIT = 50;
+export const MAX_RELATIONSHIP_LIMIT = 200;
+export const MAX_RELATIONSHIP_ID = 64;
+/** Same caps as `sim/relationships.ts`, so a stored row can never be longer. */
+const MAX_RELATIONSHIP_NOTES = 20;
+const MAX_RELATIONSHIP_NOTE = 120;
+
+export function clampRelationshipLimit(limit: number | undefined): number {
+  if (limit === undefined) return DEFAULT_RELATIONSHIP_LIMIT;
+  if (!Number.isFinite(limit) || limit <= 0) return DEFAULT_RELATIONSHIP_LIMIT;
+  return Math.min(Math.floor(limit), MAX_RELATIONSHIP_LIMIT);
+}
+
+/** Validate a relationship at the trust boundary and return a clean copy. */
+export function normaliseRelationshipInput(input: RelationshipRow): RelationshipRow {
+  if (!input || typeof input !== 'object') throw new TypeError('relationship must be an object');
+  const lifeId = typeof input.lifeId === 'string' ? input.lifeId.trim() : '';
+  if (!lifeId) throw new TypeError('relationship needs a life id');
+  const npcId = typeof input.npcId === 'string' ? input.npcId.trim() : '';
+  if (!npcId || npcId.length > MAX_RELATIONSHIP_ID) {
+    throw new TypeError('relationship npc id missing or too long');
+  }
+  if (!Number.isFinite(input.score)) throw new TypeError('relationship score must be a number');
+  const score = Math.min(100, Math.max(-100, Math.round(input.score)));
+  if (!Number.isFinite(input.lastAt)) throw new TypeError('relationship needs a timestamp');
+  const notes = stringList(input.notes, 'notes')
+    .map((note) => note.slice(0, MAX_RELATIONSHIP_NOTE))
+    .slice(-MAX_RELATIONSHIP_NOTES);
+  return { lifeId, npcId, score, lastAt: Math.trunc(input.lastAt), notes };
+}
+
 export interface Store {
   /** Run pending migrations; safe to call more than once. */
   migrate(): Promise<void>;
@@ -147,6 +192,10 @@ export interface Store {
   saveGame(row: SaveRow): Promise<void>;
   /** The life's latest save, or null when it has never been saved. */
   loadSave(lifeId: LifeId): Promise<SaveRow | null>;
+  /** Upsert relationship scores for one life (step 8.3). */
+  saveRelationships(rows: readonly RelationshipRow[]): Promise<void>;
+  /** A life's relationships, strongest first, hard-capped by a LIMIT. */
+  loadRelationships(lifeId: LifeId, limit?: number): Promise<RelationshipRow[]>;
   close(): Promise<void>;
 }
 
@@ -254,7 +303,51 @@ export const MIGRATIONS: readonly string[] = [
      at INTEGER NOT NULL,
      data TEXT NOT NULL
    );`,
+  // Migration 5 (step 8.3): one relationship row per (life, person), so an
+  // interaction UPSERTs its score instead of appending history. Notes are
+  // newline-joined: they are short sentences and may contain commas.
+  `CREATE TABLE IF NOT EXISTS relationships (
+     life_id TEXT NOT NULL,
+     npc_id TEXT NOT NULL,
+     score INTEGER NOT NULL,
+     last_at INTEGER NOT NULL,
+     notes TEXT NOT NULL DEFAULT '',
+     PRIMARY KEY (life_id, npc_id)
+   );
+   CREATE INDEX IF NOT EXISTS idx_relationships_life_score
+     ON relationships (life_id, score DESC);`,
 ];
+
+/** Row as the store returns it, before conversion to `RelationshipRow`. */
+export interface RawRelationshipRow {
+  life_id: string;
+  npc_id: string;
+  score: number | bigint;
+  last_at: number | bigint;
+  notes: string | null;
+}
+
+export function fromRawRelationshipRow(row: RawRelationshipRow): RelationshipRow {
+  return {
+    lifeId: row.life_id,
+    npcId: row.npc_id,
+    score: Number(row.score),
+    lastAt: Number(row.last_at),
+    notes: splitLines(row.notes),
+  };
+}
+
+function splitLines(value: string | null): string[] {
+  if (!value) return [];
+  return value
+    .split('\n')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+}
+/** Notes → one column value, the inverse of `splitLines`. */
+export function joinRelationshipNotes(notes: readonly string[]): string {
+  return notes.join('\n');
+}
 
 /** Row as the store returns it, before conversion to `MemoryRow`. */
 export interface RawMemoryRow {
