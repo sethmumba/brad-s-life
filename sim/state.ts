@@ -11,6 +11,7 @@ import type { CarSnapshot } from './traffic.ts';
 import type { PlayerCarView } from './car.ts';
 import type { WalkerSnapshot } from './walker.ts';
 import type { DogState } from './dog.ts';
+import type { CrowdState } from './crowd.ts';
 /** What the character is doing right now, for the renderer (Step 3.6). */
 export interface ActionState {
   kind: ActionKind;
@@ -152,6 +153,8 @@ export interface SimState {
   dialogue?: DialogueState;
   /** Biscuit the dog and what he is up to (Step 8.7). */
   dog?: DogState;
+  /** Crowd numbers per local place, and the bodies drawn near Alex (9.1). */
+  crowd?: CrowdState;
 }
 
 // The character's body comes from the Walker (which walked an A* path) or the
@@ -175,6 +178,7 @@ export function computeState(
   encounters?: readonly EncounterState[],
   dialogue?: DialogueState,
   dog?: DogState,
+  crowd?: CrowdState,
 ): SimState {
   const s = clock.state;
   return {
@@ -208,5 +212,6 @@ export function computeState(
     ...(encounters ? { encounters } : {}),
     ...(dialogue ? { dialogue } : {}),
     ...(dog ? { dog } : {}),
+    ...(crowd ? { crowd } : {}),
   };
 }

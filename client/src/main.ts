@@ -4,6 +4,7 @@ import { createCarFleet } from './cars.ts';
 import { createPlayerCar } from './player-car.ts';
 import { createNpcMeshes } from './npc-meshes.ts';
 import { createDogMesh } from './dog-mesh.ts';
+import { createCrowdMesh } from './crowd-mesh.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
@@ -150,6 +151,11 @@ scene.add(npcMeshes.group);
 const dogMesh = createDogMesh();
 scene.add(dogMesh.group);
 (globalThis as { __dog?: typeof dogMesh }).__dog = dogMesh;
+// Location-level crowd (step 9.1): one instanced mesh for every materialised
+// person, drawn only while Alex is near their place.
+const crowdMesh = createCrowdMesh();
+scene.add(crowdMesh.group);
+(globalThis as { __crowd?: typeof crowdMesh }).__crowd = crowdMesh;
 // Debug handle so the headless check can read the camera; harmless in prod.
 (globalThis as { __cam?: THREE.PerspectiveCamera }).__cam = camera;
 // Same reason, for rendering a one-off frame from a fixed viewpoint.
@@ -324,6 +330,11 @@ const worker = new Worker(new URL('./worker.ts', import.meta.url), {
 });
 // Debug handle, same pattern as __cam: lets the headless check drive the sim.
 (globalThis as { __worker?: Worker }).__worker = worker;
+// A step check can also aim a walk at a point, without faking a pointer event.
+(globalThis as { __graphNearest?: (x: number, z: number) => unknown }).__graphNearest = (
+  x: number,
+  z: number,
+) => map.graph.nearest(x, z);
 // Same reason: a step check can empty the pantry and read it back.
 (globalThis as { __setFoodStock?: (meals: number) => void }).__setFoodStock = (
   meals: number,
@@ -373,6 +384,7 @@ worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   brainInspector.update(event.data);
   if (event.data.npcs) npcMeshes.update(event.data.npcs);
   if (event.data.dog) dogMesh.update(event.data.dog);
+  crowdMesh.update(event.data.crowd?.people ?? []);
 });
 
 // ---- NPC hover labels (step 8.2) ----

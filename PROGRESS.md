@@ -2893,3 +2893,55 @@ can clip a hedge corner. He has no collision with Alex. No dog animation beyond
 the bob (no legs moving).
 
 **Next:** Step 9.1 — location-level crowd simulation.
+
+---
+
+## Step 9.1 — Location-level simulation
+
+**Goal:** far-away people exist only as "N people at place X"; bodies
+materialise when Alex comes near and vanish when he leaves.
+
+**Done:**
+
+- `sim/crowd.ts` — no per-person state at all. Each hub (shop, café, bakery,
+  school, clinic, park, office) holds a count from its opening hours: a school
+  is 30 at 10:00 and empty at 17:00, the shop peaks at noon, the park at 16:00,
+  and the count is zero outside opening hours. Counts are constant inside the
+  hour and sway ±25% per day from a seeded hash, so nobody pops in and out
+  under Alex's eyes.
+- A body's spot is a hash of (place id, index): deterministic, no memory, no
+  pathfinding. `MAX_CROWD_VISIBLE = 64` caps the drawn bodies.
+- Distances: counts within 60 m (`CROWD_NEAR_METRES`), bodies within 45 m
+  (`CROWD_MATERIALISE_METRES`), so people emerge from the fog.
+- `sim/state.ts` — `SimState.crowd?: CrowdState` (`counts[]` with locationId /
+  name / count, `people[]` with locationId, x, z, heading, colour). The worker
+  reuses one scratch object, so the per-tick path allocates nothing.
+- `client/src/worker.ts` — builds the hubs once, fills the crowd from Alex's
+  position in `post()` (before the first tick too).
+- `client/src/crowd-mesh.ts` — one `InstancedMesh` of capsules, six shared
+  instance colours, `mesh.count` set each state so walking away hides everyone.
+  One draw call for the whole crowd; no new materials.
+- `client/src/hud.ts` — a muted line names the local counts: "5 at Corner Café
+  · 2 at Central Park".
+- `scripts/check-crowd.mjs` + `__graphNearest` debug handle — a headless walk
+  to the park and away again.
+- `tests/crowd.test.ts` — 14 tests: hub set, hours, weekend school, hour
+  stability, day sway, materialise/despawn radii, counts-outlive bodies,
+  caps, colour range, determinism, scratch reuse, closed place dropped.
+
+**Verify:**
+
+- `npm test` → 61 files, 570 tests passed.
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean.
+- `npm run sim:headless` → unchanged lived day for Alex.
+- `node scripts/check-crowd.mjs` → PASS: at the park Alex saw 36 bodies drawn;
+  walking back west left 0 park bodies (the 5 remaining belong to the shops
+  near him). Draw calls 32, ~3.2k triangles in the home view.
+- `node scripts/screenshot.mjs` → HUD shows "5 at Corner Café · 2 at Central
+  Park" with Alex at home.
+
+**Known issues:** no collision with crowd bodies — Alex walks through people.
+School children stand outside the school door rather than in a yard (there are
+no interiors). Bodies do not move; a crowd is static while you look at it.
+
+**Next:** Step 9.2.

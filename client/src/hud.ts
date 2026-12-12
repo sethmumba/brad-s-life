@@ -65,6 +65,11 @@ export function createHud(
   const walletLine = document.createElement('div');
   panel.appendChild(walletLine);
 
+  // Busy places nearby, as bare numbers when Alex is too far to see them (9.1).
+  const crowdLine = document.createElement('div');
+  crowdLine.className = 'hud-muted';
+  panel.appendChild(crowdLine);
+
   const bar = document.createElement('div');
   bar.style.marginTop = '8px';
   bar.style.display = 'flex';
@@ -132,6 +137,12 @@ export function createHud(
       state.cash === undefined
         ? ''
         : `¤${Math.round(state.cash)} cash${state.debt ? ` · ¤${Math.round(state.debt)} debt` : ''}`;
+
+    // "in Main Street Supermarket: 7" reads as counts; the bodies are the rest.
+    const busy = state.crowd?.counts.filter((c) => c.count > 0) ?? [];
+    crowdLine.textContent = busy.length
+      ? busy.map((c) => `${c.count} at ${c.name}`).join(' · ')
+      : '';
 
     for (const [speed, btn] of buttons) {
       const active = speed === state.speed;

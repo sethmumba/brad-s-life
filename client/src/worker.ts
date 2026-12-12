@@ -42,6 +42,9 @@ import { RelationshipClient } from './relationship-sync.ts';
 import type { DialogueState, EncounterState, NpcState } from '../../sim/state.ts';
 import { Dog, dogBowlPosition } from '../../sim/dog.ts';
 import type { DogContext } from '../../sim/dog.ts';
+import { createCrowdHubs, crowdStates } from '../../sim/crowd.ts';
+import type { CrowdState } from '../../sim/crowd.ts';
+
 const world0 = createWorld();
 const LIFESIM_START_MINUTES = 7 * 60;
 const clock = new SimClock({ startMinutes: LIFESIM_START_MINUTES });
@@ -49,6 +52,9 @@ const clock = new SimClock({ startMinutes: LIFESIM_START_MINUTES });
 // once; a fresh game leaves them running.
 const npcs = createNpcs(world0, clock.state);
 const npcScratch: NpcState[] = [];
+// Location-level crowd (step 9.1): counts per local place, bodies only near Alex.
+const crowdHubs = createCrowdHubs(world0);
+const crowdScratch: CrowdState = { counts: [], people: [] };
 // Biscuit the dog (step 8.7): a small state machine beside Alex, seeded so his
 // wandering is the same every run. He starts in the front garden by his bowl.
 const DOG_BOWL = dogBowlPosition(world0.home.footprint.door);
@@ -645,6 +651,8 @@ async function speakWith(npcId: string, name: string): Promise<void> {
 }
 
 function post(): void {
+  // Crowd bodies follow Alex: materialise near him, vanish behind him (9.1).
+  crowdStates(crowdHubs, clock.state, body, crowdScratch);
   postMessage(
     computeState(
       clock,
@@ -679,6 +687,7 @@ function post(): void {
       recentEncounters.length > 0 ? recentEncounters : undefined,
       lastDialogue ?? undefined,
       dog.snapshot(),
+      crowdScratch,
     ),
   );
 }
