@@ -8,6 +8,7 @@ import { createCrowdMesh } from './crowd-mesh.ts';
 import { createPedestrianMesh } from './pedestrian-mesh.ts';
 import { createAnimalMesh } from './animal-mesh.ts';
 import { createWeatherMesh } from './weather-mesh.ts';
+import { createNightMesh } from './night-mesh.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
@@ -116,6 +117,13 @@ scene.add(districtMesh.group);
 (globalThis as {
   __district?: { district: typeof world.district; mesh: typeof districtMesh };
 }).__district = { district: world.district, mesh: districtMesh };
+
+// Night life (step 9.6): lit windows at dusk and street lamps along the roads.
+// The windows come from the district's own window boxes, so a new shop lights
+// up without new render code.
+const nightMesh = createNightMesh(world.map, world.district.buildings);
+scene.add(nightMesh.group);
+(globalThis as { __night?: typeof nightMesh }).__night = nightMesh;
 
 // The HemisphereLight is created once and held by reference, so the frame loop
 // never searches the scene or allocates to find it.
@@ -600,6 +608,8 @@ renderer.setAnimationLoop((nowMs) => {
       minute: Math.floor((daySeconds % 3600) / 60),
       second: Math.floor(daySeconds % 60),
     });
+    // Windows light at dusk and shops go dark when they close (step 9.6).
+    nightMesh.update(Math.floor(daySeconds / 3600), Math.floor((daySeconds % 3600) / 60));
   }
 
   // Cars: interpolated from the sim snapshots, drawn as instanced boxes.

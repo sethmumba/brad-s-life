@@ -72,6 +72,12 @@ describe('crowdCountAt', () => {
     expect(crowdCountAt(school, clockAt(17, 1).state)).toBe(0);
   });
 
+  it('keeps the café open as a late bar (step 9.6)', () => {
+    const cafe = hub('cafe_corner');
+    expect(crowdCountAt(cafe, clockAt(22).state)).toBeGreaterThan(0);
+    expect(crowdCountAt(cafe, clockAt(3).state)).toBe(0);
+  });
+
   it('is stable inside the hour, so counts do not flicker each tick', () => {
     const park = hub(world.park.id);
     const a = crowdCountAt(park, clockAt(16, 1, 5).state);

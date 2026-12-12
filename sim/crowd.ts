@@ -141,7 +141,10 @@ function baseCount(place: CrowdPlace, t: number, weekend: boolean): number {
     case 'shop':
       return t < 8 || t >= 21 ? 0 : 3 + 7 * bell(t, 12, 3);
     case 'cafe':
-      return t < 7 || t >= 19 ? 0 : 2 + 6 * bell(t, 8.5, 1.5) + 4 * bell(t, 13, 2);
+      // Café by day, the town's late bar after dark (step 9.6): a small crowd
+      // queues and sits there until around midnight.
+      if (t < 7) return 0;
+      return 2 + 6 * bell(t, 8.5, 1.5) + 4 * bell(t, 13, 2) + 5 * bell(t, 22, 2);
     case 'school':
       return weekend || t < 8.5 || t >= 15.5 ? 0 : 30;
     case 'clinic':

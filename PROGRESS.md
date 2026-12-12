@@ -3176,3 +3176,52 @@ agent's own plans — only the crowd. Crowd bodies and walking pedestrians thin,
 but NPCs, the dog and animals keep their routines.
 
 **Next:** Step 9.6 — night life and details.
+
+## Step 9.6 — Night life and details
+
+**Goal:** streetlights, window lights at dusk, closed shops at night, a bar open
+late — the town must look different at 22:00.
+
+**Done:**
+
+- `sim/night.ts` (new): `nightLevel(clock)` — a 0..1 ramp (dusk 19→21, full dark
+  until 05, dawn 05→07) so lights fade rather than switch. `windowLit(buildingId,
+  type, index, clock)` — deterministic per window; houses light ~55–90 % of
+  windows by night, shops/clinic/school are dark when closed, the café stays lit
+  as the late bar. `streetLights(map)` — lamps every 20 m along both sidewalks
+  of every road, derived from `TownMap`, so a new road gets lights for free.
+- `sim/crowd.ts`: the café became the town's bar — a 22:00 bell in `baseCount`
+  for `cafe`, so it holds a crowd until about midnight.
+- `client/src/night-mesh.ts` (new): two instanced meshes (window glow + lamp
+  posts) and one lamp head mesh, all at most 3 draw calls. `update(hour,
+  minute)` only rebuilds when the game minute changes, so the per-frame cost is a
+  comparison. `litWindows` exposed for the check.
+- `client/src/main.ts`: night mesh built from `world.district.buildings` (windows
+  read from the district's own `WINDOW_COLOUR` boxes) and updated in the frame
+  loop from the sim clock.
+- `tests/night.test.ts` (new, 6 tests): the darkness ramp and its endpoints,
+  day-dark/night-lit windows, a closed shop dark at 22:00 and lit at 19:30, the
+  café lit at midnight, determinism, lamps off the driving lanes.
+- `tests/crowd.test.ts`: one new test — café has a crowd at 22:00 and none at
+  03:00.
+- `scripts/check-night.mjs` (new): headless Chrome check that warps the clock to
+  noon then 22:00 and compares sky, lit windows, café crowd and screenshots.
+
+**Verify:**
+
+- `npm test` → 65 files, 608 tests passed (601 before, +7).
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (pre-existing
+  Three chunk-size note only).
+- `npm run sim:headless` → unchanged lived day for Alex.
+- `APP_URL=http://localhost:5201 node scripts/check-night.mjs` → PASS: sky
+  `7698b1` (noon) → `593431` (22:04), lit windows 0 → 12, café crowd 7 at 22:04,
+  37 draw calls, 7356 tris, screenshots differ.
+
+**Known issues:** window glow is a flat additive box, not a real light, so it
+does not spill onto the ground. Lamps have a lit head but cast no light pool.
+Lights do not respond to weather (a foggy night is just dark). Only the district
+buildings' windows glow; the home, office and shop draw glass with no night
+variant. Closed shops still allow the crowd count to be non-zero only via other
+places; the shop's own hub already goes to zero at night, unchanged.
+
+**Next:** Phase 10 — full world, starting at step 10.1 (farmland).
