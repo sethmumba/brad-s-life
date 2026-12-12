@@ -19,11 +19,11 @@ describe('createDistrict', () => {
   it('builds houses in the west and shops and services in the centre', () => {
     const types = new Set(district.buildings.map((b) => b.type));
     expect(types).toEqual(
-      new Set(['house', 'shop', 'cafe', 'school', 'clinic']),
+      new Set(['house', 'apartment', 'shop', 'cafe', 'school', 'clinic']),
     );
     const residential = district.buildings.filter((b) => b.district === 'residential');
     expect(residential.length).toBeGreaterThanOrEqual(4);
-    expect(district.buildings.length).toBe(9);
+    expect(district.buildings.length).toBe(10);
     // Every building has a name and at least a floor, four walls, a door and a roof.
     for (const b of district.buildings) {
       expect(b.name.length).toBeGreaterThan(0);

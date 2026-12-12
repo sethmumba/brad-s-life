@@ -10,7 +10,7 @@ import type { HomeFootprint, HouseBox } from './home.ts';
 export interface DistrictBuilding {
   id: string;
   name: string;
-  type: 'house' | 'shop' | 'cafe' | 'school' | 'clinic';
+  type: 'house' | 'apartment' | 'shop' | 'cafe' | 'school' | 'clinic';
   district: 'residential' | 'centre';
   footprint: HomeFootprint;
   boxes: HouseBox[];
@@ -282,6 +282,21 @@ const SPECS: BuildingSpec[] = [
     door: 'east',
     wall: 0xe6dcc4,
     roof: 0x8d5b46,
+    glass: true,
+  },
+  // Flats south of the main street, west of the supermarket (step 8.6).
+  {
+    id: 'apartment_block',
+    name: 'Riverside Apartments',
+    type: 'apartment',
+    district: 'residential',
+    minX: -75,
+    maxX: -55,
+    minZ: 11,
+    maxZ: 23,
+    door: 'north',
+    wall: 0xcfd8c4,
+    roof: 0x5f6b72,
     glass: true,
   },
   // Town centre shops on the other side of the cross street.

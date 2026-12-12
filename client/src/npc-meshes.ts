@@ -1,6 +1,8 @@
-// Tier-2 NPCs on screen (instruction.md step 8.2): one differently coloured
-// capsule per named person, plus a name label shown on hover. Visuals are skins
-// over sim data — positions and names come from the worker's SimState.
+// Tier-2 NPCs on screen (instruction.md steps 8.2, 8.6): one capsule per named
+// person, plus a name label shown on hover. Visuals are skins over sim data —
+// positions, names and the roster come from the worker's SimState, so adding a
+// person needs no change here. Capsules are made on first sighting and share a
+// handful of clothing colours, keeping the material count low.
 // Three.js lives only in /client.
 import * as THREE from 'three';
 import type { NpcState } from '../../sim/state.ts';
@@ -14,12 +16,27 @@ const LABEL_CANVAS_W = 384;
 const LABEL_CANVAS_H = 64;
 const LABEL_FONT = '600 24px ui-monospace, Consolas, monospace';
 
-/** A stable colour per NPC id (one material each). */
-const NPCS: ReadonlyArray<{ id: string; name: string; colour: number }> = [
-  { id: 'npc_mother', name: 'Diane Morgan', colour: 0xb0648a },
-  { id: 'npc_friend', name: 'Sam Okafor', colour: 0x4f9a72 },
-  { id: 'npc_boss', name: 'Grace Whitfield', colour: 0x9a7a3c },
-];
+/** A few clothing colours, shared by every capsule (under the material budget). */
+const CLOTHING = [0xb0648a, 0x4f9a72, 0x9a7a3c, 0x5170b0, 0x8a5a4a, 0x5f7f8f];
+const materials = new Map<number, THREE.MeshLambertMaterial>();
+
+/** Stable colour per person, so the same meat sack stays the same tint. */
+function colourFor(npcId: string): number {
+  let hash = 0;
+  for (let i = 0; i < npcId.length; i += 1) hash = (hash * 31 + npcId.charCodeAt(i)) >>> 0;
+  return CLOTHING[hash % CLOTHING.length]!;
+}
+
+interface Tracked {
+  holder: THREE.Group;
+  mesh: THREE.Mesh;
+  label: THREE.Sprite;
+  x: number;
+  z: number;
+  heading: number;
+  /** Set once the body has been seen, so the first paint does not slide. */
+  placed: boolean;
+}
 
 export interface NpcMesh {
   group: THREE.Group;
@@ -82,63 +99,71 @@ function nameLabel(name: string): THREE.Sprite {
 export function createNpcMeshes(): NpcMesh {
   const group = new THREE.Group();
   const geometry = new THREE.CapsuleGeometry(RADIUS, LENGTH, 4, 8);
-  const holders = new Map<string, THREE.Group>();
-  const labels = new Map<string, THREE.Sprite>();
-  const targets = new Map<string, { x: number; z: number; heading: number }>();
+  const byId = new Map<string, Tracked>();
+  const pickableToId = new Map<THREE.Object3D, string>();
   const pickables: THREE.Object3D[] = [];
 
-  for (const spec of NPCS) {
-    const mesh = new THREE.Mesh(
-      geometry,
-      new THREE.MeshLambertMaterial({ color: spec.colour }),
-    );
+  function add(npc: NpcState): Tracked {
+    // One material per clothing colour, created once and shared.
+    const key = colourFor(npc.id);
+    const material =
+      materials.get(key) ?? new THREE.MeshLambertMaterial({ color: key });
+    materials.set(key, material);
+    const mesh = new THREE.Mesh(geometry, material);
     mesh.position.y = CHARACTER_Y;
-    mesh.userData.npcId = spec.id;
+    mesh.userData.npcId = npc.id;
     const holder = new THREE.Group();
     holder.add(mesh);
-    const label = nameLabel(spec.name);
+    const label = nameLabel(npc.name);
     label.position.y = LENGTH + RADIUS * 2 + 0.35;
     holder.add(label);
-    holders.set(spec.id, holder);
-    labels.set(spec.id, label);
     group.add(holder);
+    pickableToId.set(mesh, npc.id);
     pickables.push(mesh);
+    const tracked: Tracked = {
+      holder,
+      mesh,
+      label,
+      x: npc.x,
+      z: npc.z,
+      heading: npc.heading,
+      placed: false,
+    };
+    byId.set(npc.id, tracked);
+    return tracked;
   }
 
   function update(npcs: readonly NpcState[]): void {
     for (const npc of npcs) {
-      const holder = holders.get(npc.id);
-      if (!holder) continue;
-      const target = targets.get(npc.id);
-      if (!target) {
+      const tracked = byId.get(npc.id) ?? add(npc);
+      tracked.x = npc.x;
+      tracked.z = npc.z;
+      tracked.heading = npc.heading;
+      if (!tracked.placed) {
         // First sighting: sit on the body, no slide from the origin.
-        targets.set(npc.id, { x: npc.x, z: npc.z, heading: npc.heading });
-        holder.position.set(npc.x, 0, npc.z);
-        holder.rotation.y = npc.heading;
-        continue;
+        tracked.placed = true;
+        tracked.holder.position.set(npc.x, 0, npc.z);
+        tracked.holder.rotation.y = npc.heading;
       }
-      target.x = npc.x;
-      target.z = npc.z;
-      target.heading = npc.heading;
     }
   }
 
   // Damped follow, so a 6 Hz sim still glides at 60 fps without an allocation.
   function smooth(dt: number): void {
     const k = 1 - Math.exp(-14 * dt);
-    for (const [id, target] of targets) {
-      const holder = holders.get(id);
-      if (!holder) continue;
-      holder.position.x += (target.x - holder.position.x) * k;
-      holder.position.z += (target.z - holder.position.z) * k;
-      let d = ((target.heading - holder.rotation.y + Math.PI) % (2 * Math.PI)) - Math.PI;
+    for (const tracked of byId.values()) {
+      if (!tracked.placed) continue;
+      const holder = tracked.holder;
+      holder.position.x += (tracked.x - holder.position.x) * k;
+      holder.position.z += (tracked.z - holder.position.z) * k;
+      let d = ((tracked.heading - holder.rotation.y + Math.PI) % (2 * Math.PI)) - Math.PI;
       if (d < -Math.PI) d += 2 * Math.PI;
       holder.rotation.y += d * k;
     }
   }
 
   function setHovered(npcId: string | null): void {
-    for (const [id, label] of labels) label.visible = id === npcId;
+    for (const [id, tracked] of byId) tracked.label.visible = id === npcId;
   }
 
   function npcIdFor(object: THREE.Object3D): string | null {
@@ -148,7 +173,7 @@ export function createNpcMeshes(): NpcMesh {
       if (typeof id === 'string') return id;
       node = node.parent;
     }
-    return null;
+    return pickableToId.get(object) ?? null;
   }
 
   return { group, update, smooth, setHovered, pickables: () => pickables, npcIdFor };

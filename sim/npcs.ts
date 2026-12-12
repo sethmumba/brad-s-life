@@ -9,11 +9,13 @@ import { CharacterAgent } from './agent.ts';
 import type { AgentWorld } from './agent.ts';
 import type { ClockState } from './clock.ts';
 import type { Graph } from './graph.ts';
-import { ALWAYS_OPEN, LocationRegistry, dailyHours } from './location.ts';
+import { ALWAYS_OPEN, LocationRegistry, dailyHours, weekdayHours } from './location.ts';
 import type { Location } from './location.ts';
 import { NEED_START } from './needs.ts';
 import type { Needs } from './needs.ts';
 import { OFFICE_ID } from './office.ts';
+import { SHOP_ID } from './shop.ts';
+import { PARK_ID } from './park.ts';
 import type { Schedule } from './schedule.ts';
 import { SmartObjectRegistry } from './smart-objects.ts';
 import type { SmartObject } from './smart-objects.ts';
@@ -34,6 +36,9 @@ export interface NpcDefinition {
 
 /** The café, added as an NPC workplace for Sam (step 8.1). */
 export const CAFE_ID = 'cafe_corner';
+/** Workplaces that only NPCs use (steps 8.6): the clinic and the school. */
+export const CLINIC_ID = 'clinic_town';
+export const SCHOOL_ID = 'school_primary';
 
 /** A home's furniture, placed relative to the flat's centre. */
 const HOME_FURNITURE = [
@@ -53,10 +58,24 @@ interface NpcHomeSpec {
   cz: number;
 }
 
+/**
+ * Homes for the named people (step 8.6: ~12 people). Not everyone gets a
+ * different house: the flat block hosts six households, and two people share
+ * the Nguyens' house, the way a town really looks. Each flat has its own centre
+ * inside the shell, far enough from its neighbours for its furniture to fit.
+ */
 const HOMES: readonly NpcHomeSpec[] = [
   { locationId: 'home_mother', name: "Diane's house", buildingId: 'house_west_1', cx: -67, cz: -15 },
   { locationId: 'home_friend', name: "Sam's flat", buildingId: 'house_cross_1', cx: -15, cz: -29 },
   { locationId: 'home_boss', name: "Grace's house", buildingId: 'house_west_4', cx: -21, cz: -14.5 },
+  { locationId: 'home_neighbour', name: "Linh & Gus's house", buildingId: 'house_west_2', cx: -57, cz: -14.5 },
+  { locationId: 'home_shopkeeper', name: "Tom's house", buildingId: 'house_west_3', cx: -31, cz: -15 },
+  { locationId: 'home_sister', name: "Emma's flat", buildingId: 'apartment_block', cx: -72, cz: 14.2 },
+  { locationId: 'home_rival', name: "Victor's flat", buildingId: 'apartment_block', cx: -65, cz: 14.2 },
+  { locationId: 'home_walker', name: "Priya's flat", buildingId: 'apartment_block', cx: -58, cz: 14.2 },
+  { locationId: 'home_doctor', name: "Dr Osei's flat", buildingId: 'apartment_block', cx: -72, cz: 20.2 },
+  { locationId: 'home_teacher', name: "Nadia's flat", buildingId: 'apartment_block', cx: -65, cz: 20.2 },
+  { locationId: 'home_farmer', name: "Hollis's flat", buildingId: 'apartment_block', cx: -58, cz: 20.2 },
 ];
 
 const NIGHT: Schedule['blocks'][number] = {
@@ -67,6 +86,29 @@ const NIGHT: Schedule['blocks'][number] = {
   bonus: 0.6,
 };
 
+/** A nine-to-five weekday routine, shared by the people with a job. */
+function workSchedule(workStartHour: number, workEndHour: number): Schedule {
+  return {
+    blocks: [
+      { ...NIGHT },
+      { startHour: 7, endHour: 9, label: 'wake', prefer: ['shower', 'eat'], bonus: 0.3 },
+      { startHour: workStartHour, endHour: workEndHour, label: 'work', prefer: ['work'], bonus: 0.5 },
+      { startHour: 12, endHour: 13, label: 'lunch', prefer: ['eat'], bonus: 0.2 },
+      { startHour: workEndHour, endHour: 23, label: 'evening', prefer: ['relax', 'eat'], bonus: 0.3 },
+    ],
+  };
+}
+
+/** A retired or stay-at-home day: slow mornings, lunch, an evening in. */
+const HOME_SCHEDULE: Schedule = {
+  blocks: [
+    { ...NIGHT, startHour: 22, endHour: 30 },
+    { startHour: 7, endHour: 10, label: 'wake', prefer: ['shower', 'eat'], bonus: 0.3 },
+    { startHour: 12, endHour: 14, label: 'lunch', prefer: ['eat'], bonus: 0.2 },
+    { startHour: 15, endHour: 22, label: 'evening', prefer: ['relax'], bonus: 0.3 },
+  ],
+};
+
 export const NPC_DEFINITIONS: readonly NpcDefinition[] = [
   {
     id: 'npc_mother',
@@ -75,14 +117,7 @@ export const NPC_DEFINITIONS: readonly NpcDefinition[] = [
     job: 'retired teacher, lives across town',
     personality: 'warm, fusses over Alex, keeps a tidy house',
     homeLocationId: 'home_mother',
-    schedule: {
-      blocks: [
-        { ...NIGHT, startHour: 22, endHour: 30 },
-        { startHour: 7, endHour: 10, label: 'wake', prefer: ['shower', 'eat'], bonus: 0.3 },
-        { startHour: 12, endHour: 14, label: 'lunch', prefer: ['eat'], bonus: 0.2 },
-        { startHour: 15, endHour: 22, label: 'evening', prefer: ['relax'], bonus: 0.3 },
-      ],
-    },
+    schedule: HOME_SCHEDULE,
   },
   {
     id: 'npc_friend',
@@ -92,15 +127,7 @@ export const NPC_DEFINITIONS: readonly NpcDefinition[] = [
     personality: 'easygoing, quick with a joke, always tired after the lunch rush',
     homeLocationId: 'home_friend',
     workLocationId: CAFE_ID,
-    schedule: {
-      blocks: [
-        { ...NIGHT },
-        { startHour: 7, endHour: 9, label: 'breakfast', prefer: ['eat'], bonus: 0.3 },
-        { startHour: 8, endHour: 16, label: 'work', prefer: ['work'], bonus: 0.5 },
-        { startHour: 12, endHour: 13, label: 'lunch', prefer: ['eat'], bonus: 0.2 },
-        { startHour: 16, endHour: 23, label: 'evening', prefer: ['relax'], bonus: 0.3 },
-      ],
-    },
+    schedule: workSchedule(8, 16),
   },
   {
     id: 'npc_boss',
@@ -110,15 +137,95 @@ export const NPC_DEFINITIONS: readonly NpcDefinition[] = [
     personality: 'brisk but fair, expects people to be on time',
     homeLocationId: 'home_boss',
     workLocationId: OFFICE_ID,
-    schedule: {
-      blocks: [
-        { ...NIGHT },
-        { startHour: 7, endHour: 9, label: 'wake', prefer: ['shower', 'eat'], bonus: 0.3 },
-        { startHour: 9, endHour: 17, label: 'work', prefer: ['work'], bonus: 0.5 },
-        { startHour: 12, endHour: 13, label: 'lunch', prefer: ['eat'], bonus: 0.2 },
-        { startHour: 17, endHour: 23, label: 'evening', prefer: ['relax', 'eat'], bonus: 0.3 },
-      ],
-    },
+    schedule: workSchedule(9, 17),
+  },
+  {
+    id: 'npc_sister',
+    name: 'Emma Morgan',
+    age: 22,
+    job: 'university student and barista, Mon–Fri 10:00–18:00',
+    personality: 'sharp, restless, teases Alex but shows up when it counts',
+    homeLocationId: 'home_sister',
+    workLocationId: CAFE_ID,
+    schedule: workSchedule(10, 18),
+  },
+  {
+    id: 'npc_rival',
+    name: 'Victor Hale',
+    age: 34,
+    job: 'sales rep at Brightwater Logistics, Mon–Fri 09:00–17:00',
+    personality: 'smooth, competitive, polite with a knife behind the smile',
+    homeLocationId: 'home_rival',
+    workLocationId: OFFICE_ID,
+    schedule: workSchedule(9, 17),
+  },
+  {
+    id: 'npc_neighbour',
+    name: 'Linh Nguyen',
+    age: 39,
+    job: 'nurse at Brightwater Clinic, shifts vary',
+    personality: 'calm, direct, always carrying a tote bag of something',
+    homeLocationId: 'home_neighbour',
+    workLocationId: CLINIC_ID,
+    schedule: workSchedule(8, 16),
+  },
+  {
+    id: 'npc_walker',
+    name: 'Priya Raman',
+    age: 31,
+    job: 'freelance designer, walks other people’s dogs',
+    personality: 'chatty, observant, knows every dog in the neighbourhood',
+    homeLocationId: 'home_walker',
+    schedule: HOME_SCHEDULE,
+  },
+  {
+    id: 'npc_shopkeeper',
+    name: 'Tom Barlow',
+    age: 57,
+    job: 'shopkeeper at Main Street Supermarket, Mon–Fri 08:00–20:00',
+    personality: 'gruff, fair, remembers what you bought last week',
+    homeLocationId: 'home_shopkeeper',
+    workLocationId: SHOP_ID,
+    schedule: workSchedule(8, 20),
+  },
+  {
+    id: 'npc_doctor',
+    name: 'Dr Kofi Osei',
+    age: 44,
+    job: 'doctor at Brightwater Clinic, Mon–Fri 09:00–17:00',
+    personality: 'patient, dry humour, asks one more question than you expect',
+    homeLocationId: 'home_doctor',
+    workLocationId: CLINIC_ID,
+    schedule: workSchedule(9, 17),
+  },
+  {
+    id: 'npc_farmer',
+    name: 'Maggie Hollis',
+    age: 52,
+    job: 'farmer at the market gardens, up before dawn',
+    personality: 'plain-spoken, generous, smells of soil and coffee',
+    homeLocationId: 'home_farmer',
+    workLocationId: PARK_ID,
+    schedule: workSchedule(6, 14),
+  },
+  {
+    id: 'npc_teacher',
+    name: 'Nadia Reid',
+    age: 35,
+    job: 'teacher at Brightwater Primary, Mon–Fri 08:00–15:00',
+    personality: 'bright, firm, always covered in glitter',
+    homeLocationId: 'home_teacher',
+    workLocationId: SCHOOL_ID,
+    schedule: workSchedule(8, 15),
+  },
+  {
+    id: 'npc_mailman',
+    name: 'Gus Peralta',
+    age: 49,
+    job: 'retired postman, walks his old round for the exercise',
+    personality: 'chatty, unbothered, waves at everyone on his route',
+    homeLocationId: 'home_neighbour',
+    schedule: HOME_SCHEDULE,
   },
 ];
 
@@ -178,6 +285,107 @@ function cafeCounter(): SmartObject {
     useTime: 120,
     effects: { stress: 5 },
     capacity: 1,
+  };
+}
+
+/**
+ * A workplace only NPCs use (step 8.6): the clinic and the school have no
+ * interiors, so each gets one small "work here" object just inside the door.
+ * Sim data only — the building shell comes from the district (world.md §11).
+ */
+interface NpcWorkplace {
+  id: string;
+  name: string;
+  type: string;
+  buildingId: string;
+  objectId: string;
+  offers: readonly string[];
+}
+
+const NPC_WORKPLACES: readonly NpcWorkplace[] = [
+  {
+    id: CLINIC_ID,
+    name: 'Brightwater Clinic',
+    type: 'clinic',
+    buildingId: 'clinic_town',
+    objectId: 'desk_clinic',
+    offers: ['work'],
+  },
+  {
+    id: SCHOOL_ID,
+    name: 'Brightwater Primary School',
+    type: 'school',
+    buildingId: 'school_primary',
+    objectId: 'desk_school',
+    offers: ['work', 'study'],
+  },
+];
+
+function npcWorkplaceLocation(
+  spec: NpcWorkplace,
+  door: { x: number; z: number },
+  graph: Graph,
+): { location: Location; object: SmartObject } {
+  const node = graph.nearest(door.x, door.z);
+  // One step inside the door, so the worker is not standing in the doorway.
+  const position = { x: door.x, z: door.z + 1.5 };
+  const object: SmartObject = {
+    id: spec.objectId,
+    type: 'desk',
+    location: spec.id,
+    position,
+    offers: spec.offers as SmartObjectOffers,
+    useTime: 120,
+    effects: { stress: 3 },
+    capacity: 4,
+  };
+  return {
+    object,
+    location: {
+      id: spec.id,
+      name: spec.name,
+      type: spec.type,
+      openingHours: weekdayHours([7 * 60, 19 * 60]),
+      roles: [],
+      entrances: [{ id: 'front_door', x: door.x, z: door.z, nodeId: node ? node.id : '' }],
+      smartObjectIds: [spec.objectId],
+    },
+  };
+}
+
+/**
+ * The shop till, which is Tom's work object (step 8.6). The real till offers
+ * `buy` only, because it is Alex's shopping target; the shopkeeper needs a
+ * `work` object behind it.
+ */
+function shopCounter(): SmartObject {
+  return {
+    id: 'counter_shop_npc',
+    type: 'counter',
+    location: SHOP_ID,
+    position: { x: -21.6, z: 12.2 },
+    offers: ['work'],
+    useTime: 120,
+    effects: { stress: 3 },
+    capacity: 1,
+  };
+}
+
+/**
+ * Maggie's market stall (step 8.6): the farmer's work object in the park. The
+ * park has no farm, so the market garden she runs is a stall beside the east
+ * bench — where Alex sits on a weekend, so the two actually cross paths.
+ */
+function marketStall(): SmartObject {
+  return {
+    id: 'stall_park',
+    type: 'market_stall',
+    location: PARK_ID,
+    position: { x: 28, z: 14.5 },
+    offers: ['work'],
+    useTime: 120,
+    effects: { stress: 2 },
+    capacity: 2,
   };
 }
 
@@ -247,8 +455,9 @@ export function npcStates(npcs: readonly Npc[], out: NpcState[]): NpcState[] {
 }
 
 /**
- * Build the three Tier-2 people beside the main character. Their furniture and
- * workplace live in their own registries, so nothing here changes Alex's world.
+ * Build the Tier-2 people beside the main character (step 8.6: ~12 people).
+ * Their furniture and workplace live in their own registries, so nothing here
+ * changes Alex's world.
  */
 export function createNpcs(world: WorldData, clock: ClockState): Npc[] {
   const door = (buildingId: string): { x: number; z: number } => {
@@ -260,6 +469,14 @@ export function createNpcs(world: WorldData, clock: ClockState): Npc[] {
   const locations = new LocationRegistry();
   for (const location of world.locations.all()) locations.add(location);
   locations.add(cafeLocation(world.graph, door(CAFE_ID)));
+
+  // NPC-only workplaces (step 8.6): one work object each, no interior.
+  const workplaceObjects = new Map<string, SmartObject>();
+  for (const spec of NPC_WORKPLACES) {
+    const { location, object } = npcWorkplaceLocation(spec, door(spec.buildingId), world.graph);
+    locations.add(location);
+    workplaceObjects.set(spec.id, object);
+  }
 
   const homeObjectsById = new Map<string, SmartObject[]>();
   for (const spec of HOMES) {
@@ -278,6 +495,12 @@ export function createNpcs(world: WorldData, clock: ClockState): Npc[] {
       const desk = world.registry.get('desk_office');
       if (desk) registry.add(desk);
     }
+    if (definition.workLocationId === SHOP_ID) registry.add(shopCounter());
+    if (definition.workLocationId === PARK_ID) registry.add(marketStall());
+    const workplace = definition.workLocationId
+      ? workplaceObjects.get(definition.workLocationId)
+      : undefined;
+    if (workplace) registry.add(workplace);
 
     // A home door is the front entrance of the flat they live in.
     const home = locations.require(definition.homeLocationId);

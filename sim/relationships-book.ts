@@ -16,6 +16,16 @@ export const STARTING_RELATIONSHIPS: Readonly<Record<string, number>> = {
   npc_mother: 60,
   npc_friend: 45,
   npc_boss: 10,
+  // Step 8.6: the rest of the social circle.
+  npc_sister: 55,
+  npc_rival: -20,
+  npc_neighbour: 5,
+  npc_walker: 0,
+  npc_shopkeeper: 5,
+  npc_doctor: 0,
+  npc_farmer: 0,
+  npc_teacher: 0,
+  npc_mailman: 0,
 };
 
 export class RelationshipBook {

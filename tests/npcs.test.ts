@@ -29,11 +29,28 @@ function runDay(startDayOfYear = 1) {
 }
 
 describe('Tier-2 NPCs', () => {
-  it('has three distinct named people with a home each', () => {
-    expect(NPC_DEFINITIONS).toHaveLength(3);
-    expect(new Set(NPC_DEFINITIONS.map((d) => d.homeLocationId)).size).toBe(3);
+  it('has twelve distinct named people, each with a home in town', () => {
+    expect(NPC_DEFINITIONS).toHaveLength(12);
+    expect(new Set(NPC_DEFINITIONS.map((d) => d.id)).size).toBe(12);
+    for (const definition of NPC_DEFINITIONS) {
+      expect(definition.homeLocationId).not.toBe('home_alex');
+      expect(definition.homeLocationId.startsWith('home_')).toBe(true);
+    }
     expect(NPC_DEFINITIONS.map((d) => d.name)).toEqual(
-      expect.arrayContaining(['Diane Morgan', 'Sam Okafor', 'Grace Whitfield']),
+      expect.arrayContaining([
+        'Diane Morgan',
+        'Sam Okafor',
+        'Grace Whitfield',
+        'Emma Morgan',
+        'Victor Hale',
+        'Linh Nguyen',
+        'Priya Raman',
+        'Tom Barlow',
+        'Dr Kofi Osei',
+        'Maggie Hollis',
+        'Nadia Reid',
+        'Gus Peralta',
+      ]),
     );
   });
 
@@ -49,19 +66,16 @@ describe('Tier-2 NPCs', () => {
     expect(world.registry.byOffer('work').map((o) => o.id)).toEqual(['desk_office']);
   });
 
-  it('starts each NPC at their own front door with real needs', () => {
+  it('starts each NPC at a district door with real needs', () => {
     const world = createWorld();
     const npcs = createNpcs(world, new SimClock().state);
     const doors = world.district.buildings.map((b) => `${b.footprint.door.x},${b.footprint.door.z}`);
-    const starts = new Set<string>();
     for (const npc of npcs) {
-      const at = `${npc.position.x},${npc.position.z}`;
-      expect(doors).toContain(at);
-      starts.add(at);
+      // Several people share a building, so many share a door too.
+      expect(doors).toContain(`${npc.position.x},${npc.position.z}`);
       expect(npc.agent.needs.hunger).toBeGreaterThan(0);
       expect(npc.agent.needs.hunger).toBeLessThanOrEqual(100);
     }
-    expect(starts.size).toBe(3); // every NPC starts somewhere different
   });
 
   it('each NPC lives a full headless day of their own actions', () => {
@@ -92,6 +106,25 @@ describe('Tier-2 NPCs', () => {
     expect(CAFE_ID).toBe('cafe_corner');
   });
 
+  it('every working person clocks in at their own workplace, not at home', () => {
+    const { npcs } = runDay();
+    const expected: Record<string, string> = {
+      npc_friend: 'counter_cafe',
+      npc_sister: 'counter_cafe',
+      npc_boss: 'desk_office',
+      npc_rival: 'desk_office',
+      npc_neighbour: 'desk_clinic',
+      npc_doctor: 'desk_clinic',
+      npc_shopkeeper: 'counter_shop_npc',
+      npc_farmer: 'stall_park',
+      npc_teacher: 'desk_school',
+    };
+    for (const [id, target] of Object.entries(expected)) {
+      const npc = npcs.find((n) => n.definition.id === id)!;
+      expect(npc.history.some((h) => h.kind === 'work' && h.targetId === target)).toBe(true);
+    }
+  });
+
   it('every NPC goes home to their own house, not Alex\'s', () => {
     const { npcs } = runDay();
     for (const npc of npcs) {
@@ -112,9 +145,9 @@ describe('Tier-2 NPCs', () => {
     const { world, npcs } = runDay();
     const clock = new SimClock({ startMinutes: 7 * 60 });
     const states = npcStates(npcs, []);
-    expect(states).toHaveLength(3);
+    expect(states).toHaveLength(NPC_DEFINITIONS.length);
     expect(states.map((s) => s.id).sort()).toEqual(
-      ['npc_boss', 'npc_friend', 'npc_mother'],
+      NPC_DEFINITIONS.map((d) => d.id).sort(),
     );
     for (const s of states) {
       expect(s.name.length).toBeGreaterThan(0);
@@ -127,7 +160,7 @@ describe('Tier-2 NPCs', () => {
     const out = computeState(clock, 0, body, null, undefined, undefined, undefined,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined,
       states);
-    expect(out.npcs).toHaveLength(3);
+    expect(out.npcs).toHaveLength(NPC_DEFINITIONS.length);
   });
 
   it('an NPC body keeps its last heading after a walk ends', () => {

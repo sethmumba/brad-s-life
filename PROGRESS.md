@@ -2789,3 +2789,60 @@ guard). The LLM prompt has no explicit "keep it consistent with past
 conversations" instruction beyond the recalled memories (max 3).
 
 **Next:** Step 8.6 — more NPCs.
+
+---
+
+## Step 8.6 — More NPCs
+
+**Goal:** grow the named cast to the ~12 people in `world.md` §5, keeping the
+social circle recognisable and the frame cheap.
+
+**Done:**
+
+- `sim/npcs.ts` — `NPC_DEFINITIONS` is now 12 people: Diane Morgan (mother),
+  Sam Okafor (friend, café), Grace Whitfield (boss, office), Emma Morgan
+  (sister, café), Victor Hale (rival, office), Linh Nguyen (nurse, clinic),
+  Priya Raman (dog-walker, no fixed job), Tom Barlow (shopkeeper,
+  supermarket), Dr Kofi Osei (doctor, clinic), Maggie Hollis (farmer, park
+  market stall), Nadia Reid (teacher, school), Gus Peralta (retired postman,
+  no fixed job). Each has age, job, personality line and a routine from one of
+  two shared schedules (`workSchedule(start, end)` or `HOME_SCHEDULE`).
+- Homes: 11 locations. Six flats share `apartment_block` (new building in
+  `sim/district.ts`, Riverside Apartments, −75..−55 × 11..23), Linh and Gus
+  share the Nguyens' house, and the rest reuse the existing district houses.
+- Workplaces: `CLINIC_ID` and `SCHOOL_ID` added as NPC-only locations, each one
+  `work` object just inside its door (`desk_clinic`, `desk_school`). Sam and
+  Emma share the café counter; Tom works a `counter_shop_npc` behind the shop
+  till (the real till offers `buy`, not `work`); Maggie works `stall_park` in
+  the park; the two office staff use Alex's `desk_office` — capacity 1, so
+  they take turns, which is fine at this level of detail.
+- `sim/relationships-book.ts` — starter scores for all 12 (sister 55, rival
+  −20, neighbours/shopkeeper 5, the rest 0).
+- `client/src/npc-meshes.ts` — capsules no longer come from a hard-coded list:
+  they are made on first sighting from `SimState.npcs`, with a stable colour
+  per id from six shared clothing materials. 12 capsules, 12 pickables.
+- `tests/npcs.test.ts` — 12 distinct ids and names; shared doors allowed;
+  every working person clocks in at their own object; `npcStates` length
+  follows `NPC_DEFINITIONS`.
+- `tests/district.test.ts` — 10 buildings, `apartment` added to the type set.
+
+**Verify:**
+
+- `npm test` → 59 files, 546 tests passed.
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (only the
+  pre-existing Three chunk-size note).
+- `npm run sim:headless` → unchanged lived day for Alex.
+- `node scripts/check-npcs.mjs` → 12 bodies with real names and positions, 12
+  capsules, 26–29 draw calls, ~3.3k triangles, hover labels work. The
+  `--disable-gpu` headless Chrome reports 41 fps, so treat live fps as
+  unmeasured here; the NPC batch adds 12 capsules and no new material beyond
+  six shared cloth colours.
+
+**Known issues:** with the 3 m encounter radius (unchanged from 8.4) Alex
+naturally meets only Grace, Tom and Victor; the others live across town and
+their days barely overlap. Widening to 10 m met six people in a week, but that
+changes 8.4's tuning, so it is left for the crowd/materialisation step.
+Two office workers share one capacity-1 desk, so one of them waits. No
+interiors for the clinic or school — one work object just inside the door.
+
+**Next:** Step 8.7 — Biscuit the dog.
