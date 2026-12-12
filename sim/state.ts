@@ -87,6 +87,18 @@ export interface EncounterState {
   place?: string;
 }
 
+/** One conversation with a named person (step 8.5), for the bubble and the log. */
+export interface DialogueState {
+  /** Monotonic per session, so a feed only draws a conversation once. */
+  seq: number;
+  npcId: string;
+  name: string;
+  /** HH:MM it happened. */
+  at: string;
+  source: 'llm' | 'fallback';
+  lines: readonly { who: 'alex' | 'them'; text: string }[];
+}
+
 /** One Tier-2 person's body, for the renderer (step 8.2). */
 export interface NpcState {
   id: string;
@@ -136,6 +148,8 @@ export interface SimState {
   npcs?: readonly NpcState[];
   /** Meetings with named people so far this session, newest last (Step 8.4). */
   encounters?: readonly EncounterState[];
+  /** The latest conversation, shown as a bubble (Step 8.5). */
+  dialogue?: DialogueState;
 }
 
 // The character's body comes from the Walker (which walked an A* path) or the
@@ -157,6 +171,7 @@ export function computeState(
   reflection?: ReflectionState,
   npcs?: readonly NpcState[],
   encounters?: readonly EncounterState[],
+  dialogue?: DialogueState,
 ): SimState {
   const s = clock.state;
   return {
@@ -188,5 +203,6 @@ export function computeState(
     ...(reflection ? { reflection } : {}),
     ...(npcs ? { npcs } : {}),
     ...(encounters ? { encounters } : {}),
+    ...(dialogue ? { dialogue } : {}),
   };
 }

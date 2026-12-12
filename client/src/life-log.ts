@@ -3,7 +3,8 @@
 // posts in SimState and appends only the entries it has not seen yet. Keeps the
 // last 8 lines so the panel stays a glance, not a wall.
 import type { ActionRecord } from '../../sim/agent.ts';
-import type { EncounterState, SimState } from '../../sim/state.ts';
+import { describeDialogue } from './dialogue-bubble.ts';
+import type { DialogueState, EncounterState, SimState } from '../../sim/state.ts';
 import { hudPanel } from './hud-root.ts';
 
 const NAME = 'Alex';
@@ -68,6 +69,7 @@ export function createLifeLog(host: HTMLElement): { update(state: SimState): voi
 
   let seen = 0;
   let seenEncounter = 0;
+  let seenDialogue = 0;
 
   function update(state: SimState): void {
     const history = state.history;
@@ -86,6 +88,12 @@ export function createLifeLog(host: HTMLElement): { update(state: SimState): voi
         seenEncounter = encounter.seq;
         panel.appendChild(lineFor(encounter.at, `${NAME} ${describeEncounter(encounter)}`));
       }
+    }
+    // The conversation itself (step 8.5) rides the same feed as an extra line.
+    const dialogue: DialogueState | undefined = state.dialogue;
+    if (dialogue && dialogue.seq !== seenDialogue) {
+      seenDialogue = dialogue.seq;
+      panel.appendChild(lineFor(dialogue.at, `${NAME} ${describeDialogue(dialogue)}`));
     }
     // Keep only the newest MAX_LINES; the title is the first child.
     while (panel.childElementCount > MAX_LINES + 1) {

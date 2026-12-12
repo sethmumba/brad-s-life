@@ -13,6 +13,7 @@ import { CROSSING_WIDTH } from '../../sim/map.ts';
 import { createHudRoot } from './hud-root.ts';
 import { createHud } from './hud.ts';
 import { createLifeLog } from './life-log.ts';
+import { createDialogueBubble } from './dialogue-bubble.ts';
 import { createNeedsPanel } from './needs-panel.ts';
 import { createStatsOverlay } from './stats.ts';
 import { createCostLogPanel } from './cost-log-panel.ts';
@@ -328,6 +329,8 @@ const hudRoot = createHudRoot();
 const hud = createHud(worker, hudRoot['top-right']);
 const needsPanel = createNeedsPanel(hudRoot['top-left']);
 const lifeLog = createLifeLog(hudRoot['bottom-right']);
+// Conversation bubble (step 8.5) sits above the life log, bottom-right.
+const dialogueBubble = createDialogueBubble(hudRoot['bottom-right']);
 const stats = createStatsOverlay(renderer, hudRoot['top-left']);
 const brainInspector = createBrainInspector(stats.debug);
 createHint(hudRoot['bottom-left']);
@@ -361,6 +364,7 @@ worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   hud.update(event.data);
   needsPanel.update(event.data);
   lifeLog.update(event.data);
+  dialogueBubble.update(event.data);
   brainInspector.update(event.data);
   if (event.data.npcs) npcMeshes.update(event.data.npcs);
 });

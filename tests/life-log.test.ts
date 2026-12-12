@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { describeEncounter, describeRecord } from '../client/src/life-log.ts';
+import { describeDialogue } from '../client/src/dialogue-bubble.ts';
 import { computeState } from '../sim/state.ts';
 import { SimClock } from '../sim/clock.ts';
 import { NEED_START } from '../sim/needs.ts';
@@ -40,6 +41,22 @@ describe('life log lines', () => {
         place: 'Brightwater Logistics',
       }),
     ).toBe('bumps into Grace Whitfield at the Brightwater Logistics');
+  });
+
+  it('reads a conversation with its first line', () => {
+    expect(
+      describeDialogue({
+        seq: 1,
+        npcId: 'npc_friend',
+        name: 'Sam Okafor',
+        at: '13:05',
+        source: 'llm',
+        lines: [
+          { who: 'alex', text: 'Sam! You off the lunch rush yet?' },
+          { who: 'them', text: 'Barely.' },
+        ],
+      }),
+    ).toBe('talks with Sam Okafor · Alex: “Sam! You off the lunch rush yet?”');
   });
 });
 

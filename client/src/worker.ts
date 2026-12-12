@@ -4,6 +4,7 @@
 import { CharacterAgent } from '../../sim/agent.ts';
 import type { AgentWorld } from '../../sim/agent.ts';
 import { SimClock, GAME_SECONDS_PER_TICK, type Speed } from '../../sim/clock.ts';
+import { createRng } from '../../sim/rng.ts';
 import type { ActionRequest } from '../../sim/actions.ts';
 import { NEED_START } from '../../sim/needs.ts';
 import { createCrossingGate } from '../../sim/signals.ts';
@@ -35,8 +36,10 @@ import { createNpcs, npcStates, NPC_DEFINITIONS } from '../../sim/npcs.ts';
 import { RelationshipBook } from '../../sim/relationships-book.ts';
 import { EncounterWatcher, canGreet } from '../../sim/encounters.ts';
 import type { EncounterPerson } from '../../sim/encounters.ts';
+import { cannedDialogue, runDialogue } from '../../mind/dialogue.ts';
+import type { DialogueOutcome, DialoguePerson } from '../../mind/dialogue.ts';
 import { RelationshipClient } from './relationship-sync.ts';
-import type { EncounterState, NpcState } from '../../sim/state.ts';
+import type { DialogueState, EncounterState, NpcState } from '../../sim/state.ts';
 const world0 = createWorld();
 const LIFESIM_START_MINUTES = 7 * 60;
 const clock = new SimClock({ startMinutes: LIFESIM_START_MINUTES });
@@ -99,6 +102,14 @@ const encounterPeople: EncounterPerson[] = [];
 const recentEncounters: EncounterState[] = [];
 /** Only the newest meetings ride along in SimState; the log is a glance. */
 const MAX_RECENT_ENCOUNTERS = 20;
+// The last conversation (step 8.5), drawn as a bubble over the pair. Dialogue
+// is an extra: the LLM writes it if it can, canned lines close the gap.
+let lastDialogue: DialogueState | null = null;
+let dialogueSeq = 0;
+let talking = false;
+const dialogueRng = createRng(0xd1a106);
+/** How long a conversation stays on screen, in real milliseconds. */
+const DIALOGUE_VISIBLE_MS = 12000;
 let lastTime = performance.now();
 let tick = 0;
 
@@ -523,7 +534,94 @@ function observeEncounters(): void {
       ...(place ? { place: place.name } : {}),
     });
     if (recentEncounters.length > MAX_RECENT_ENCOUNTERS) recentEncounters.shift();
+    // Step 8.5: every meeting gets words. The call never blocks the tick.
+    void speakWith(event.npcId, event.name);
   }
+}
+
+/**
+ * One conversation with the person Alex just met (step 8.5). The LLM writes 2–6
+ * lines from their personality and the live relationship; a failure, a slow
+ * answer or the missing password quietly uses canned lines. The lines are kept
+ * as memories, so later prompts can recall what was said.
+ */
+async function speakWith(npcId: string, name: string): Promise<void> {
+  if (talking) return;
+  const npc = npcs.find((person) => person.definition.id === npcId);
+  if (!npc) return;
+  const relationship = relationships.get(npcId);
+  const pos = agent.position;
+  const place = placeAt(VIEW, pos.x, pos.z);
+  const person: DialoguePerson = {
+    id: npcId,
+    name,
+    age: npc.definition.age,
+    job: npc.definition.job,
+    personality: npc.definition.personality,
+    relationshipScore: relationship.score,
+    notes: relationship.notes.slice(-3),
+  };
+  const input = {
+    clock: { weekday: clock.state.weekday, hour: clock.state.hour, minute: clock.state.minute },
+    person,
+    ...(place ? { place: place.name } : {}),
+  };
+  let outcome: DialogueOutcome;
+  if (!hasPassword) {
+    // The LLM cannot be asked without the password; the canned lines still talk.
+    outcome = { lines: cannedDialogue(person, dialogueRng), source: 'fallback' };
+  } else {
+    talking = true;
+    try {
+      // One conversation spends one call from the same per-game-hour budget.
+      if (!triggerMind.budget.tryConsume(clock.totalSecondsElapsed)) {
+        outcome = { lines: cannedDialogue(person, dialogueRng), source: 'fallback' };
+      } else {
+        triggerMind.stats.calls += 1;
+        outcome = await runDialogue(mind, input, { rng: dialogueRng });
+      }
+    } catch {
+      outcome = { lines: cannedDialogue(person, dialogueRng), source: 'fallback' };
+    } finally {
+      talking = false;
+    }
+  }
+
+  dialogueSeq += 1;
+  lastDialogue = {
+    seq: dialogueSeq,
+    npcId,
+    name,
+    at: clock.formatTime(),
+    source: outcome.source,
+    lines: outcome.lines,
+  };
+  // What was said becomes a memory (step 8.5): the exchange, then forget.
+  const said = outcome.lines.map((line) => line.text).join(' ');
+  memorySync.add({
+    at: clock.totalSecondsElapsed * 1000,
+    text: `Talked with ${name}${place ? ` at ${place.name}` : ''}: ${said}`.slice(0, 400),
+    importance: 3,
+    type: 'conversation',
+    people: [npcId],
+    places: place ? [place.id] : [],
+  });
+  if (outcome.prompt !== undefined) {
+    brainExchange = {
+      prompt: outcome.prompt,
+      response: outcome.rawReply ?? '',
+      trigger: `dialogue: ${name}`,
+    };
+  }
+  post();
+  // Clear the bubble after a while so it does not stay forever. Guarded by seq
+  // so a newer conversation is never blanked by an older timer.
+  const seq = dialogueSeq;
+  setTimeout(() => {
+    if (dialogueSeq !== seq) return;
+    lastDialogue = null;
+    post();
+  }, DIALOGUE_VISIBLE_MS);
 }
 
 function post(): void {
@@ -559,6 +657,7 @@ function post(): void {
       reflectionState ?? undefined,
       npcStates(npcs, npcScratch),
       recentEncounters.length > 0 ? recentEncounters : undefined,
+      lastDialogue ?? undefined,
     ),
   );
 }

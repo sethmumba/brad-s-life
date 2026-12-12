@@ -2736,3 +2736,56 @@ late, still inside the same day. Cooldown is in-memory only (not in saves):
 reloading lets Alex greet everyone once more.
 
 **Next:** Step 8.5 — LLM dialogue.
+
+---
+
+## Step 8.5 — LLM dialogue
+
+**Goal:** a meeting with a named person becomes a short conversation written
+from that person's personality and Alex's real relationship, shown in a bubble
+and the life log, and remembered.
+
+**Done:**
+
+- `mind/dialogue.ts` (new) — `buildDialoguePrompt` (personality, age/job,
+  relationship band + score + newest note, place, up to 3 recalled memories),
+  `parseDialogue` (2–6 lines, `who` must be `alex`/`them`, ≤160 chars a line,
+  fences tolerated, one whole-reply reject on a bad line), `cannedDialogue` (four
+  bands: rival, strained, close, friend, stranger — seeded so a replay says the
+  same thing), `runDialogue` (one non-JSON retry, then canned lines; never
+  throws), `dialogueRng`.
+- `client/src/worker.ts` — every encounter now calls `speakWith`: the LLM only
+  when the password is set and the per-game-hour budget allows (one call each,
+  `purpose: 'dialogue'`); canned lines otherwise. The outcome becomes a
+  `DialogueState` in `SimState`, a `conversation` memory at importance 3 through
+  `MemorySync`, and a brain-inspector exchange. The bubble clears after 12 s by
+  a seq-guarded timer; a new game clears it.
+- `sim/state.ts` — `DialogueState` (`seq`, `npcId`, `name`, `at`, `source`,
+  `lines`) and optional `dialogue` on `SimState` / the last `computeState` arg.
+- `client/src/dialogue-bubble.ts` (new) — bottom-right bubble above the life log:
+  header with time, person and "(canned)" when the LLM did not answer, one row
+  per line with the speaker coloured (Alex gold, them green), capped at 420
+  characters. `describeDialogue` renders the life-log line.
+- `client/src/life-log.ts` — the conversation joins the same feed as an extra
+  line, seen once by `seq`.
+- `client/src/main.ts` — creates the bubble, updates it on each SimState.
+- `tests/dialogue.test.ts` (new, 13 tests) — prompt content and size, parse
+  accept/reject per reason, line and count caps, LLM path, failure path, one
+  retry on non-JSON, canned banding, seed determinism, text join.
+- `tests/life-log.test.ts` +1 — the conversation line.
+
+**Verify:**
+
+- `npm test` → 59 files, 545 tests passed.
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (pre-existing
+  Three chunk-size note only).
+- `npm run sim:headless` → unchanged lived day.
+
+**Known issues:** dialogue fires at the moment of the encounter, not when the
+queued `talk_to` actually runs, so the bubble can precede the "talking" action by
+a few minutes if Alex's queue is busy. Only one conversation is in flight at a
+time; a second meeting during a slow call gets canned lines (the `talking`
+guard). The LLM prompt has no explicit "keep it consistent with past
+conversations" instruction beyond the recalled memories (max 3).
+
+**Next:** Step 8.6 — more NPCs.
