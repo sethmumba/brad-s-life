@@ -57,6 +57,8 @@ export interface AgentWorld {
   traffic?: TrafficFeed;
   /** Today's plan when the mind has one (step 6.6); else the default routine. */
   schedule?: Schedule;
+  /** Where this agent goes when nothing is urgent (defaults to Alex's house). */
+  homeLocationId?: string;
   /** Called when a chosen action cannot be started at all (step 6.7 trigger). */
   onBlocked?: (request: ActionRequest) => void;
 }
@@ -366,7 +368,8 @@ export class CharacterAgent {
    * home first (Step 4.6); at home, idling is fine.
    */
   private headHome(world: AgentWorld): void {
-    const entrance = world.locations?.get('home_alex')?.entrances[0];
+    const homeId = world.homeLocationId ?? 'home_alex';
+    const entrance = world.locations?.get(homeId)?.entrances[0];
     if (!entrance) return;
     const atHome =
       Math.hypot(entrance.x - this.bodyX, entrance.z - this.bodyZ) <=

@@ -2515,3 +2515,61 @@ life is unlocked. The HUD's new-game button picks a random seed from the clock
 (`Math.random`), which is browser UI, not sim code.
 
 **Next:** Step 8.1 — NPC model.
+
+---
+
+## Step 8.1 — NPC model
+
+**Done:**
+
+- `sim/npcs.ts` (new) — the three Tier-2 people from `world.md` §5 as data:
+  `NpcDefinition` (`id`, `name`, `age`, `job`, `personality`, `homeLocationId`,
+  optional `workLocationId`, `schedule`). `NPC_DEFINITIONS`: **Diane Morgan**
+  (mother, 61, retired, no job), **Sam Okafor** (best friend, 28, cook at the
+  Corner Café 08:00–16:00) and **Grace Whitfield** (boss, 46, office manager at
+  Brightwater Logistics 09:00–17:00).
+- Each NPC gets its own **home location** in the existing district shells
+  (`home_mother` in 8 Willow Lane, `home_friend` in 31 Cross Street,
+  `home_boss` in 4 Willow Lane), with four furniture objects (bed, fridge, sofa,
+  shower) plus a **toilet** — the main character still has none, so an NPC day
+  does not starve the bladder drive. A `counter_cafe` work object is added for
+  Sam, and Grace reuses the office `desk_office`.
+- **No shared state:** every NPC owns a private `SmartObjectRegistry`, a
+  `LocationRegistry` copy plus the café, and an `AgentWorld` with its own
+  `schedule`. Alex's registry (and the client renderer that reads it) is
+  untouched — the café counter and NPC beds never leak into it.
+- `Npc` class wraps a `CharacterAgent` (the same needs + utility AI + actions
+  as Alex) and a `tick(gameMinutes, clock)`, so each person lives their own day.
+- `sim/agent.ts` — new optional `AgentWorld.homeLocationId` (default
+  `home_alex`), so "walk home when nothing is urgent" sends each NPC to their own
+  door instead of Alex's. One-line change; every existing caller/tests unchanged.
+- `tests/npcs.test.ts` (7) — three distinct people with distinct homes; private
+  furniture with no leak into Alex's registry (only `desk_office` offers work
+  there); each starts on its own district door; a full headless day contains
+  sleep and eat with needs in 0..100; the two working NPCs go to their own
+  workplace and the retired mother never works; the same seed reproduces every
+  NPC's history.
+
+**Verify:**
+
+- One game day, 07:00–00:00 at 20× (one clock tick per step):
+  - **Diane**: breakfast, sofa, toilet, lunch, shower, bed 18:10.
+  - **Sam**: breakfast, walks to the café, `work counter_cafe` 09:56–16:06,
+    home, relax, bed 19:06.
+  - **Grace**: breakfast, walks to the office, `work desk_office`
+    09:30–17:43, home, relax, bed 19:56.
+- `npm test` → 56 files, 492 tests passed (new `tests/npcs.test.ts`).
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three
+  chunk-size note only). `npm run sim:headless` → unchanged lived day.
+- `grep -rn three sim/npcs.ts` → no matches; `/sim` still Three.js-free.
+
+**Known issues:** NPCs are simulated headless only — nothing renders or ticks
+them in the client yet (Step 8.2 adds coloured capsules + name labels, and the
+worker wiring comes with it). `social` still drains to 0 for everyone because
+people do not meet until Step 8.4 (encounters) and Step 8.5 (dialogue). NPC
+furniture has no boxes in the client, so only the borrowed district shells are
+visible. The mother never works, so her `money` need stays at the security of
+her starting wallet. Saves do not include NPC state yet.
+
+**Next:** Step 8.2 — NPC visuals (coloured capsules, name labels on hover).
+
