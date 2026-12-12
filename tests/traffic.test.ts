@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { CAR_COUNT, CAR_LENGTH, Traffic } from '../sim/traffic.ts';
+import {
+  CAR_COUNT,
+  CAR_LENGTH,
+  MAX_CARS,
+  MIN_CARS,
+  Traffic,
+  trafficTargetCount,
+} from '../sim/traffic.ts';
 import type { CarSnapshot } from '../sim/traffic.ts';
+import type { ClockState } from '../sim/clock.ts';
 import { createLaneNetwork } from '../sim/lanes.ts';
 import { createRng, pickIndex } from '../sim/rng.ts';
 
@@ -136,5 +144,93 @@ describe('traffic', () => {
     const traffic = new Traffic(network.graph, network.junctions, 1);
     expect(() => traffic.tick(-1)).toThrow();
     expect(() => traffic.tick(Number.NaN)).toThrow();
+  });
+});
+
+/** A clock state at `hour:00` on a weekday, for the density table. */
+function at(hour: number, weekday = 2): ClockState {
+  return {
+    speed: 1,
+    paused: false,
+    year: 1,
+    dayOfYear: 3,
+    weekday,
+    season: 'spring',
+    hour,
+    minute: 0,
+    second: 0,
+  };
+}
+
+describe('traffic density (step 9.3)', () => {
+  it('asks for a bigger fleet at rush hour than mid-afternoon', () => {
+    const rush = trafficTargetCount(at(8));
+    const afternoon = trafficTargetCount(at(14));
+    expect(rush).toBeGreaterThan(afternoon);
+    expect(rush).toBeGreaterThanOrEqual(40);
+    expect(rush).toBeLessThanOrEqual(80);
+    expect(afternoon).toBeGreaterThanOrEqual(40);
+    expect(afternoon).toBeLessThanOrEqual(80);
+  });
+
+  it('stays inside 40..80 all day, and thins out at night', () => {
+    for (let hour = 0; hour < 24; hour += 1) {
+      const count = trafficTargetCount(at(hour));
+      expect(count).toBeGreaterThanOrEqual(MIN_CARS);
+      expect(count).toBeLessThanOrEqual(MAX_CARS);
+    }
+    expect(trafficTargetCount(at(3))).toBeLessThan(trafficTargetCount(at(8)));
+    // Weekend midday is quieter than the weekday commute.
+    expect(trafficTargetCount(at(8, 6))).toBeLessThan(
+      trafficTargetCount(at(8, 2)),
+    );
+  });
+
+  it('grows the fleet to the asked size without overlapping cars', () => {
+    const traffic = new Traffic(network.graph, network.junctions, 4, 40, 8 * 3600);
+    traffic.setDensity(MAX_CARS - 2);
+    for (let i = 0; i < 200; i += 1) traffic.tick(10);
+    const cars = traffic.snapshots();
+    expect(cars.length).toBe(MAX_CARS - 2);
+    expect(traffic.carCount).toBe(MAX_CARS - 2);
+    for (let i = 0; i < cars.length; i += 1) {
+      for (let j = i + 1; j < cars.length; j += 1) {
+        const a = cars[i]!;
+        const b = cars[j]!;
+        // Opposite lanes on one road are 4 m apart, which is a legal pass, not
+        // an overlap; only two cars sharing a lane can actually collide.
+        if (a.from !== b.from || a.to !== b.to) continue;
+        expect(Math.abs(a.t - b.t)).toBeGreaterThan(CAR_LENGTH);
+      }
+    }
+  });
+
+  it('shrinks the fleet at once when the hour turns quiet', () => {
+    const traffic = new Traffic(network.graph, network.junctions, 5, MAX_CARS);
+    expect(traffic.snapshots()).toHaveLength(MAX_CARS);
+    traffic.setDensity(MIN_CARS);
+    expect(traffic.snapshots()).toHaveLength(MIN_CARS);
+    traffic.tick(10);
+    expect(traffic.carCount).toBe(MIN_CARS);
+  });
+
+  it('does not gridlock at 78 cars: every car still makes progress', () => {
+    const traffic = new Traffic(network.graph, network.junctions, 6, 78, 8 * 3600);
+    const last = new Map<number, CarSnapshot>();
+    const travel = new Map<number, number>();
+    for (let i = 0; i < 1080; i += 1) {
+      traffic.tick(10, (8 * 3600 + i * 10) % 86400);
+      for (const car of traffic.snapshots()) {
+        const before = last.get(car.id);
+        if (before) {
+          const d = distance(before, car);
+          if (d < 50) travel.set(car.id, (travel.get(car.id) ?? 0) + d);
+        }
+        last.set(car.id, car);
+      }
+    }
+    expect(traffic.redLightEntries).toBe(0);
+    expect(travel.size).toBe(78);
+    for (const metres of travel.values()) expect(metres).toBeGreaterThan(60);
   });
 });

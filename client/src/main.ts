@@ -25,7 +25,7 @@ import { getAppPassword, onAppPassword } from './app-password.ts';
 import { createTown } from './town.ts';
 import type { ActionKind } from '../../sim/actions.ts';
 import type { SimState } from '../../sim/state.ts';
-import { CAR_COUNT } from '../../sim/traffic.ts';
+import { MAX_CARS } from '../../sim/traffic.ts';
 import { createWorld } from '../../sim/world.ts';
 
 const app = document.querySelector<HTMLDivElement>('#app');
@@ -135,7 +135,7 @@ scene.add(character.group);
 // Rule-based traffic (step 5.2): instanced cars, positioned from the sim state
 // each tick. The fleet holds the last two snapshots and interpolates per frame,
 // so cars glide at 60 fps even though the sim ticks at 6 Hz.
-const fleet = createCarFleet(CAR_COUNT);
+const fleet = createCarFleet(MAX_CARS);
 scene.add(fleet.group);
 
 // The player's own car (step 5.4), drawn apart from the traffic so it reads as
@@ -429,7 +429,7 @@ let lastZ = 0;
 let hasLast = false;
 
 // Car interpolation scratch, one entry per car, allocated once.
-const renderCars = Array.from({ length: CAR_COUNT }, () => ({
+const renderCars = Array.from({ length: MAX_CARS }, () => ({
   id: 0,
   x: 0,
   z: 0,

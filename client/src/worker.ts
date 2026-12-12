@@ -12,7 +12,7 @@ import { PlayerCar } from '../../sim/car.ts';
 import { parkingSpots } from '../../sim/parking.ts';
 import { computeState } from '../../sim/state.ts';
 import type { ActionState, BrainExchange } from '../../sim/state.ts';
-import { Traffic } from '../../sim/traffic.ts';
+import { Traffic, trafficTargetCount } from '../../sim/traffic.ts';
 import type { WalkerSnapshot } from '../../sim/walker.ts';
 import { createWorld } from '../../sim/world.ts';
 import { ProxyLLMClient } from '../../mind/proxy-client.ts';
@@ -730,7 +730,9 @@ function step(): void {
       }
       // Traffic keeps its own seeded random route; it is pure visual flavour.
       // Its signals follow the sim clock, so what the client draws is what the
-      // cars obeyed.
+      // cars obeyed. Density follows the clock too (step 9.3): rush hour fills
+      // the lanes, mid-afternoon runs clear.
+      traffic.setDensity(trafficTargetCount(clock.state));
       traffic.tick(GAME_SECONDS_PER_TICK * clock.speed, clock.secondsOfDay);
     }
     const walking = agent.current?.bodySnapshot;
