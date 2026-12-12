@@ -3007,3 +3007,59 @@ beyond the spawn mix. A paused clock freezes them (the tick passes 0 game
 seconds), which is wanted but means a paused world has people standing mid-stride.
 
 **Next:** Step 9.3 — traffic scale-up.
+
+---
+
+## Step 9.3 — Traffic scale-up
+
+**Goal (instruction.md):** Grow cars to 40-80 with density tied to time of day
+(rush hour). Done when the morning commute is visibly busier than 14:00.
+
+**Done:**
+
+- `sim/traffic.ts` now builds one pool of `MAX_CARS = 80` cars in the
+  constructor and drives only the first `active` of them. `setDensity(count)`
+  shrinks the fleet immediately and sets a target to grow toward; `grow()` adds
+  one car per physics slice at a random clear point on a lane, so a growing fleet
+  never pops into view on top of a driving car. Pool spawn slots are spread by
+  per-lane capacity (lane length over car + gap) so 80 cars never share a metre
+  at start.
+- `trafficTargetCount(clock)` in `sim/traffic.ts`: 78 at weekday rush hour
+  (07:00-09:30, 16:00-18:30), 46 at a weekday mid-afternoon (09:30-15:30), 40 at
+  night, 44-50 at the weekend. Always inside 40-80.
+- Fixed the junction deadlock that density exposed. The old "one car per
+  junction" rule stranded queues: a car entered a turn edge, could not clear it,
+  and held the box forever (cars still 2300-4690 s; gridlock at 60+ cars). The
+  junction box is now gated by a per-turn **path conflict test**
+  (`turnPathsConflict`: segment cross or shared exit), plus a committed exit lane
+  (`Car.after`) and an entry-room check, so a green light discharges a whole
+  queue and only turns that actually cross each other wait. A car already on a
+  turn edge is never re-gated. Two cars that cross in one step now hold at the
+  stop line instead of landing on top of each other.
+- `client/src/worker.ts` calls `traffic.setDensity(trafficTargetCount(clock.state))`
+  each tick. `client/src/main.ts` renders a fleet of `MAX_CARS` (was
+  `CAR_COUNT` = 10). `CAR_COUNT` stays 10 as the constructor default, so old
+  tests and headless callers are unchanged.
+- `tests/traffic.test.ts`: 5 new tests — rush > afternoon, 40..80 all day and
+  thinner at night, growth to 78 with no same-lane overlap, immediate shrink, and
+  a 78-car 3-game-hour run where every car still travels > 60 m and
+  `redLightEntries === 0`.
+- `scripts/check-traffic.mjs`: headless browser check that runs the clock to
+  08:05 and 14:00 and compares fleet size, movement and draw calls.
+
+**Verify:**
+
+- `npm test` → 62 files, 587 tests passed (582 before, +5).
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (pre-existing
+  Three chunk-size note only).
+- `npm run sim:headless` → unchanged lived day for Alex.
+- `APP_URL=http://localhost:5201 node scripts/check-traffic.mjs` → PASS:
+  rush `78` cars at 08:06 (47 moving) vs `46` at 14:00 (22 moving), render
+  `calls 35`, `tris 10860`, cars moving between reads.
+
+**Known issues:** cars that join a growing fleet appear at a random lane point,
+which can be on screen; it is rare and only at low camera height. The grid is one
+small test map, so 78 cars is heavy traffic, not a city; a bigger map would want
+the density table retuned. No per-lane turn indicators; a car does not signal.
+
+**Next:** Step 9.4 — animals.
