@@ -5,6 +5,7 @@ import { createPlayerCar } from './player-car.ts';
 import { createNpcMeshes } from './npc-meshes.ts';
 import { createDogMesh } from './dog-mesh.ts';
 import { createCrowdMesh } from './crowd-mesh.ts';
+import { createPedestrianMesh } from './pedestrian-mesh.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
@@ -156,6 +157,11 @@ scene.add(dogMesh.group);
 const crowdMesh = createCrowdMesh();
 scene.add(crowdMesh.group);
 (globalThis as { __crowd?: typeof crowdMesh }).__crowd = crowdMesh;
+// Tier-3 pedestrians (step 9.2): one instanced mesh of people walking the
+// streets near Alex.
+const pedestrianMesh = createPedestrianMesh();
+scene.add(pedestrianMesh.group);
+(globalThis as { __pedestrians?: typeof pedestrianMesh }).__pedestrians = pedestrianMesh;
 // Debug handle so the headless check can read the camera; harmless in prod.
 (globalThis as { __cam?: THREE.PerspectiveCamera }).__cam = camera;
 // Same reason, for rendering a one-off frame from a fixed viewpoint.
@@ -385,6 +391,7 @@ worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   if (event.data.npcs) npcMeshes.update(event.data.npcs);
   if (event.data.dog) dogMesh.update(event.data.dog);
   crowdMesh.update(event.data.crowd?.people ?? []);
+  pedestrianMesh.update(event.data.pedestrians ?? []);
 });
 
 // ---- NPC hover labels (step 8.2) ----
@@ -569,6 +576,7 @@ renderer.setAnimationLoop((nowMs) => {
   playerCar.update(interpolatedPlayerCar());
   npcMeshes.smooth(dt);
   dogMesh.smooth(dt);
+  pedestrianMesh.smooth(dt);
 
   rig.update(dt);
   // Fade the action label when the camera is far (one cheap distance check).

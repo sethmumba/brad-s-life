@@ -44,6 +44,8 @@ import { Dog, dogBowlPosition } from '../../sim/dog.ts';
 import type { DogContext } from '../../sim/dog.ts';
 import { createCrowdHubs, crowdStates } from '../../sim/crowd.ts';
 import type { CrowdState } from '../../sim/crowd.ts';
+import { PedestrianCrowd } from '../../sim/pedestrians.ts';
+import type { PedestrianState } from '../../sim/pedestrians.ts';
 
 const world0 = createWorld();
 const LIFESIM_START_MINUTES = 7 * 60;
@@ -55,6 +57,10 @@ const npcScratch: NpcState[] = [];
 // Location-level crowd (step 9.1): counts per local place, bodies only near Alex.
 const crowdHubs = createCrowdHubs(world0);
 const crowdScratch: CrowdState = { counts: [], people: [] };
+// Tier-3 pedestrians (step 9.2): unnamed people walking the streets near Alex.
+// Seeded, so the same seed gives the same morning commute.
+const pedestrians = new PedestrianCrowd(world0.graph, 0x9ed2);
+const pedestrianScratch: PedestrianState[] = [];
 // Biscuit the dog (step 8.7): a small state machine beside Alex, seeded so his
 // wandering is the same every run. He starts in the front garden by his bowl.
 const DOG_BOWL = dogBowlPosition(world0.home.footprint.door);
@@ -261,6 +267,7 @@ function newGame(seed: number): void {
   clock.restore(LIFESIM_START_MINUTES * 60, 5);
   car.restoreBay('park_home');
   dog.restore(DOG_BOWL);
+  pedestrians.clear();
   body = { x: START_BODY.x, z: START_BODY.z, heading: Math.PI, moving: false };
   planState = null;
   brainExchange = null;
@@ -688,6 +695,7 @@ function post(): void {
       lastDialogue ?? undefined,
       dog.snapshot(),
       crowdScratch,
+      pedestrians.snapshot(pedestrianScratch),
     ),
   );
 }
@@ -706,6 +714,11 @@ function step(): void {
       agent.tick(gameMinutes, world);
       // Each named person lives their own day on the same clock (step 8.2).
       for (const npc of npcs) npc.tick(gameMinutes, clock.state);
+      // Unnamed pedestrians walk the graph near Alex (step 9.2).
+      {
+        const pos = agent.position;
+        pedestrians.tick(GAME_SECONDS_PER_TICK * clock.speed, pos, clock.state);
+      }
       // Biscuit follows Alex when he walks, eats from his bowl, and goes out
       // when he has been cooped up too long (step 8.7).
       {
