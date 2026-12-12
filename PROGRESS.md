@@ -1,3 +1,2953 @@
+# PROGRESS.md — LifeSim build log
+
+One entry per completed step from `instruction.md`. Each entry: step number,
+what changed, how to run/verify it, known issues.
+
+---
+
+## Step 0.1 — Repo and folders
+
+**Done:** Created the folder structure from `CLAUDE.md` §3:
+
+```
+/client   renderer, camera, UI, debug panels (Three.js here only)
+/sim      clock, world graph, agents, needs, actions, traffic (no Three.js)
+/mind     prompts, memory, retrieval, planner, validators, fallback AI (no Three.js)
+/server   LLM proxy, persistence (SQLite), rate limiting, cost logging, notifier
+/assets   models, textures
+/tests    headless sim + mind tests
+/scripts  notify.mjs and helper scripts
+```
+
+- Added `.gitignore` (ignores `.env`, `node_modules`, `*.sqlite`, `dist`, logs,
+  coverage, editor/OS files; keeps `.env.example`).
+- Created empty `PROGRESS.md`, `DECISIONS.md`, `BACKLOG.md`.
+- Git repo already initialised (existing `first commit`); placed the new step on
+  top of it.
+- Folder placeholders are kept with `.gitkeep` so the empty dirs are tracked.
+
+**Verify:** `git status`, `ls` — all folders exist; `.env` is ignored.
+
+**Known issues:** none.
+
+**Next:** Step 0.2 — TypeScript/Vite/Vitest/ESLint+Prettier tooling and npm scripts.
+
+---
+
+## Step 0.2 — Tooling
+
+**Done:** Single-root npm workspace (`type: module`) with:
+
+- `tsconfig.json` — strict, `noUncheckedIndexedAccess`, `erasableSyntaxOnly`
+  (lets Node 24 run `.ts` directly, so `/sim` stays headless), `noEmit` (Vite
+  builds the client; `tsc` is type-check only). Includes `client`, `sim`,
+  `mind`, `server`, `tests`.
+- `vite.config.ts` — root `client/`, build out to `dist/`.
+- `vitest.config.ts` — tests in `tests/**/*.test.ts`.
+- `eslint.config.js` — flat config: `@eslint/js` + `typescript-eslint` +
+  `eslint-config-prettier`; browser + node globals.
+- `.prettierrc.json` (single quotes, 80-ish) and `.prettierignore`.
+- Placeholders so every check has something to run: `client/index.html`,
+  `client/src/main.ts`, `tests/smoke.test.ts`, `sim/headless.ts`.
+- Dev deps: typescript, vite, vitest, eslint, @eslint/js, typescript-eslint,
+  eslint-config-prettier, prettier, globals.
+
+**Scripts:** `dev`, `build`, `test`, `lint`, `format`, `sim:headless`.
+
+**Verify:**
+
+- `npm test` → 1 file, 1 test passed.
+- `npm run build` → `tsc --noEmit` clean, Vite built `dist/` (0.73 kB js).
+- `npm run lint` → no issues.
+- `npm run sim:headless` → prints `lifesim headless: no sim yet`.
+- `npm run dev` → Vite serves the placeholder page.
+
+**Known issues:** no `Three.js` dependency yet (Step 1.1). `sim:headless` is a
+stub until the clock exists (Step 1.6). `scripts/notify.mjs` is still the
+print-only stub; the real nodemailer version is Step 0.4. `prettier --check`
+flags the pre-existing docs and that stub; Prettier is not run over them until
+`format` is invoked.
+
+**Next:** Step 0.3 — `.env.example` plus a `/server` config loader.
+
+---
+
+## Step 0.3 — Environment file
+
+**Done:**
+
+- `.env.example` — every key from `CLAUDE.md` §7, secrets blank, non-secret
+  defaults filled in.
+- `server/config.ts` — `loadConfig(env = process.env)` returns a typed `Config`.
+  Required: `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`. Everything else has the
+  documented default. Fails with `ConfigError` naming the variable (never its
+  value). Validates the URL, non-negative integers, and `true`/`false` booleans;
+  strips trailing slashes from the base URL. Takes the env object as a parameter
+  so it stays headless and testable.
+- `tests/config.test.ts` — 7 tests: defaults, overrides, missing var, blank var,
+  bad URL, bad numbers, bad boolean.
+- `scripts/check-config.mjs` + `npm run config:check` — prints the loaded
+  non-secret settings and `<set>`/`<empty>` for the key, never the key. Uses
+  `node --env-file-if-exists=.env` so it also runs without a `.env`.
+- Added `@types/node` and `"node"` to `tsconfig` `types` (`process.env` typing).
+
+**Verify:**
+
+- `npm test` → 2 files, 8 tests passed.
+- `npm run build` → `tsc --noEmit` clean, Vite build ok.
+- `npm run lint` → no issues.
+- `npm run config:check` → `config ok`, key shown as `<set>`.
+- `git check-ignore -v .env` → ignored by `.gitignore:2`; nothing secret is
+  tracked.
+
+**Known issues:** `scripts/notify.mjs` still the print/log stub (Step 0.4).
+
+**Next:** Step 0.4 — real `scripts/notify.mjs` with nodemailer.
+
+---
+
+## Step 0.4 — Notification script
+
+**Done:**
+
+- `scripts/notify.mjs` — takes the message from argv, loads `.env` itself via
+  `process.loadEnvFile` (so no flag needed). If `SMTP_HOST` and `NOTIFY_TO` are
+  both set it sends via `nodemailer`; otherwise it prints the line and appends to
+  `notifications.log` and exits 0.
+- If SMTP send throws, it logs the error message and falls back to the log file
+  — the build protocol never breaks on email trouble. Credentials are never
+  printed.
+- `smtpConfigFromEnv` exported and unit-tested (4 tests) — the actual send is not
+  unit-tested (no SMTP in CI).
+- `tests/notify.test.ts` — config parsing: unconfigured → `null`, defaults,
+  `port`/`secure`, sender fallback, and no secret leak.
+- `scripts/notify.d.mts` — type declaration so strict `tsc` can type-check the
+  test import of the `.mjs` file.
+
+**Verify:**
+
+- `node scripts/notify.mjs "test"` → sent an email (`sent: <message-id>`).
+- `npm test` → 3 files, 12 tests passed.
+- `npm run build` → clean. `npm run lint` → no issues.
+
+**Known issues:** none.
+
+**Next:** Phase 1 — Step 1.1, blank Three.js scene in `/client`.
+
+---
+
+## Step 1.1 — Blank Three.js scene
+
+**Done:**
+
+- `three@0.187` + `@types/three` installed.
+- `client/src/main.ts` — WebGL renderer (pixel ratio capped at 2), `Scene` with
+  `0x87b8d8` sky background, `PerspectiveCamera` (60° fov, 0.1–200), resize
+  handler that updates aspect + size, and `renderer.setAnimationLoop`.
+- `client/index.html` — page background switched from sky blue to `#101010`, so a
+  failed canvas is visibly wrong instead of blending into a fake sky.
+
+**Verify:**
+
+- `npm run dev` → serves `200`; page loads Three from Vite's dep cache.
+- Headless Chrome screenshot of the page is sky blue `rgb(135,184,216)`
+  (`0x87b8d8`) across the frame. A temporary `?probe` magenta background shot
+  returned `rgb(255,0,255)`, proving the canvas — not the page background —
+  paints. Probe removed afterwards.
+- `npm run build` clean (only Vite's >500 kB chunk-size note, expected with
+  Three), `npm run lint` no issues, `npm test` 12 passed.
+
+**Known issues:** the 525 kB client chunk triggers Vite's size warning; that is
+just Three.js and is fine for now. No stats overlay or light yet (Steps 1.2/1.3).
+
+**Next:** Step 1.2 — ground plane, hemisphere + directional light, matching fog.
+
+---
+
+## Step 1.2 — Ground and light
+
+**Done:**
+
+- `client/src/main.ts`:
+  - 400×400 `PlaneGeometry` rotated flat, `MeshLambertMaterial` green
+    (`0x5f8a4a`).
+  - `THREE.Fog` with the sky colour `0x87b8d8`, near 40 / far 140, so the plane
+    fades into the sky with no visible far edge.
+  - `HemisphereLight` (sky `0xbfd9ee`, ground `0x46603a`, intensity 0.9) for the
+    bounce, plus a warm `DirectionalLight` (2.2) at `(30, 50, 20)` for
+    direction.
+
+**Verify:**
+
+- Headless Chrome screenshot shows sky above and green ground below.
+- Pixel column sample down the centre: sky `135,184,216` → transition over
+  y=62–85 → ground `81,117,57`, i.e. the fog gradient is real.
+- `npm run build` clean, `npm run lint` clean, `npm test` 12 passed.
+
+**Known issues:** no shadows on the directional light yet (deferred per §5, small
+shadow frustum; not asked for this step). Ground is uniformly lit; landmarks
+arrive in Phase 2.
+
+**Next:** Step 1.3 — FPS / draw-call / triangle stats overlay.
+
+---
+
+## Step 1.3 — Stats overlay
+
+**Done:**
+
+- `client/src/stats.ts` — `createStatsOverlay(renderer)` returns a per-frame
+  function. Builds a fixed top-left `<div>` (`#stats`, monospace, translucent)
+  once, writes `fps`, `calls`, `tris` from `renderer.info.render`, refreshed
+  every 250 ms so the DOM is touched ~4×/s, not every frame. First frame only
+  sets the time baseline so fps never starts at zero.
+- `client/src/main.ts` — overlay created after the renderer, called each frame
+  after `renderer.render`.
+
+**Verify:**
+
+- Screenshot shows the panel over the scene: `fps`, `calls 1`, `tris 2` for the
+  single ground plane.
+- Two runs at different budgets gave `fps 33` then `fps 45`; values are live, not
+  static.
+- Recenter/decode checks: panel background pixel `66,94,113` = the translucent
+  panel over sky.
+- `npm run build`, `npm run lint`, `npm test` (12) all pass.
+
+**Known issues:** headless software WebGL reports low fps (33–45); real GPU will
+be 60. Calls/tris are numbers only — a graph is not requested yet.
+
+**Next:** Step 1.4 — capsule character standing on the ground.
+
+---
+
+## Step 1.4 — Capsule character
+
+**Done:**
+
+- `client/src/character.ts` — `createCharacter()` returns a blue
+  (`0x2f6fd0`) `CapsuleGeometry` (r 0.3, straight 1.1 → ~1.7 m tall,
+  `MeshLambertMaterial`). Mesh is y-offset to `LENGTH/2 + RADIUS + 0.02` so the
+  bottom sits on the ground with 2 cm clearance against z-fighting.
+- `client/src/main.ts` — character created after the camera and added to the
+  scene at the origin.
+
+**Verify:**
+
+- Screenshot: blue capsule upright at screen centre (world origin), touching the
+  ground; stats show `calls 2`, `tris 146`.
+- `npm run build`, `npm run lint`, `npm test` (12) all pass.
+
+**Known issues:** no shadow under the character (shadows are Step 12.4), so it
+reads slightly floaty. No name yet — `world.md` §4 names the character "Alex
+Morgan"; that data file is a later step.
+
+**Next:** Step 1.5 — third-person follow, free-fly and top-down camera modes.
+
+---
+
+## Step 1.6 — Sim clock (`/sim`, no Three.js)
+
+**Done:**
+
+- `sim/clock.ts` — `SimClock` with a fixed timestep at `TICKS_PER_SECOND = 6`
+  (inside the 5–10/s band). `tick()` advances game time; `advance(realSeconds)`
+  runs whole ticks and keeps the fractional remainder, so a variable frame delta
+  never changes the result. Speed (`0 | 1 | 2 | 5 | 20`) scales game time per
+  tick, never the tick rate, so every speed is deterministic.
+- Game time: 1 real second = 60 game seconds at 1×, so one game day is 24 real
+  minutes. `state` exposes year, dayOfYear (1–365), weekday (0 = Monday),
+  season, hour, minute, second, paused. `formatTime()` gives zero-padded
+  `HH:MM`.
+- Seasons by day of year: spring ≤91, summer ≤182, autumn ≤273, winter rest.
+- `sim/headless.ts` now runs one full game day at 20× with no renderer.
+- `tests/clock.test.ts` — 12 tests: start state, range guards, fixed tick,
+  pause, invalid speed, speed scaling with fixed tick rate, remainder carry,
+  day/weekday and year rollover, season boundaries, bad input, determinism.
+
+**Verify:**
+
+- `npm test` → 4 files, 24 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean.
+- `npm run sim:headless` → `lifesim clock: year 1, day 2 (Tuesday), 07:00, spring`.
+
+**Known issues:** clock not wired into the client yet (HUD is Step 1.8, worker
+Step 1.7). 1× is 1 game minute per real second; tune if it feels slow.
+
+**Next:** Step 1.7 — sim in a Web Worker with render interpolation.
+
+---
+
+## Step 1.7 — Sim worker and render interpolation
+
+**Done:**
+
+- `sim/state.ts` — headless-safe `SimState` / `CharacterState` types plus `computeState(clock, tick)`, which deterministically derives the character's position from game time (slow circle around the origin). No Three.js, no DOM.
+- `client/src/worker.ts` — Web Worker that drives `SimClock` at real-time and posts a `SimState` to the client each tick (~6 ticks/s). No DOM, no Three.js.
+- `client/src/main.ts` — creates the worker (`new Worker(new URL('./worker.ts', import.meta.url))`), receives states, interpolates the character position between the last two states each frame for smooth 60 fps rendering even at 5 ticks/s.
+- `tests/state.test.ts` — 4 tests: determinism, reproducibility, fixed-radius circular motion, clock time carried into state.
+
+**Verify:**
+
+- `npm test` → 5 files, 28 tests passed.
+- `npm run lint` → no issues.
+- `npm run build` → clean.
+- `npm run sim:headless` → `lifesim clock: year 1, day 2 (Tuesday), 07:00, spring`.
+- Vite builds the worker as a separate chunk (`dist/assets/worker-*.js`).
+
+**Known issues:** character position is purely visual interpolation of a time-driven path (no action/AI yet — Phase 3). Clock not yet wired to the HUD (Step 1.8).
+
+**Next:** Step 1.8 — Clock HUD.
+
+---
+
+## Step 1.8 — Clock HUD
+
+**Done:**
+
+- `sim/state.ts` — `SimState` now carries `speed`; `computeState` includes speed in posted state.
+- `client/src/hud.ts` (new) — `createHud(worker)` builds a top-right panel showing `HH:MM:SS`, weekday/day-of-year date, and speed buttons (Pause / 1× / 2× / 5× / 20×). Active button is highlighted. Clicking a button posts `{ speed }` to the worker.
+- `client/src/worker.ts` — listens for `{ speed }` messages and applies them via `clock.setSpeed()`.
+- `client/src/main.ts` — wires the HUD to worker messages, and adds `applyDayNight(secondsOfDay)` which drives sky colour, fog colour, sun angle/intensity, and hemisphere light intensity from game time. Colours are keyed by time-of-day (midnight → dawn → day → dusk → midnight) and linearly interpolated, so the sky cycles every game day.
+- `tests/state.test.ts` — updated to assert speed is carried through `SimState`.
+
+**Verify:**
+
+- `npm test` → 5 files, 28 tests passed.
+- `npm run lint` → clean.
+- `npm run build` → clean.
+- `npm run sim:headless` → `lifesim clock: year 1, day 2 (Tuesday), 07:00, spring`.
+
+**Known issues:** speed buttons affect the sim clock but there's no LLM/AI yet (Phase 6). Day/night transitions are interpolated smoothly rather than discrete lighting presets (fine for Low quality).
+
+**Next:** Step 2.1 — Graph data model (`/sim`).
+
+---
+
+## Step 1.8 — Audit and fixes (Steps 1.6–1.8)
+
+Audited 1.6–1.8 against `instruction.md` and `CLAUDE.md`. Most passed; four
+real bugs found and fixed with the smallest change:
+
+1. **Worker never ran in dev** (blocked the whole HUD). `main.ts` created the
+   worker without `{ type: 'module' }`; Vite served it as a classic script, so
+   `import` threw `Cannot use import statement outside a module` and no
+   `SimState` ever reached the client — the HUD readout stayed blank with only
+   the speed buttons visible. Fixed by `new Worker(url, { type: 'module' })`.
+2. **HUD weekday off by one.** `hud.ts` re-derived the weekday from
+   `dayOfYear % 7`; the clock's day 1 is Monday (index 0), so day 1 showed
+   "Tue". `SimState` now carries `weekday` and `season` straight from the clock
+   (`sim/state.ts`), and the HUD reads them. Date line is now
+   `Mon · day 1 · spring`.
+3. **Pause button never highlighted.** The worker only posted on `ticksRun > 0`,
+   so at speed 0 nothing was sent; and the HUD throttles to 250 ms, which could
+   also swallow the one post that follows a pause. Worker now re-posts on every
+   speed change (`worker.ts`), and the HUD bypasses the throttle when speed
+   changes (`hud.ts`).
+4. **Allocations in the frame loop** (violates `CLAUDE.md` §5). Removed two
+   `new THREE.Color` per frame (mutate `background`/`fog.color` in place),
+   the per-frame `scene.children.find` for the hemisphere light (held by
+   reference), and the per-frame `{x,y,z}` object in `interpolatedPosition`
+   (reused scratch object).
+
+Also: HUD now imports the shared `SPEEDS` from `sim/clock.ts` instead of
+duplicating it.
+
+**Verify:**
+
+- `npm test` → 5 files, 29 tests passed (added a weekday/season carry test).
+- `npm run lint` → clean. `npm run build` → clean (only the pre-existing
+  Three chunk-size note). `npm run sim:headless` → unchanged.
+- `grep -rn three sim/` → no matches (sim still Three.js-free).
+- Browser (headless Chrome + CDP, `http://localhost:5173`): HUD reads
+  `07:04:00 | Mon · day 1 · spring`; Pause freezes the time and highlights;
+  20× advances and highlights. Captured screenshots at 00, 05, 06, 12, 18, 23
+  game hours: night dark-navy and still readable, dawn/dusk orange, midday blue,
+  fog tracks sky at every hour, no jump at midnight.
+
+**Known issues:** speed buttons affect the sim clock but there's no LLM/AI yet
+(Phase 6).
+
+---
+
+## Step 2.1 — Graph data model
+
+**Done:**
+
+- `sim/graph.ts` — `Graph` class shared by the pedestrian and road networks.
+  Nodes are `{ id, x, z }`. Edges are **undirected**, carry a `cost` (default
+  straight-line distance) and a `type` (`sidewalk | road | crossing | park_path |
+  farm_track`), and are reachable from both ends. `addEdge` rejects self edges,
+  duplicates, unknown nodes and non-positive/NaN costs; `addNode` rejects
+  duplicate ids and NaN positions. `neighbours(id)` returns a copy of
+  `{ node, edge }` pairs in insertion order, so callers can't mutate internals.
+  No Three.js, no DOM.
+- `tests/graph.test.ts` — 9 tests: add/read nodes, duplicate + invalid node
+  rejection, edge with default distance cost and type, explicit cost, bad-edge
+  rejection (self, duplicate, unknown, zero/NaN cost), neighbours from both ends
+  with their edge, unknown-node neighbours, and no internal-array leak, plus
+  `edgeCost` distance.
+
+**Verify:**
+
+- `npm test` → 6 files, 39 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (only the pre-existing Three
+  chunk-size note).
+- `grep -rn three sim/` → no matches.
+
+**Known issues:** the graph is undirected only. One-way road lanes are Step 5.1
+(a lane graph), which will add direction without changing the pedestrian use.
+
+**Next:** Step 2.2 — A* pathfinding on the graph.
+
+---
+
+## Step 2.2 — A* pathfinding
+
+**Done:**
+
+- `sim/pathfinding.ts` — `findPath(graph, from, to)` runs A* over the shared
+  `Graph` and returns `{ nodes, steps, cost }` (`steps` carries the edge used to
+  reach each node, `undefined` on the start), or `null` when unreachable.
+  Euclidean heuristic (admissible and consistent). Nodes are **not closed**: a
+  cheaper `g` re-queues a node, so an overestimating/relaxed heuristic still
+  finds the optimum. Stale queue entries are skipped by comparing `f` to
+  `g + h`. Deterministic: ties break by insertion order, no `Math.random`.
+  `MinHeap` (push/pop only) keeps the open set cheap. No Three.js, no DOM.
+- `tests/pathfinding.test.ts` — 11 tests: trivial single node, straight chain
+  (order + edge types + cost), reverse direction (undirected), shortest route
+  around a square, cheaper detour beats a costly direct edge, unreachable
+  target → null, disconnected component → null, unknown id throws, determinism
+  across repeats, optimal cost on a 4×4 grid, and `MinHeap` ordering.
+
+**Verify:**
+
+- `npm test` → 7 files, 50 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (only the pre-existing Three
+  chunk-size note).
+- `grep -rn three sim/` → no matches.
+- Headless spot check: `a→b→c` chain cost 20; a 100-cost direct edge loses to a
+  1+1 detour (cost 2).
+
+**Known issues:** unknown start/target ids throw (consistent with `Graph`); a
+caller that has a raw coordinate must snap it to the nearest node itself — that
+snapping helper arrives with click-to-move (Step 2.5).
+
+**Next:** Step 2.3 — tiny hand-made test map with roads and sidewalks.
+
+---
+
+## Step 2.3 — Tiny test map
+
+**Done:**
+
+- `sim/map.ts` — headless map data: 3 roads (main street on z=0, cross street on
+  x=0, side street on z=-40), sidewalks 5 m off each road centre line, and zebra
+  crossings where sidewalks span a road. Polylines share corner coordinates, so
+  the pedestrian graph joins up with no glue code. `createTestMap()` returns
+  `{ roads, intersections, graph }`; `nodeId(x, z)` gives stable ids.
+- `Graph.edges()` (unique edges, insertion order) and `Graph.nodes()` added so
+  the renderer can draw data straight from the graph.
+- `client/src/town.ts` — roads as instanced dark-grey boxes, sidewalks and
+  crossings as instanced light-grey boxes (2 draw calls), plus a debug overlay
+  (yellow `LineSegments` for edges, cyan `Points` for nodes) toggled by **G**.
+  Three.js stays in `/client`; the map data is `/sim`.
+- `client/src/main.ts` wires the town into the scene; `hint.ts` lists the G key.
+- `tests/map.test.ts` — 7 tests: three roads with right orientations, two
+  intersections, sidewalk+crossing edge types, every node connected (polylines
+  share corners), reproducible builds, a long cross-map A* route, crossing spans.
+
+**Verify:**
+
+- `npm test` → 8 files, 57 tests passed.
+- `npm run lint` → clean. `npm run build` → clean.
+- Headless Chrome screenshots: roads dark grey, sidewalks light grey, character
+  on the crossing; stats `calls 4`, `tris 398`. With the graph overlay on (G):
+  `calls 6`, yellow edges + cyan nodes drawn along every sidewalk.
+
+**Known issues:** roads are flat boxes with no lane markings or kerbs (cosmetic,
+later). The map is deliberately tiny (Phase 2 test map); the real town layout is
+Step 4.7. `intersections` data exists but is not rendered yet.
+
+**Next:** Step 2.4 — walk the character along a path between two nodes.
+
+---
+
+## Step 2.4 — Walking
+
+**Done:**
+
+- `sim/walker.ts` — `Walker` walks an A* `Path` at a believable pace. Speed is
+  1.4 m **per real second**, converted to game seconds and scaled by the clock
+  speed, so it stays right at every speed preset (1× = human pace, 20× = 20×).
+  `tick(speed)` consumes the tick's distance budget across legs, carrying the
+  leftover into the next leg, so a corner is never overshot. Reports
+  `{ x, z, heading, moving }`; heading is `atan2(dx, dz)` so a +Z-facing body
+  points along travel. Stops exactly on the last node. No Three.js, no DOM.
+- `sim/state.ts` — `computeState(clock, tick, body)` now takes the walker
+  snapshot instead of the old time-driven circle. `CharacterState` gained
+  `heading` and `moving`.
+- `client/src/worker.ts` — builds the tiny map, finds a long A* route
+  (`-80,-5` → `80,-35`) and walks it. One `walker.tick(clock.speed)` per fixed
+  sim tick, so body progress tracks game time at every speed.
+- `client/src/main.ts` — interpolates heading with a shortest-arc lerp (no spin
+  across the ±π seam) and sets `character.rotation.y`, so the body faces travel.
+  Y is pinned to the standing offset (`CHARACTER_Y`, exported from
+  `character.ts`).
+- `tests/walker.test.ts` — 8 tests: start pose/heading, per-tick distance,
+  speed scaling, paused, corner turn + stop on the last node, stays on the
+  path, determinism, single-node path.
+- `tests/state.test.ts` — rewritten for the walker-supplied body (carries
+  heading/moving, reproducible, clock fields).
+
+**Verify:**
+
+- `npm test` → 9 files, 64 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- Headless Chrome + CDP, sampling `__character.position` every second: the
+  capsule walks the sidewalk at ~1.4 m/s (x −79 → −39 over ~30 s), z locked at
+  −5 (sidewalk centre line), `rotation.y` = 1.57 heading east. Travelled 119 m
+  in 32 s. Screenshot: blue capsule standing on the light-grey sidewalk, follow
+  camera tracking it.
+
+**Known issues:** the walk route is hard-coded in the worker (click-to-move is
+Step 2.5). The capsule is symmetric about Y, so heading is only visible in
+motion until the walk animation (Step 2.6). No turn-in-place easing — the body
+snaps to each new leg's heading.
+
+**Next:** Step 2.5 — click to move to the nearest graph node.
+
+---
+
+## Step 2.5 — Click to move
+
+**Done:**
+
+- `sim/graph.ts` — `nearest(x, z)` and `nearestEdgeNodes(x, z)` (endpoints of the
+  edge closest to a point, via a point-to-segment distance). A walking body is
+  always on an edge, so those two nodes are the only ones it can rejoin.
+- `sim/walker.ts` — `walkTo(graph, x, z, targetId)` resolves a click target into
+  a `Walker`. It tries **both** endpoints of the nearest edge and takes the
+  cheaper `(body → node) + A* cost`, then prepends the body's current position.
+  That stops a click ahead from walking backwards to a node behind it (a first
+  attempt tried every node and could rejoin at a disconnected one, so
+  `walkTo` wrongly "found" a route; fixed by restricting candidates to the
+  body's own edge). Returns null for unknown/unreachable targets.
+- `client/src/worker.ts` — accepts `{ walkTo: nodeId }` alongside `{ speed }`.
+  Each route replaces the old one and starts from the body's current spot, so
+  repeated clicks reroute with no snap.
+- `client/src/main.ts` — pointer up with ≤5 px movement (so camera drags do not
+  move the character) raycasts the ground plane, snaps to the nearest node and
+  posts the node id. Debug handle `__lastClick` records hit point + node.
+- `client/src/hint.ts` — added the `CLICK` line.
+- `tests/graph.test.ts` — +3: nearest node, empty graph, nearest edge endpoints.
+- `tests/walker.test.ts` — +4: off-node rejoin, walkTo route, unknown target,
+  unreachable target, and "does not walk backwards to a node behind the body".
+
+**Verify:**
+
+- `npm test` → 9 files, 72 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three chunk-size
+  note only).
+- Headless Chrome + CDP, top-down view, clicking the map: clicks resolve to the
+  right node (`__lastClick.node`), the body walks toward each click, a second
+  click to the far side reroutes it **forward** (x −69 → −62, no westward
+  detour), and a repeat click mid-walk keeps it moving.
+- Screenshot: capsule walking east along the sidewalk after a click.
+
+**Known issues:** clicks only reach the pedestrian graph (the nearest sidewalk
+node); clicking a road snaps to the nearest sidewalk node, which is intended for
+step 2.5. No destination marker. Route is still a single walk — no queue, no
+actions (`go_to` arrives in Phase 3).
+
+**Next:** Step 2.6 — basic procedural walk animation (arm/leg swing or bob).
+
+---
+
+## Step 2.6 — Basic walk animation
+
+**Done:**
+
+- `client/src/character.ts` — `createCharacter()` now returns
+  `{ group, update(dt, moving, distanceMoved) }` instead of a bare mesh. A parent
+  **group** carries world position + heading (the camera rig and `main.ts` target
+  it); the capsule **body child** carries the animation. While walking it bobs
+  (`BOB_HEIGHT` 0.05 m, one bob per `BOB_STRIDE_M` 1.4 m of travel) and leans
+  forward (`LEAN` 0.1 rad); while idle it breathes (`BREATH` 12 mm slow sine) and
+  settles upright. Lean is damped (`1 - exp(-12 dt)`), so stopping eases to rest
+  instead of snapping. Bob phase is driven by actual distance moved, so it matches
+  the walk speed and stops dead when the body stops. Cheap: two transforms a
+  frame, no skinning, no animation system.
+- `client/src/main.ts` — renders `character.group` (position x/z + heading), and
+  each frame passes `dt`, `currState.character.moving` and the frame's distance
+  moved to `character.update`. Added `__worker` debug handle so a headless check
+  can drive a walk directly (camera-follow clicks otherwise target the node the
+  body stands on).
+- `tests/character.test.ts` — 3 tests: bobs + leans while moving, settles upright
+  near rest height when idle, deterministic for identical inputs.
+
+**Verify:**
+
+- `npm test` → 10 files, 75 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three chunk-size
+  note only).
+- Headless Chrome + CDP, driving the worker (`postMessage { walkTo: '80,-5' }`):
+  idle → body-Y range 0.008 m (breath), lean 0; walking → body-Y range 0.042 m,
+  lean 0.1 rad, 21 sampled frames advancing. Idle and walk are visibly different.
+- Screenshot: capsule walking east along the sidewalk, follow camera tracking.
+
+**Known issues:** the body is still a capsule (low-poly human is Step 11.3), so
+"walk" reads as a bob + lean, not swinging limbs. The bound `this` in `update` is
+fine (arrow closures); no fairness issues. Nav/click UX unchanged from 2.5.
+
+**Next:** Phase 3 — Step 3.1, the needs model.
+
+---
+
+## Step 3.1 — Needs model
+
+**Done:**
+
+- `sim/needs.ts` — the ten needs from `world.md` §4 (`hunger`, `energy`,
+  `hygiene`, `social`, `fun`, `bladder`, `stress`, `mood`, `health`, `money`),
+  all 0..100 with **higher = better** (hunger 100 = full, bladder 100 = no urge).
+  `DECAY_PER_GAME_HOUR` holds the rates: hunger −4, energy −4, bladder −7,
+  hygiene −2.5, social −3, fun −3.5, stress +0.8 ambient, money 0 (transactions
+  only, so time alone never changes it).
+- `advanceNeeds(needs, gameHours)` advances in place and keeps the state
+  self-consistent: unmet basic needs (<25) add up to +0.5/h stress each,
+  starvation (<15 hunger) and stress >75 wear health down, then `mood` is
+  recomputed by `moodFrom` (55% mean of the basic needs, 25% calm, 20% health).
+  Everything clamps to 0..100; bad `gameHours` throws.
+- `NEED_START` — a rested morning (hunger 70, energy 80, bladder 90,
+  stress 20, health 90, money 40). `money` is "financial security" on the same
+  scale until the money/bills step.
+- `sim/headless.ts` — runs one game day at 20× (200 game seconds per tick, so
+  the sample lines are real hours) and prints the needs hourly.
+- `tests/needs.test.ts` — 10 tests: per-hour decay rates, money untouched by
+  time, mood derived + in range, clamping after 48 h, mood falling when the body
+  is neglected, stress accelerating on urgency, health loss while starving,
+  a full-day sanity run, decay table completeness, bad input.
+
+**Verify:**
+
+- `npm test` → 11 files, 85 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- `npm run sim:headless` → a believable curve: hunger 70 → 0 by 01:00, energy
+  80 → 0 by 03:00, bladder 90 → 0 by 20:00, stress 20 → 74, mood 77 → 24,
+  health 90 → 80. Neglect hurts; nothing leaves 0..100.
+
+**Known issues:** nothing consumes or restores needs yet — eating/sleeping
+arrives with actions (Step 3.4) and the utility AI (Step 3.5). The headless run
+therefore shows a pure decline, not a lived day. Needs are not yet in
+`SimState` or the HUD (Step 3.7).
+
+**Next:** Step 3.4 — action system (`go_to`, `eat`, `sleep`, …).
+
+---
+
+## Step 3.3 — First house
+
+**Done:**
+
+- `sim/home.ts` — the home as **data** (no Three.js): an 8×8 m footprint at
+  x −49..−41, z −19..−11 (north of the main street, clear of roads and every
+  sidewalk node), a floor, four walls (the south wall split into two pieces
+  around a 1.2 m door), a door panel, and four furniture boxes: bed, fridge,
+  shower, sofa. Each furniture box is also registered as a `SmartObject` at the
+  same position:
+  - `bed_home` → sleep/nap, 480 game min, energy +70, stress −15
+  - `fridge_home` → eat/cook, 30 min, hunger +45
+  - `shower_home` → hygiene, 20 min, hygiene +55, stress −5
+  - `sofa_home` → relax/fun/social, 45 min, range 2 m
+- `client/src/house.ts` — renders those boxes as one `InstancedMesh` per colour
+  (7 draw calls for the house), so furniture geometry stays in `/sim` and
+  Three.js stays in `/client`.
+- `client/src/main.ts` — builds the home once, adds the mesh, keeps a `__home`
+  debug handle (data + mesh) for headless checks; added `__renderer`/`__scene`
+  handles so a check can render a fixed viewpoint.
+- `tests/home.test.ts` — 7 tests: box inventory (1 floor, 5 wall segments, 1
+  door, 4 furniture), registry contents and offers, furniture positions match
+  their smart objects, all furniture inside the footprint, full-height walls and
+  a clear door gap, no footprint overlap with any road or pedestrian node, and
+  reproducible output.
+
+**Verify:**
+
+- `npm test` → 13 files, 102 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- Headless Chrome + CDP: `__home` reports 11 boxes, 4 registered objects at the
+  expected positions, door at (−45, −11), 7 instanced children. Fixed-camera
+  render shows the open-roof house with bed, fridge, shower and sofa inside and
+  the door gap in the south wall; render stats `calls 10`, `tris 386`.
+
+**Known issues:** the house has no roof (deliberate, so the camera sees inside —
+Step 11.1 adds real interiors/load-on-demand). No entrance link from the door to
+the pedestrian graph yet, and the character can walk through walls; both belong
+to the location graph (Step 4.1) and the action system's `go_to` (Step 3.4).
+`capacity` is not enforced until Step 3.4.
+
+**Next:** Step 3.4 — action system.
+
+
+---
+
+## Step 3.2 — Smart object model
+
+**Done:**
+
+- `sim/smart-objects.ts` — `SmartObject` (`id`, `type`, `location`, `position`,
+  `offers[]`, `useTime` in game minutes, `effects` keyed by `NeedKey`,
+  `capacity`, optional `reach`) exactly as `world.md` §8 needs, plus the fixed
+  `OFFERS` list (sleep, nap, eat, cook, hygiene, bladder, relax, fun, work,
+  study, buy, withdraw, pay_bills, exercise, rest, social, drink, travel, heal,
+  learn, teach, farm, feed, feed_pet, walk_pet, fly, wait).
+- `SmartObjectRegistry` — `add` (validates id, useTime, capacity, offers,
+  position, reach; rejects duplicates and unknown offers), `get`, `all`,
+  `byOffer(offer)`, and `nearestOffering(offer, x, z)` which only counts objects
+  inside their own `reach` (default `DEFAULT_REACH` 1.5 m) and breaks ties by
+  insertion order so runs stay deterministic. `add` copies `offers` so the
+  caller can't mutate registry state. `distanceToObject` helper exported.
+- Opening hours are deliberately **not** on the object: they come from its
+  `location` (Phase 4), so `location` is stored now.
+- `tests/smart-objects.test.ts` — 10 tests: add/get/all, duplicate reject, every
+  validation path, no internal leak, by-offer order, nearest-offering ("food"
+  picks fridge vs cafe by distance), reach respected, custom reach, deterministic
+  tie-break, distance helper.
+
+**Verify:**
+
+- `npm test` → 12 files, 95 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- `grep -rn three sim/` → no matches.
+
+**Known issues:** no objects are instantiated yet — the first house registers
+them (Step 3.3). `capacity` is stored but not enforced: occupancy tracking
+arrives with the action system (Step 3.4).
+
+**Next:** Step 3.3 — first house with furniture registered as smart objects.
+
+
+
+## Step 3.4 — Action system
+
+**Done:**
+
+- `sim/actions.ts` — the fixed `ACTION_KINDS` list (all 11 from the step),
+  `beginAction(request, ctx)` resolving a request into an `ActiveAction`, and
+  `ActiveAction` with `start` / `update(gameMinutes)` / `finish`. Two shapes:
+  - **travel** (`go_to`, `drive_to`) — walks the body to a graph node with the
+    existing `Walker`; `drive_to` is the same route plus an energy cost until the
+    car exists (Step 5.4).
+  - **object** (`eat`, `sleep`, `shower`, `use_toilet`, `relax`, `work`, `buy`) —
+    needs a smart object in reach offering the matching offer; use time and
+    effects come from that object.
+  - **timed** (`wait`, `talk_to`) — fixed duration, no object. `talk_to` requires
+    a target id (person store arrives in Phase 8).
+- Effects are **proportional to game time**: `update(15)` on the 30-minute fridge
+  applies half its hunger gain, so a partial action never over/under-applies.
+  `finish()` recomputes mood once; a travel action finishes when the walker
+  arrives.
+- `beginAction` returns `null` — never throws — for an unknown target, an object
+  that does not offer the action, or an object out of reach, so the utility AI
+  (Step 3.5) can pick something else.
+- `sim/needs.ts` — added `applyNeedEffects(needs, effects)` (clamped in place);
+  mood deliberately left to the caller so batched effects recompute it once.
+- `sim/walker.ts` — `advanceGameSeconds(seconds)` and `remainingDistance()`, so
+  an action can advance the walker by its own game minutes instead of a clock
+  tick. `tick(speed)` now shares the same `advanceDistance` path (unchanged
+  behaviour, all existing walker tests pass).
+- `tests/actions.test.ts` — 16 tests: exact action list; eat/sleep/shower/relax
+  effects and completion; rejection paths (no object in reach, wrong offer,
+  unknown node); `go_to`/`drive_to` travel + energy drain; `wait` is a no-op;
+  `talk_to` needs a target; proportional effects at half time; double finish;
+  bad minutes; determinism; and a synthetic desk/till/toilet proving
+  `work`, `buy`, `use_toilet` and all 11 kinds execute headless.
+
+**Verify:**
+
+- `npm test` → 14 files, 121 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- `npm run sim:headless` → unchanged clock/needs day.
+- `grep -rn three sim/` → no matches.
+
+**Known issues:** `work`/`buy`/`use_toilet` have no objects in the world yet
+(office, shop and a toilet arrive in Phase 4 / the house extension); the tests
+drive them against a synthetic registry. `drive_to` does not actually drive —
+it is a walk with an energy cost until the player car exists (Step 5.4).
+`talk_to` has no person store until Phase 8. Actions are not yet chosen by
+anything (utility AI is Step 3.5) and not rendered (Step 3.6).
+
+**Next:** Step 3.5 — utility AI that scores actions and picks the best.
+
+
+
+## Step 3.5 — Utility AI and action queue
+
+**Done:**
+
+- `sim/utility.ts` — `urgency(needValue)` is `(1 - need/100)²`, so a real need
+  dwarfs a mild one. `timeBonus(kind, clock)` is a small additive preference
+  (sleep at night, meals at 07/12/18, work on weekday 09:00–17:00, and a
+  penalty for daytime naps and off-hours work). `scoreActions(ctx)` scores one
+  candidate per drive (`use_toilet`, `eat`, `sleep`, `shower`, `relax`, `work`),
+  each against the nearest object that offers it, minus
+  `0.004 × distance`. `chooseAction(ctx)` returns the best request above
+  `CHOICE_THRESHOLD` (0.2) or null when nothing is worth doing. Table order is
+  the deterministic tie-break; no `Math.random`. Drives without an object in
+  the world (work has no desk until Step 4.2) score nothing, so nothing is
+  invented.
+- `sim/action-queue.ts` — `ActionQueue` (FIFO `enqueue` / `shift` / `size` /
+  `clear`), so a plan or an LLM decision can be handed over as a list.
+- `sim/agent.ts` — `CharacterAgent` owns the needs and runs one action at a
+  time: needs decay by the tick's game minutes, the current action updates,
+  then, when idle, the next request comes from the queue (if any) else the
+  utility AI. A blocked object action is not dropped: the agent walks to the
+  object with `approachObjectAction` and retries the same request on arrival.
+  `history` records `{ at, kind, targetId }` for every action start (feeds the
+  life log in Step 3.7).
+- `sim/actions.ts` — exported `offerFor(kind)` so the utility AI can ask the
+  registry which objects serve an action, and added `approachObjectAction` (a
+  `go_to` that walks to a point just inside the object's reach). It is a direct
+  leg, not a graph route, because furniture has no graph node; Step 4.1 replaces
+  it with real entrances.
+- `sim/headless.ts` — now runs the agent, not just the needs, and prints the
+  day's action history plus the end-of-day needs.
+- `tests/utility.test.ts` — 11 tests: urgency curve, time-of-day bonuses,
+  toilet picked when the bladder is emptiest, the nearer of two fridges, null
+  when nothing is urgent, FIFO queue, and a 24-hour day that eats, sleeps,
+  showers and relaxes; walks to an object before using it; recovers energy; is
+  deterministic; and runs a queued action ahead of the utility choice.
+
+**Verify:**
+
+- `npm test` → 15 files, 132 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- `npm run sim:headless` → a believable day from hunger 30 / energy 10:
+  `07:03 go_to bed` → `07:06 sleep` → `15:10 go_to fridge` → `15:13 eat` →
+  `15:46 relax sofa` → `16:33 eat` → `17:06 shower` → `17:36 relax` →
+  `18:26 sleep`. End needs: energy 93, stress 1, health 85.
+- `grep -rn three sim/` → no matches.
+
+**Known issues:** the house still has no toilet, so the bladder drive has no
+target and drains to 0 over a day — a toilet object is added in Phase 4 (the
+action already supports it). `social` also decays with no `talk_to` target
+(person store is Phase 8). The walk to furniture is a straight leg through the
+wall (location graph/entrances are Step 4.1). The client worker still runs the
+old hard-coded walk; wiring the agent into it and rendering the actions is
+Step 3.6.
+
+**Next:** Step 3.6 — visual actions (walk to the fridge, eat, lie down, action
+text above the character).
+
+---
+
+## Step 3.6 — Visual actions
+
+**Done:**
+
+- `client/src/worker.ts` — the worker now runs the real `CharacterAgent` (needs
+  + utility AI + actions) instead of the hard-coded walk. One fixed tick is
+  `GAME_SECONDS_PER_TICK * speed` game seconds, so actions and needs track the
+  clock at every speed. A click enqueues `{ kind: 'go_to', targetId }` on the
+  agent's queue, so it never cancels what the character is doing. The body
+  snapshot keeps the last heading when a walk finishes, so there is no snap.
+- `sim/state.ts` — `SimState` gained `action: { kind, targetId? } | null` and
+  `computeState` takes it as an optional 4th argument (defaults to null, so the
+  existing tests are unchanged).
+- `sim/actions.ts` — `ActiveAction.bodySnapshot` exposes the walker snapshot
+  (heading + moving) for travel actions, so the renderer gets heading too.
+- `client/src/character.ts` — pose system: `stand` / `sit` / `lie` / `eat`
+  transforms, damped so they ease in instead of snapping. Walking bob/lean stays
+  on top of the pose. Action label: **one fixed-size canvas (512×64) + one
+  sprite**, repainted only when the text changes; fixed size matters because
+  resizing a canvas after its texture upload leaves the GPU copy at the old size
+  (that bug showed the previous action's text). Skipped headless (no `document`),
+  so the unit tests still import the module in Node.
+- `client/src/main.ts` — maps action kind → pose and label text. `go_to` reads
+  "walking to <target>", other actions read their verb ("eating", "sleeping",
+  "relaxing"…). Idle hides the label. The label repaint happens on state
+  messages, not in the frame loop.
+- `client/src/hint.ts` — the CLICK line now says "queue a walk".
+- Tests: `tests/character.test.ts` +3 (lie/stand ease, sit lower than stand,
+  label is a no-op headless); `tests/state.test.ts` +1 (action carried, null
+  default). 136 tests total.
+
+**Verify:**
+
+- `npm test` → 15 files, 136 tests passed.
+- `npm run lint` → no issues.
+- `npm run build` → clean (only the pre-existing Three chunk-size note).
+- `grep -rn three sim/` → no matches (only the word "three" in comments).
+- Headless Chrome + CDP, one game day at 20×: actions ran
+  `go_to:fridge_home → eat:fridge_home → relax:sofa_home → go_to:shower_home →
+  shower → sleep:bed_home`, matching the headless sim. Sample poses: eating
+  `bodyY 0.86, rotX +0.25`; sleeping `bodyY 0.33, rotX −1.56` (lying flat).
+- Label: `userData.text` tracked the action (`"eating"`, `"sleeping"`), sprite
+  visible, and a frozen-frame screenshot at 10:19 reads **"eating"** above the
+  character beside the fridge. Idle hides it.
+- Render cost with the agent + label: `calls 12`, `tris 532` (was 11/530), so
+  the label costs one sprite draw call.
+
+**Known issues:** still no toilet object, so the bladder drive has no target and
+drains over a day (Phase 4). The walk to furniture is a straight leg through the
+wall (location graph/entrances are Step 4.1) — the character visibly walks
+through the west wall to reach the bed. Poses are coarse capsule stand-ins (real
+animation is Step 11.3). Click-to-move now queues behind the current action, so
+a click while the character is eating does nothing until it finishes.
+
+**Next:** Step 3.7 — needs bars panel and life log.
+
+---
+
+## Step 3.7 — Needs panel and life log
+
+**Done:**
+
+- `sim/state.ts` — `SimState` gained optional `needs` and `history`; `computeState`
+  takes them as 5th/6th arguments. Optional, so every existing call and test is
+  unchanged; the worker passes `agent.needs` and `agent.history`.
+- `client/src/needs-panel.ts` — one row per `NEED_KEYS` entry, each a track +
+  fill bar. Rows are built once; `update` only mutates fill width and colour
+  (green ≥60, amber ≥30, red below) at ~4 Hz. Stress inverts its colour scale so
+  a high stress bar reads red, not green.
+- `client/src/life-log.ts` — appends one line per new `ActionRecord`
+  (`"08:12 — Alex is hungry and eats"`), reading straight from the history the
+  sim posts, so it survives speed changes and never double-logs (it tracks how
+  many records it has seen). Caps at 100 lines and auto-scrolls to the newest.
+  `describeRecord` is pure and unit-tested; a clicked graph-node target
+  (`80,-5`) reads "goes for a walk" instead of "goes to the 80".
+- `client/src/main.ts` — both panels wired into the worker message handler.
+  Panel ids `#needs` (under the stats box) and `#lifelog` (bottom right).
+
+**Verify:**
+
+- `npm test` → 16 files, 141 tests passed (new `tests/life-log.test.ts`: line
+  text per kind, node-target fallback, needs + history carried in `SimState`,
+  both still optional).
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- Headless Chrome + CDP, one game day at 20×: the panel shows ten bars with live
+  widths/colours (e.g. `energy 100% green`, `hunger 0% red`, `stress 9% green`),
+  and the log reads top to bottom
+  `07:00 goes to the fridge → 07:03 is hungry and eats → 10:37 relaxes →
+  16:17 relaxes → 17:37 goes to the shower → 17:44 takes a shower → 18:04 goes
+  to the bed → 18:07 is tired and sleeps → 02:11 is tired and sleeps`.
+- Screenshot: both panels over the scene, log auto-scrolled, render cost
+  unchanged at `calls 12`, `tris 532`.
+
+**Known issues:** the bars show no numeric value (colour + width only). The log
+has no scrollback/interaction and is not persisted (saves are Step 7.6). Entries
+repeat for the same action kind because each records a new action start, not a
+summary. No toilet object yet, so `bladder` and `social` drain to 0 over a day
+(same as Step 3.6).
+
+---
+
+---
+
+## Step 4.1 — Location graph
+
+**Done:**
+
+- `sim/location.ts` — `Location` nodes from `world.md` §9: `id`, `name`, `type`,
+  optional `district`, `openingHours`, `roles`, `entrances`, `smartObjectIds`,
+  optional `capacity`. An `Entrance` carries `{ id, x, z, nodeId }` and is
+  checked against the pedestrian graph by the data builder. No Three.js, no DOM.
+- Opening hours: `OpeningHours.week` is **7 entries, Monday first**, each a
+  `[open, close]` window in minutes after midnight or `null` (closed). `close`
+  may exceed 24:00, so a bar open 18:00–02:00 is `[1080, 1560]`. `isOpen(hours,
+  { weekday, hour, minute })` walks the week into absolute minutes and also
+  checks the next week, so a Sunday-night window spilling into Monday is open.
+  Close is exclusive. `dailyHours` / `weekdayHours` helpers, `ALWAYS_OPEN`, and
+  `assertOpeningHours` (Monday-first week, integer minutes, close > open,
+  close ≤ 2880).
+- `LocationRegistry` — `add` (validates + deep-copies week/entrances/roles/
+  smartObjectIds so callers can't mutate state), `get`, `require` (throws like
+  `Graph.getNode`), `all`, `isOpen(id, time)`, `byRole(role)`, and
+  `objectsAt(id, smartObjectRegistry)`.
+- `sim/locations.ts` — town location data. `createHomeLocation(graph)` snaps the
+  home's front door to the nearest pedestrian node and lists the house furniture
+  as the home's smart objects; `createTownLocations(graph)` builds the registry.
+- `tests/location.test.ts` (13) — open/closed inside/outside a window, a
+  past-midnight bar, a Saturday-night spill into Sunday, a Sunday-night window
+  wrapping to Monday, weekday-only office closed at weekends, all-null week,
+  minutes-into-week, malformed-hours rejection, registry add/read/duplicate,
+  entrance validation, `isOpen`/`byRole`, `objectsAt`, and no internal-state leak.
+- `tests/locations.test.ts` (3) — the home's always-open hours, its entrance
+  snapped to a real graph node, and its furniture listed as smart objects.
+
+**Verify:**
+
+- `npm test` → 18 files, 157 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three chore
+  chunk-size note only).
+- No Three.js in `/sim` (`location.ts` / `locations.ts` import only sim data).
+
+**Known issues:** only the home is a location so far; the office, shop and other
+places arrive in Steps 4.2/4.3 and the utility AI/schedule does not consult
+opening hours yet (Step 4.4). `capacity` is stored but not enforced.
+
+---
+
+## Step 4.2 — Workplace
+
+**Done:**
+
+- `sim/office.ts` — Brightwater Logistics office as **data**: a 10×8 m box
+  building at x 10..20, z −19..−11 (north of the main street, clear of every
+  road and sidewalk node), floor, five wall boxes with the south wall split
+  around a door, and three smart objects: `desk_office` (offers `work`,
+  `study`, 120 game min), `coffee_office` (`drink`, `rest`) and
+  `meeting_office` (`social`).
+- `sim/job.ts` — the paid window: `isPaidTime(clock)` (Mon–Fri, 09:00 ≤ hour <
+  17:00) and `payForWork(clock, minutes)` with `PAY_PER_GAME_HOUR = 2.5` money
+  (financial-security points) per game hour. Pure, headless, no clock mutation.
+- `sim/agent.ts` — pays on the `work` action each tick for **only the part of
+  the tick actually spent working** (`ActiveAction.remainingMinutes`), so the
+  last partial tick does not over-credit. Added **door-first routing**: an
+  object chosen in a building more than 20 m away is reached by walking to the
+  building's door node first, then approaching the object; the door is refused
+  when it snapped to a node more than 15 m away, so the tiny test map's sparse
+  nodes never make a wrong-node detour beat walking straight.
+- `sim/actions.ts` — `ActiveAction.remainingMinutes` (game minutes left on an
+  object/timed action; 0 for travel).
+- `sim/locations.ts` — the office is now a location (weekday 09:00–17:00 hours
+  built from the `job.ts` constants, role `office_worker`, door snapped to the
+  nearest node) alongside the home.
+- `sim/world.ts` — `createWorld()` builds the map, home, office, one **merged**
+  flat smart-object registry for the brain, and the location registry. Worker,
+  headless run and tests all build the world the same way.
+- `client/src/house.ts` — `createHomeMesh` became `createBuildingMesh(boxes)`;
+  the client renders the office with the same instancing path. `main.ts` builds
+  `createWorld()`, adds the office mesh, `__office` debug handle.
+- `client/src/worker.ts` — uses `createWorld()` and passes `locations` to the
+  agent, so door-first routing runs in the live app.
+- `tests/office.test.ts` (6) — box inventory, desk/coffee/meeting offers, every
+  object inside the footprint, full-height walls, a clear door gap, no overlap
+  with roads/nodes, reproducible.
+- `tests/job.test.ts` (3) — paid window edges (09:00 in, 17:00 out, weekends
+  and evenings off), full/partial-hour pay, zero off-window and for bad
+  durations.
+- `tests/office-work.test.ts` (3) — a rested Monday 09:30 agent walks to the
+  desk and money rises; the same desk work on a Saturday earns nothing;
+  deterministic across two runs.
+
+**Verify:**
+
+- `npm test` → 21 files, 169 tests passed.
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three
+  chunk-size note only). `npm run sim:headless` → a lived day that now includes
+  office hours.
+- Headless Chrome + CDP (`scripts/check-office.mjs`, dev on :5174): at 20× the
+  character walked into the office, sat at the desk (`work desk_office` at
+  09:47) and money rose 40 → 48.9 over the work stretch. Screenshot from above
+  shows the office interior with the desk, coffee machine and meeting table, the
+  character at the desk and the label "working"; stats `calls 11–12`,
+  `tris ~520`.
+
+**Known issues:** the office has no roof (same as the home — Step 11.1) and no
+interior entrance graph, so the walk from door to desk is a straight leg through
+the wall (real indoor nodes are a later step). `work`'s `stress +5` effect and
+the coffee/meeting objects exist but the utility AI does not yet score
+`drink`/`rest`/`social` at the office. Money is still the 0..100 security
+scale; real salary/rent numbers are Step 4.5. `scripts/check-office.mjs` and
+`scripts/screenshot.mjs` are manual dev tools (not in the test suite); `shots/`
+is git-ignored.
+---
+
+## Step 4.3 — Shop
+
+**Done:**
+
+- `sim/food.ts` — the pantry: `START_FOOD_STOCK` 2 meals, `GROCERY_MEALS` 6 per
+  run, `GROCERY_COST` 12 money points, `LOW_FOOD_STOCK` 1. Plain constants so the
+  shop price and the agent's stock can never disagree.
+- `sim/shop.ts` — Main Street Supermarket as **data**: a 10×8 m box building
+  south of the main street (x −30..−20, z 11..19, clear of every road and
+  sidewalk node), floor, five walls with the north wall split around a door, and
+  two smart objects that both offer `buy`: `shelf_supermarket` and
+  `till_supermarket` (each costs `GROCERY_COST`).
+- `sim/utility.ts` — food stock awareness: with a pantry at 0, `eat` is not
+  scoreable at all and a `buy` drive appears (same hunger urgency) **only when
+  the shop is open**. `UtilityContext` gained optional `foodStock` and
+  `shopOpen`, so every older caller and test is unchanged.
+- `sim/agent.ts` — owns `foodStock` (constructor default `START_FOOD_STOCK`).
+  A finished `eat` uses one meal; a finished `buy` adds `GROCERY_MEALS` and the
+  object's own effect pays the cost. The utility context asks the location
+  registry whether the shop is open.
+- `sim/locations.ts` — the shop is a location, every day 08:00–21:00
+  (`SHOP_OPEN_MINUTE` / `SHOP_CLOSE_MINUTE`), role `shopkeeper`, door snapped to
+  the nearest node. `sim/world.ts` builds it and merges its objects.
+- `sim/state.ts` — `SimState.foodStock` (optional 7th argument), so the client
+  can see the pantry.
+- `client/src/main.ts` — renders the shop with the shared `createBuildingMesh`,
+  `__shop` debug handle, plus `__setFoodStock` / `__foodStock` handles for
+  headless checks. `client/src/worker.ts` accepts `{ foodStock }` and posts it.
+- `tests/shop.test.ts` (6) — box inventory, both buy objects and their cost, all
+  objects inside the footprint, full-height walls, a clear door gap, no road or
+  node overlap, reproducible.
+- `tests/shopping.test.ts` (5) — stock constants; empty pantry + open shop
+  scores `buy` and no `eat`; empty pantry + closed shop scores neither; a full
+  pantry eats and never shops; and a headless run where the character starts
+  with an empty pantry, shops, then eats.
+
+**Verify:**
+
+- `npm test` → 23 files, 180 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean.
+- `npm run sim:headless` → a lived day that walks to the office desk at 16:33
+  and works, then eats at home.
+- Headless Chrome + CDP (`scripts/check-shop.mjs`, dev on :5180): the shop mesh
+  renders from its box data (9 boxes, 5 instanced children, shelf + till
+  registered), the pantry was emptied through the debug handle, and the
+  character then ran `buy till_supermarket` at 12:14 with stock 0 → 6 and ate at
+  12:54. Render cost with three buildings: `calls 11–21`, `tris 520–736`.
+
+**Known issues:** shopping is only driven by the empty pantry (no "restock while
+you are near the shop" nudge), and the shop is a box building with no roof like
+the others (Step 11.1). Food stock is not persisted yet (saves are Step 7.6).
+Money is still the 0..100 security scale; real salary/rent numbers are Step 4.5.
+
+**Next:** Step 4.4 — schedule support (time blocks as strong preferences).
+
+---
+
+## Step 4.4 — Schedule support
+
+**Done:**
+
+- `sim/schedule.ts` — `ScheduleBlock` (`startHour`, `endHour`, `label`,
+  `prefer: ActionKind[]`, `bonus`) and `Schedule` (a list of blocks).
+  `scheduleFor(clock)` returns `WEEKDAY_SCHEDULE` (Mon–Fri) or
+  `WEEKEND_SCHEDULE` (Sat–Sun). `scheduleBonus(schedule, kind, hour)` sums the
+  bonus of every block that covers the hour **and** favours the kind, so
+  overlapping blocks add up (lunch inside work). Blocks may end past midnight
+  (`23 → 31`), and the wrap is checked for both `hour` and `hour + 24`, so the
+  night block covers 23:00–07:00 with no special case in the caller.
+- The weekday routine: night 23:00–07:00 sleep, 07:00–09:00 shower + breakfast,
+  lunch 12:00–13:00 eat, work 09:00–17:00, home 17:00–19:00 eat, evening
+  17:00–23:00 relax. The weekend routine: night to 08:00, late morning, lunch,
+  relaxed afternoon and evening, **no work block at all**.
+- Bonuses are all **under 1**, so they are strong preferences, never hard rules:
+  a need at zero (urgency 1) still beats any routine nudge. That is what lets a
+  starving character eat at work and a tired one sleep early.
+- `sim/utility.ts` — `UtilityContext.schedule?`; `scoreDrive` adds
+  `scheduleBonus` on top of `timeBonus`. Optional, so old callers and tests are
+  unchanged.
+- `sim/agent.ts` — the utility context passes `scheduleFor(world.clock)`, so the
+  routine runs in the worker, the headless run and the tests alike.
+- `tests/schedule.test.ts` (6) — weekday vs weekend schedule, block lookup with
+  the midnight wrap, bonus only for favoured kinds, overlapping blocks add,
+  every bonus stays under a full need's urgency, reproducible.
+- `tests/weekday-routine.test.ts` (4) — over one simulated Monday: every `work`
+  start lands inside 09:00–17:00, the evening has eating or relaxing and no
+  work, the character turns in at night, and the day is deterministic.
+
+**Verify:**
+
+- `npm test` → 25 files, 190 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean.
+- `npm run sim:headless` → breakfast at 07:10, office work 16:40, evening at
+  home, bed at 21:36 — the weekday shape now appears without any hard rule.
+- Headless Chrome + CDP (`scripts/check-office.mjs`, dev on :5180): at 20× the
+  office desk is reached at 10:11, money 40.1 → 48.7 during the work block.
+
+**Known issues:** the schedule is a fixed pair of tables, not yet editable per
+character (the LLM planner in Phase 6 replaces the block list). Weekend-specific
+activities (park, visit) only exist from Step 4.6. Blocks do not consider
+opening hours on their own; the object and shop checks still gate them.
+
+**Next:** Step 4.5 — money and bills (salary, grocery cost, rent, low-money
+stress).
+
+---
+
+## Step 4.5 — Money and bills
+
+**Done:**
+
+- `sim/money.ts` — one real currency in a `Ledger { cash, debt, rentDay }`,
+  starting at `¤900` cash with `¤900` debt (a student loan, so the security
+  bar does not open at 100).
+  - `earnSalary(ledger, minutes)` pays `SALARY_PER_GAME_HOUR` =
+    `MONTHLY_SALARY (1800) / PAID_HOURS_PER_MONTH (40)`. 40, not 160, because
+    the routine actually works about two paid hours a workday; 1800 over 40 h
+    is a liveable wage and matches what the day loop really earns.
+  - `payFor(ledger, 'groceries' | 'rent', amount)` never leaves cash negative:
+    any shortfall rolls into debt.
+  - `chargeRent(ledger, clock)` charges `RENT_PER_MONTH` (600) once on the 1st
+    of each fixed-28-day month (`rentDay` guard), so a tick pass never
+    double-charges.
+  - `securityFrom(ledger)` maps cash and debt onto the existing 0..100 `money`
+    need (¤600 cash = 100, ¤90 debt = −1 point), so the brain, the utility AI
+    and the needs panel keep their old scale.
+  - `moneyStressDelta(ledger, hours)` adds stress while broke (up to 3/h,
+    scaling with the shortfall) and eases it slightly when comfortable.
+- `sim/job.ts` — now the paid window only (`isPaidTime`, 09:00–17:00
+  Mon–Fri); `payForWork` returns real salary from `money.ts`, so pay and bills
+  use one rate.
+- `sim/agent.ts` — owns a `ledger`; sets `needs.money = securityFrom(ledger)` at
+  construction, each tick, on salary and on a grocery bill; charges rent on the
+  tick it is due; applies money stress; a finished `buy` pays `GROCERY_COST`
+  once. Grocery cost left the shop objects' `effects`, because a cost is paid
+  from the wallet, not from a need.
+- `sim/state.ts` / `client/src/worker.ts` — `SimState.cash` and `SimState.debt`,
+  posted from the worker (7th/8th optional args of `computeState`).
+- `client/src/hud.ts` — wallet line under the date: `¤455 cash · ¤900 debt`.
+- Tests:
+  - `tests/money.test.ts` (9) — starting wallet, salary credit, no negative
+    cash, rent once a month only, unpaid rent becomes debt, first-of-month on
+    the 28-day calendar, broke vs comfortable stress, bad payment rejected,
+    a month of salary covers the rent.
+  - `tests/money-curve.test.ts` (4) — a real 30-day headless run: rent is
+    charged when the month turns over, cash moves between a believable min and
+    max, the security need stays in 0..100, and the whole month is
+    deterministic.
+  - `tests/job.test.ts` rewritten for the salary rate; `tests/office-work.test.ts`
+    now asserts cash rises while at the desk and stays flat on a Saturday.
+  - `tests/shop.test.ts` no longer expects a money effect on the shelf/till.
+
+**Verify:**
+
+- `npm test` → 27 files, 204 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean.
+- 30-day headless trace: cash 300 after the day-1 rent, climbs to ~1470 by
+  day 27 on salary, drops 600 on day 29 (next rent) — a sawtooth a month would
+  actually look like.
+- Headless Chrome + CDP (`scripts/check-money.mjs`, dev on :5180): HUD shows
+  the wallet line from the first frame (`¤300 cash · ¤900 debt` after rent),
+  the desk is reached at 10:07 and cash is `¤455` by 13:37, climbing steadily.
+
+**Known issues:** salary is credited per worked minute, not as a monthly
+payslip (a payslip event would be nicer but nothing needs it yet). Debt never
+repays itself; there is no loan action. Grocery cost is a constant, not a
+price that varies with the pantry. Money is not persisted yet (saves are Step
+7.6). Rent is charged on the 1st; a game started mid-month sees the first
+charge only on the next 1st.
+
+**Next:** Step 4.6 — weekend behaviour (park walk, shopping, friend visit
+placeholder, rest).
+
+---
+
+## Step 4.6 — Weekend behaviour
+
+**Done:**
+
+- `sim/park.ts` — `park_central`, a 24×18 m grass area south-east of the main
+  street (x 8..32, z 6..24), with a pond slab and **two benches** registered as
+  smart objects. Benches offer `relax`, `social` and `rest`, so the "friend
+  visit placeholder" is the character walking to the park and sitting down: a
+  40-minute relax that restores fun, social and stress. There is no person store
+  until Phase 8.
+- `sim/outing.ts` — the weekend scoring rules, kept small and testable:
+  - `outingBonus(clock, kind, location, fun)` — +1.5 for relaxing at the park on
+    Sat/Sun between 09:00 and 12:00 while fun is under 80; −1.5 for the park at
+    any other time (weekday, evening, or after the outing is done), which sends
+    the character **home** instead of camping on a bench.
+  - `ERRAND_BONUS` (0.9) — a weekend daytime grocery run while the pantry is at
+    `LOW_FOOD_STOCK` or below, so "shopping" happens at the weekend without
+    needing an empty pantry first.
+- `sim/utility.ts` — every object of a drive is now scored, not just the nearest
+  one, so a bonus can make a far bench worth the walk; a positive routine bonus
+  is capped at the drive it doubles (`min(bonus, needScore)`), so a full need
+  never wins on schedule alone. `scoreDrive` is exported for tests.
+- `sim/agent.ts` — when nothing scores, the character walks **home** if it is
+  more than 20 m from the door (`walkToPointAction`, a direct leg to the door
+  rather than a map node, because the nearest node can be a shorter walk than
+  the trip), then idles there.
+- `sim/schedule.ts` — `WEEKEND_SCHEDULE` morning block starts at 07:00 (was
+  08:00) so the weekend day is not one long gap with no preference.
+- `sim/locations.ts` — `createParkLocation` (always open, west gate snapped to
+  the nearest node), registered in `createTownLocations`; `sim/world.ts` exposes
+  `world.park` and merges its registry.
+- `client/src/main.ts` — park rendered from its box data with the shared
+  `createBuildingMesh`, debug handle `__park`, four buildings total.
+- Tests:
+  - `tests/park.test.ts` (5) — floor/pond/benches, offers and effects, clear of
+    the road, gate snaps to a node, reproducible.
+  - `tests/outing.test.ts` (5) — weekend daylight bonus only, other actions and
+    places unaffected, weekday/evening penalty, stop after enough fun, outside
+    hours.
+  - `tests/weekend.test.ts` (6) — one simulated Saturday and Sunday at 20×: park
+    visit happens, no park on Monday, no work at the weekend but work on Monday,
+    action mix differs, the day is deterministic, the park location is open.
+
+**Verify:**
+
+- `npm test` → 30 files, 220 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean.
+- Headless comparison (20×, same start): **Saturday** — breakfast, park
+  `relax bench_park` 09:56–11:43, then `buy till_supermarket` (grocery errand),
+  home, bed 18:00. **Monday** — shower, desk `work` 10:13–16:23, sofa `relax`,
+  bed 20:46. Different places, different time use, no work at the weekend.
+- Headless Chrome + CDP (`scripts/check-park.mjs`, dev on :5180): park renders
+  from its 4 boxes with 3 instanced children and both benches registered;
+  four buildings cost `calls 12`, `tris 532`, fps 48 in headless software GL.
+- Re-ran the earlier browser checks after the 4.6 changes: shop check still
+  buys at 13:40 and eats (stock 6), money check still pays at the desk
+  (¤300 → ¤455). No 4.3/4.4/4.5 regressions.
+
+**Known issues:** the park is a grass slab with a pond, no paths or props yet
+(Step 11.2). The "friend visit" is a bench sit, not a conversation, until Phase
+8 adds people. The outing is a fixed 09:00–12:00 window, not a plan the LLM can
+move. `assets/raw`/models untouched.
+
+**Next:** Step 4.7 — mini town layout (houses, shops, office, park, school,
+clinic by boxes, instanced).
+
+---
+
+
+
+
+## Step 4.7 — Mini town layout
+
+**Done:**
+
+- `sim/district.ts` — the first pass of the town from `world.md` §2.1, as box
+  data only (no Three.js, no DOM): four houses on the west residential row,
+  one terrace house on the cross street, the Corner Café, Main Street Bakery,
+  Brightwater Clinic and Brightwater Primary School. Each building is a
+  `DistrictBuilding` (`id`, `name`, `type`, `district`, footprint with a door
+  point, `boxes`), so a new building is one data entry, not new render code.
+  - Every building is built by one shared layout function: floor, four walls
+    with the door wall split around a 1.2 m gap, a door panel, a flat roof slab
+    with a 1 m overhang, street-facing glass panels, and a sign band over the
+    entrance on shops/cafés/clinic.
+  - Deterministic: a fixed spec table, no randomness, so two builds are equal.
+- `sim/world.ts` — `WorldData.district`, built by `createDistrict()`, exposed
+  next to the home/office/shop/park. The buildings have **no** locations or
+  smart objects yet (later steps), so behaviour is unchanged.
+- `client/src/palette.ts` — one town palette (10 colours) and
+  `materialFor(colour)`, which snaps any box colour to the nearest palette
+  entry and caches one `MeshLambertMaterial` per entry. The whole town (roads,
+  pavements, all buildings) now renders in **12 materials / 12 meshes**.
+- `client/src/house.ts` — uses the shared palette materials, the shared unit
+  box geometry, and scratch vectors (no per-box allocation at build time).
+- `client/src/main.ts` — the district is drawn with the existing
+  `createBuildingMesh(world.district.boxes)` (instanced per palette colour) and
+  exposed as `__district` for headless checks.
+- `scripts/check-town.mjs` — manual headless-browser check (not in the test
+  suite) reporting building count, box count, draw calls, triangles, materials
+  and a walk across the town.
+- `tests/district.test.ts` (7) — building types and districts, every building
+  has a floor/four walls/door/roof and a name, nothing overlaps a road, a
+  pedestrian node, the home, office, shop or park, or another district
+  building, every door sits on its footprint edge with a matching door panel,
+  every district door reaches the home door by A*, and home ↔ work ↔ shop ↔ park
+  are all walkable, plus reproducibility.
+
+**Verify:**
+
+- `npm test` → 31 files, 227 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (only the pre-existing
+  Three chunk-size note).
+- `grep -rn three sim/` → no matches (district data is headless).
+- Headless Chrome + CDP (`scripts/check-town.mjs`, dev on :5180): 9 buildings,
+  93 boxes, 10 instanced children, **12 materials**, `calls 19`, `tris 1,600`,
+  fps 48 (headless software GL). Walking to the far east node still moves the
+  character with the new buildings in the scene.
+- Screenshots from above and at street level: the residential row (cream/sage
+  walls, brown/slate roofs, blue windows) north of Main Street, the café,
+  bakery and school facing the cross/side streets, the clinic east of the park,
+  all sitting behind a sidewalk and clear of the roads.
+
+**Known issues:** these nine buildings are scenery only — they have no
+locations, entrances on the graph or smart objects (later steps). Shapes are
+one-box shells with flat roofs; roof shapes, gardens, fences and signs are
+Phase 14. The district boxes also cost draw calls only through the shared
+palette, so a bigger town will need chunk streaming (Step 12.2) rather than
+one flat list.
+
+**Next:** Phase 5 — Step 5.1, the road lane graph.
+
+---
+
+## Step 5.1 — Lane graph
+
+**Done:**
+
+- `sim/lanes.ts` — the directional road network for cars, separate from the
+  pedestrian graph (`world.md` §2.2). `LaneGraph` holds directed edges with a
+  `speed` (metres per real second at 1×, matching the walker's pace), a computed
+  `length` and a `kind` (`lane | turn | uturn`). Nodes are created from edge
+  endpoints, so the tables cannot contradict each other; duplicate or
+  self-looping edges throw. `outgoing(id)` gives a car its only legal moves.
+- `createLaneNetwork()` lays the lanes over the same three roads as `map.ts`:
+  right-hand traffic 2 m off the centre line (eastbound on the south lane,
+  westbound on the north, and the same for the cross street), 12 through lanes,
+  18 turn edges across two junctions, and 5 U-turns at the map edges so every
+  node has an exit and the network is one directed cycle.
+- Junctions are explicit `LaneJunction` records: a bounding box, every approach
+  node mapped to its axis (`main | cross | side`) and the two axes that will
+  take turns at a light (step 5.3). At a junction a car may leave on any other
+  arm (straight/left/right) but not U-turn.
+- `sim/world.ts` — `WorldData.lanes` next to the walk graph, built by
+  `createLaneNetwork()`.
+- `client/src/lanes.ts` — debug overlay: one line per directed lane, coloured by
+  kind (yellow lanes, cyan turns, pink U-turns), plus one instanced white arrow
+  per lane so direction reads without zooming. Toggled with **L**.
+- `client/src/hint.ts` — the L key listed.
+- `scripts/check-lanes.mjs` — manual headless-browser check (not in the suite).
+- `tests/lanes.test.ts` (8) — node creation and validation, directedness,
+  right-hand-traffic sides, both junctions and their approaches, every junction
+  approach has ≥ 2 exits, edge U-turns, full directed reachability by BFS,
+  reproducibility, world wiring.
+
+**Verify:**
+
+- `npm test` → 32 files, 238 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- `grep -rn three sim/` → no matches (lane data is headless).
+- Browser check (`scripts/check-lanes.mjs`, dev on :5180): 24 nodes, 35 edges
+  (12 lane, 18 turn, 5 uturn), both junctions reported. Overlay hidden renders
+  `calls 19 / tris 1,600`; shown `calls 23 / tris 1,880` — four draw calls for
+  the whole network.
+- Screenshot from above: yellow lane lines with white arrows on both sides of
+  every road, cyan turn edges fanning out inside each junction.
+
+**Known issues:** the lane graph is drawn for debugging only; no car uses it
+until Step 5.2. Lanes are straight segments with no lane-change moves. The
+U-turn edges are simple short hops at the map edge, not painted on the road.
+
+**Next:** Step 5.2 — 10 instanced AI cars driving random lane routes with
+car-following distance.
+
+---
+
+## Step 5.2 — Cars follow lanes
+
+**Done:**
+
+- `sim/rng.ts` — the sim's one seeded generator (Mulberry32, `createRng`,
+  `pickIndex`). No `Math.random` anywhere in `/sim`.
+- `sim/traffic.ts` — rule-based traffic (tier 3, no LLM): 10 cars on the lane
+  graph, each with a distance along its edge, a speed and a **random next
+  edge** chosen from the exits at the end (U-turns avoided while other exits
+  exist). The physics step is clamped to 0.05 real seconds and `tick` slices a
+  large game-time step into those, so a 20× tick stays stable.
+  - Car-following: target speed falls linearly with the gap to the nearest car
+    ahead on the same edge (`CAR_MIN_GAP` 3 m + `CAR_LOOKAHEAD` 22 m), plus a
+    hard stop at the bumper so nothing creeps through.
+  - Junction gating while the lights do not exist (step 5.3): a car holds at
+    the stop line if any car is on that junction's turn edges, and only one car
+    may enter per physics step, so two cars never meet mid-junction.
+  - Cars spread evenly along the through lanes at construction, so no two start
+    overlapping.
+- `sim/state.ts` — `SimState.cars` (optional 9th argument of `computeState`).
+- `client/src/worker.ts` — owns the `Traffic` instance (seed 1) and ticks it with
+  the same game time as the agent.
+- `client/src/cars.ts` — instanced fleet: one body box per car bucketed by colour
+  and one shared cabin box, `frustumCulled = false` because a single instance
+  travels the whole map.
+- `client/src/main.ts` — cars are interpolated between the last two states each
+  frame and redrawn from a preallocated scratch array; a car that wraps more
+  than 25 m in one tick is drawn at its new spot instead of sliding across.
+- `scripts/check-cars.mjs` — manual headless-browser check.
+- `tests/traffic.test.ts` (10) — seeded RNG repeat/differ/range, fleet size,
+  no overlapping cars over 10 minutes, every car travels, positions stay in
+  bounds, no lane speed exceeded, determinism per seed, seed sensitivity, bad
+  tick input.
+
+**Verify:**
+
+- `npm test` → 33 files, 248 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- Browser check (`scripts/check-cars.mjs`, dev on :5180): 10 cars, **all 10
+  moved** between samples at 5×, render `calls 25 / tris 1,840`.
+- Screenshot from above: cars in both directions on the right-hand lane of each
+  road and queued at the junctions, no overlaps.
+
+**Known issues:** junctions use the temporary one-car gate instead of lights
+(step 5.3). Cars have no route goal beyond "keep taking random exits", so they
+loop the town rather than commuting; no parking, no player car. Cars are simple
+two-box shapes until Phase 14.
+
+**Next:** Step 5.3 — traffic lights and zebra crossings; cars stop on red.
+
+---
+
+## Step 5.3 — Traffic lights and zebra crossings
+
+**What changed:**
+
+- `sim/signals.ts` — deterministic light cycle, no state to desync: 12 s green
+  per axis plus 2 s all-red, 28 s cycle. Each junction has a phase offset
+  (`JUNCTION_PHASE`) so back-to-back junctions rarely show green twice. The
+  cycle is a pure function of game seconds, so the worker, tests and the
+  renderer all compute the same answer.
+  - `signalFor(t, axis)`, `signalAtApproach(junction, approachNode, secondsOfDay)`.
+  - `crossingIsOpen(junction, crossesRoadAlongX, s)` — a zebra opens only while
+    the road it spans is red **and** the crossing traffic has green, so the two
+    directions are never open at once (all-red is closed for pedestrians too).
+  - `createCrossingGate(graph, junctions, getSeconds)` — the walker's gate; a
+    crossing away from any junction is always open.
+- `sim/traffic.ts` — cars obey the lights. Braking uses the physical stop
+  distance `sqrt(2·a·d)` to the stop line, plus a hard hold at
+  `edge.length - 0.05`, so a car cannot cross its stop line on red. The
+  one-car-per-junction gate stays for turning conflicts. Two self-check
+  counters, `redLightEntries` (must stay 0) and `greenLightEntries`, let a test
+  prove it rather than eyeball it. `tick(gameSeconds, secondsOfDay?)` pins the
+  signal phase to the sim clock; `GreenLight`/clock stays authoritative.
+- `sim/clock.ts` — `secondsOfDay` getter (fractional game seconds since
+  midnight), used by the worker.
+- `sim/walker.ts` — optional `CrossingGate`: a walker asked to step onto a
+  `crossing` edge waits when the gate says no, reports `holding`, and resumes
+  on the next tick. `walkTo(...)` takes and forwards the gate.
+- `sim/agent.ts`, `sim/actions.ts` — pass `AgentWorld.gate` through to every
+  walk, so a pedestrian waits at a red crossing like the cars do.
+- `client/src/traffic-lights.ts` — one instanced pole and one instanced,
+  per-instance-coloured lamp per lane approach (14 heads), driven straight from
+  `junctionSignals`, so the drawn light is the obeyed light. Colours only
+  update when a light actually changes. Plus `createZebraStripes`, one instanced
+  mesh of white stripes over every `crossing` edge in the walk graph.
+- `client/src/main.ts` — adds both groups, updates lamp colours from the sim
+  clock each frame.
+- `scripts/check-signals.mjs`, `scripts/shot-signals.mjs` — manual checks.
+- `tests/signals.test.ts` (14) — cycle shape, periodicity, never two greens, no
+  negative crash; per-junction signals; junction lookup; crossing never open in
+  both directions at once; the gate follows the clock on the real graph;
+  far-away crossing always open; **no red-light entry in a 10-minute run** from
+  four different seed/time offsets, and cars still stay apart.
+
+**Verify:**
+
+- `npm test` → 34 files, 262 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing chunk note).
+- Headless browser (`scripts/check-signals.mjs`, dev :5180): 10 cars,
+  lamp states over time `RRGGRRG → GGRRGGR → RRGGRRR` (they change and both
+  axes never show green together), character walked to a click target at 20×
+  and reached it. Render `calls 43 / tris 3,348`; fixed-camera shot over the
+  main junction shows red lamps on the stopped axis and zebra stripes at both
+  junctions (`shots/signals.png`).
+
+**Known issues:** lights are one lamp per approach (no amber), which is exactly
+what the sim models. Pedestrians hold at a crossing but do not yet yield to a
+car that entered on green while the light turned; the all-red window covers it
+in practice. Screenshot FPS is headless software GL, not real-hardware.
+
+**Next:** Step 5.4 — player car in the driveway and `drive_to`.
+
+---
+
+## Step 5.4 — Player car
+
+**Done:**
+
+- `sim/car.ts` — `PlayerCar`, the character's own vehicle. Same physics as the
+  rule-based traffic (accel/decel, car-following gap to real cars on its own edge
+  and the edge it is about to join, red lights via `signalAtApproach`, parking
+  speed on the last leg) but on a **planned** route: Dijkstra over the lane graph
+  from the bay the car stands in to the target bay, then `driveToBay` starts it.
+  It pulls out of its driveway on the graph (never teleports onto the street),
+  turns at junctions only where the plan says, and reports
+  `{ x, z, heading, speed, phase, bay }` whether parked or driving.
+- `sim/drive.ts` — `DriveAction`, the `drive_to` trip in three legs: walk to the
+  parked car, drive the lane graph, get out and walk from the bay to the target
+  location's door. Throws `DriveUnavailable` when there is no bay, the car is
+  already out, or the legs cannot route; the agent then walks instead.
+- `sim/lanes.ts` — `driveway` edge kind and a `ParkingBay` record per bay. The
+  westbound north lane is split at the home and office driveways (`-45,-2` and
+  `15,-2`) so a car turns into a bay at a real lane node. Two-way driveway edges
+  at 4 m/s.
+- `sim/parking.ts` — the bay table (`park_home`, `park_office`) with the location
+  each serves; `parkingSpots(lanes)` keeps only bays the lane network has a
+  driveway to.
+- `sim/traffic.ts` — follow rule carries across a lane split (`sameDirection`),
+  so splitting the north lane does not create a phantom gap and two cars never
+  land on top of each other; the hard bumper stop stays same-edge. Rule-based
+  cars never take a `driveway`.
+- `sim/actions.ts` — `CarHandle` / `TrafficFeed` interfaces (what the agent needs
+  from the car and live traffic), no DOM/Three.js.
+- `sim/agent.ts` — owns the commute: a `work` or `buy` whose location has a
+  parking bay and whose door is more than 20 m away becomes a `drive_to` first,
+  with the original request retried after parking. Missing car/bays/graph, or a
+  `DriveUnavailable`, silently falls back to the old walk, so headless tests and
+  worlds without a car are unchanged.
+- `sim/state.ts` / `client/src/worker.ts` — `SimState.playerCar`; the worker owns
+  the `PlayerCar`, ticks it with game time and posts its pose.
+- `client/src/player-car.ts` — one low-poly body + cabin pair in its own group,
+  drawn apart from the traffic fleet.
+- `client/src/main.ts` — the player's car is interpolated between the last two
+  states like the traffic (so 6 Hz sim reads smooth), and `client/src/lanes.ts`
+  gets a `driveway` overlay colour.
+- `scripts/check-player-car.mjs` — manual headless-browser check (not in suite).
+- `tests/player-car.test.ts` (10) — starts parked in the home bay; drives the
+  lane graph (not a straight line) and parks in the office bay; refuses a second
+  drive while out; a zero/negative step changes nothing; over one weekday the
+  agent records `drive_to` and then `work` with the car parked at the office;
+  the body leaves the car (more than 1 m from the parked pose); with the car
+  taken away first the character still walks to work; the parking table has home
+  and office bays with a serving location, off the through lanes.
+- `tests/signals.test.ts` — the "cars stay apart" check now compares cars that
+  share an edge, since two cars on perpendicular junction edges may pass close at
+  a corner without touching (the lane split made the old centre-distance check
+  report a false overlap).
+
+**Verify:**
+
+- `npm test` → 35 files, 272 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing chunk note).
+- Headless run (`node` on the real world, 20×): `07:03 go_to fridge → 07:06 eat
+  → 09:00 drive_to office → 10:43 go_to desk → 10:53 work`; car ends parked in
+  `park_office`, body 8 m away at the desk. Lane trace: leaves the home driveway,
+  west along the north lane, U-turns at the map edge, east to `15,-2`, turns into
+  the office bay at 4 m/s and stops.
+- Headless browser (`scripts/check-player-car.mjs`, dev :5180): start pose
+  `park_home (-45,-7.5)`; after `speed 20` the history shows
+  `drive_to:office_brightwater_logistics` then `work:desk_office`, the car ends
+  `parked` in `park_office (15,-7.5)`, the body is 8.05 m from it. Render
+  `calls 29 / tris 3,072`, player car visible at the bay.
+
+**Known issues:** the body rides with the car but is not visibly "in" it (no
+seat pose); it pops out at the bay. The commute trigger is work + groceries to a
+location with a bay; other trips walk. Parking bays are two fixed spots; no
+occupancy. Cars are two boxes until Phase 14. `drive_to` still exists as a plain
+walk when no car/bay is present, for headless worlds.
+
+**Next:** Step 5.5 — bus line with timetable, stops and `take_bus`.
+
+---
+
+## Step 6.1 — LLM client interface
+
+**Done:**
+
+- `mind/llm.ts` — the mind layer's client vocabulary, headless (no Three.js, no
+  DOM, no fetch of its own):
+  - `LLMClient.complete(messages, options)` with `LLMRequestOptions`
+    (`maxOutputTokens`, `timeoutMs`, `purpose` tag for the cost log) and
+    `LLMResponse` (`text`, `model`, `tokensIn/Out`, `latencyMs`,
+    `quotaRemaining`).
+  - `LLMError` with a `kind` from the §7b set (`timeout`, `rate_limit`,
+    `daily_quota`, `upstream`, `auth`, `context_length`, `network`,
+    `invalid_response`) plus `retryAfterMs`, `resetAt` and HTTP `status`, so the
+    caller can decide between retry, prompt shortening and fallback.
+  - `completeWithRetry` / `RetryingLLMClient` — retries only the transient kinds
+    (timeout, rate limit, upstream, network), exponential backoff
+    `400 ms · 2ⁿ` capped at 8 s, and the provider's `Retry-After` wins when
+    present. Daily quota, auth, context length and invalid responses return at
+    once (fallback AI, never a wasted retry). Sleep is injectable, so tests run
+    instantly.
+  - `estimateTokens` / `estimateMessagesTokens` — the ~4 chars/token estimate
+    the cost log and the prompt builder reuse.
+  - `MockLLM` — canned replies in order (strings or queued errors), repeated
+    last good reply, records every call/option. `FailingLLM` — always fails with
+    one error, for the fallback tests.
+- `tests/llm.test.ts` (11) — mock ordering/repeat/token counts/queued errors;
+  the retryable-kind table; backoff and cap; Retry-After; retry-then-succeed;
+  retry budget exhausted (3 calls, 2 waits); no retry for daily quota or a
+  non-LLM error; `RetryingLLMClient`; token estimate.
+
+**Verify:**
+
+- `npm test` → 36 files, 283 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three chunk
+  note only).
+- `grep -rn three mind/` → no matches.
+
+**Known issues:** no real transport yet — `MockLLM` is the only client until the
+server proxy lands (Step 6.2). `mind/` is new; the worker does not import it yet
+(planner is Step 6.6).
+
+**Next:** Step 6.2 — LLM proxy + app access password.
+
+---
+
+---
+
+## Step 6.2 — LLM proxy and access password
+
+**Done:**
+
+- `server/auth.ts` — `passwordMatches` hashes both sides (SHA-256) then
+  `timingSafeEqual`, so the comparison is constant time and cannot throw on a
+  length mismatch.
+- `server/llm-adapter.ts` — the ONE provider file: OpenAI-compatible
+  `POST {base}/chat/completions`, Bearer auth, `max_tokens` clamped to
+  `LLM_MAX_OUTPUT_TOKENS`, provider timeout via `AbortController`. Maps
+  `401/403 → auth`, `429 session_limit_reached → rate_limit` (Retry-After kept),
+  `429 daily_quota_exceeded → daily_quota` (reset at 00:00 UTC),
+  `503 → upstream` (Retry-After kept), `502 → upstream`,
+  `400 context_length_exceeded → context_length`, everything else `upstream`.
+  Reads and returns `x-quota-remaining`.
+- `server/llm-handler.ts` — the plain request handler both the dev server and
+  Vercel call: 401 without the right `x-app-password`, 405, 413 >256 kB, 400 on
+  a malformed message list (1–24 messages, roles system/user/assistant, ≤24 k
+  chars each), best-effort per-IP (30/min) and per-day (400) caps, every call
+  reported to an injectable `onCall` cost-log sink. Provider messages are
+  redacted (the API key and the password are masked if echoed back).
+- `server/proxy-config.ts` — builds the proxy config from env only, names any
+  missing variable, never echoes a value.
+- `server/dev-server.ts` + `npm run dev:api` — the local Node server running the
+  same handler; `vite.config.ts` proxies `/api` to it (same origin in dev).
+- `api/llm.ts` — thin Vercel wrapper (adapts `IncomingMessage` → `ProxyRequest`
+  and back). No logic duplicated; the owner drops it in unchanged.
+- `mind/proxy-client.ts` — `ProxyLLMClient` for the browser side: sends the app
+  password in `x-app-password` (held in memory for the session only), enforces
+  `LLM_MAX_CONCURRENT` with a `LimitQueue`, refuses calls while the daily quota
+  is spent (remembers `resetAt`), and turns proxy error bodies into typed
+  `LLMError`s. It never knows the API key.
+- `.env.example` — `APP_ACCESS_PASSWORD=` added (blank).
+- Tests: `tests/llm-proxy.test.ts` (14) — password timing-safe comparison
+  (equal/unequal-length/wrong), 401 before any provider call, 405, 413, bad
+  message bodies, a good proxy call with the Bearer header and quota header,
+  every provider error mapped to its kind with no secret echoed, a timeout kind,
+  per-IP + per-day caps, cost-log records without secrets, adapter non-JSON and
+  empty-content failure, the mind queue's concurrency cap, the password header
+  sent, and the daily-quota lock-out until reset. `tests/proxy-config.test.ts`
+  (3) — missing names, ready config + defaults, broken URL.
+
+**Verify:**
+
+- `npm test` → 38 files, 300 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three chunk
+  note only).
+- Live proxy (`node --env-file-if-exists=.env scripts/check-proxy.mjs`, dev API
+  server on :8787, `APP_ACCESS_PASSWORD` set locally): wrong password → `401
+  unauthorized`; right password → `200` with a real model reply
+  (`deepseek-v4.1-flash-free`, `tokensIn 638`, `tokensOut 50`, `latencyMs 7106`,
+  `quotaRemaining 157117503`) and **no** part of the API key in the reply.
+- `grep -rn "LLM_API_KEY" client/` → only in comments; the client bundle never
+  reads it (the only client code that touches the API is `mind/proxy-client.ts`,
+  which sends the app password to `/api/llm`).
+
+**Known issues:** a live call takes ~2–7 s on the free provider, so the planner
+must stay async (it does, Step 6.6). The server's rate caps are best effort only
+(serverless memory is not shared); the real budget is the mind layer's. The
+Vercel wrapper is untested against an actual Vercel runtime until the owner's
+first deploy (Step 13.4 smoke test covers it).
+
+**Next:** Step 6.3 — Store interface (SQLite + Turso) and the LLM cost log.
+
+---
+
+## Step 6.3 — Store interface and cost log
+
+**Done:**
+
+- `server/store.ts` — the `Store` interface (`migrate`, `appendCostLog`,
+  `recentCostLog`, `close`), `CostLogRow`, `CostLogQuery`, the shared
+  `MIGRATIONS` list (one `cost_log` table, indexed on `life_id, at`), and
+  `clampLimit` (default 200, hard cap 1000 — every read is bounded because Turso
+  bills rows scanned).
+- `server/sqlite-store.ts` — local dev store on `node:sqlite` (built into Node
+  24, no dependency), WAL mode, transactional batched inserts, per-migration
+  records in `lifesim_migrations`, and `StoreUnavailableError` on any failure.
+- `server/turso-store.ts` — production store over Turso's HTTP v2 pipeline API:
+  one request per batch with Bearer auth, `libsql://` accepted, typed
+  value conversion, `migrate` running the same list, and `storeFromEnv` picking
+  Turso only when **both** env vars are set, otherwise the SQLite file.
+- `server/cost-log.ts` — `CostLog` batches rows (flush at 25 or after 1.5 s) and
+  re-queues them when the store is down; `handleCostLogRequest` (GET
+  `/api/cost-log?life=&limit=&since=`, password required) returns
+  `{ rows, storeOffline }` and never 500s on a store outage.
+- `server/dev-server.ts` — now also serves `/api/cost-log` and wires
+  `onCall → CostLog → Store` (Turso or SQLite). `api/llm.ts` and the new
+  `api/cost-log.ts` do the same for Vercel, sharing the same handlers.
+- `client/src/cost-log-panel.ts` — bottom-right panel: click to enter the app
+  password once per session, then "calls N · X.X/game-h", average latency,
+  failures, tokens in/out, quota remaining, or "store offline (queued)".
+  `summariseCostLog` is pure and unit-tested.
+- `client/src/app-password.ts` — the session password, in memory only (no
+  localStorage/sessionStorage).
+- `.env.example` — `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `LIFESIM_DB_FILE`
+  (all blank); the Turso token stays server-only.
+- Tests: `tests/store.test.ts` (14) — the same migrate/append/read/isolate/since/
+  limit contract run against SQLite and a reference in-memory store; `clampLimit`;
+  the Turso HTTP request shape (URL, Bearer auth, batch + close) and typed row
+  parsing; an HTTP error becoming `StoreUnavailableError` with no token leak;
+  `storeFromEnv` selection; batching, re-queue on a failing store; the endpoint's
+  401/rows/`storeOffline` behaviour; the summary maths.
+
+**Verify:**
+
+- `npm test` → 39 files, 314 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three chunk
+  note only).
+- Live round trip (`scripts/check-cost-log.mjs`, dev API on :8787, SQLite file):
+  a real LLM call returned `200` in ~3.5 s, and `GET /api/cost-log` then showed
+  the row — `purpose check`, `ok true`, tokens 634/70, `latencyMs 3377`,
+  `quotaRemaining 149250186`, `storeOffline false`.
+- **Store pulled away** (Turso vars pointed at a dead host): the LLM call still
+  returned `200`, and the cost-log endpoint answered `200` with
+  `storeOffline: true` and no rows — the game keeps running.
+- Browser (`scripts/check-cost-panel.mjs`, dev :5180): panel reads "cost log:
+  click to enter app password", then after the password shows
+  `calls 1 · 0.1/game-h · latency avg 3586 ms · tokens 640 in / 7 out ·
+  quota 143901426`; **0** localStorage/sessionStorage keys (password not
+  persisted). Screenshot: panel sits above the life log with no overlap.
+- Render cost unchanged: `fps 52`, `calls 29`, `tris 3,036` (headless software
+  GL); the panel is DOM only.
+
+**Known issues:** memory and relationship tables do not exist yet (Step 7.1
+adds them to the same migration list). The Turso path is covered by mocked HTTP
+tests only — it needs a real Turso database to end-to-end verify, which the
+owner sets up at Step 13.4 (`npm run db:migrate`). The cost-log panel shows the
+last 200 rows; no per-workflow breakdown until the brain logs purposes (Step 6.6).
+
+**Next:** Step 6.4 — action schema and validator.
+
+---
+
+## Step 6.4 — Action schema and validator
+
+**Done:**
+
+- `mind/validator.ts` — the reply contract and its guard. Handles both shapes the
+  brain uses: `{action:{kind,targetId}}` and `{plan:[{startHour,endHour,kind,targetId,label}],note}`.
+  - `stripCodeFences` / `parseModelJson` — unwraps ```json fences and pulls the
+    first JSON block out of a chatty reply (JSON mode is undocumented, §7b).
+  - `validateRequest` — kind must be in the fixed `ACTION_KINDS`; `go_to`/
+    `drive_to` must name a real walk-graph node; `talk_to` a known person; object
+    actions must name a real object **and** one that advertises the offer
+    (`offerFor`), so "sleep at the fridge" is rejected.
+  - `validateReply` — rejects `not_json`, `not_object`, `no_action` (including a
+    reply with *both* shapes), `empty_plan`, `plan_too_long` (>12 blocks),
+    `bad_time` (non-numeric, out of 0–48, end ≤ start), `overlap` (sorted window
+    check), `bad_note`. No path throws.
+  - `RESPONSE_SCHEMA` — the same contract as JSON Schema, for the 6.5 prompt.
+- Tests: `tests/validator.test.ts` (25) — fence stripping and chatty replies;
+  every rejection reason above driven by a table of bad inputs including
+  hallucinated kinds, fake objects/nodes, the wrong object for the action, and a
+  past-midnight block that must pass.
+
+**Verify:**
+
+- `npm test` → 40 files, 339 tests passed. `npm run lint` → no issues.
+  `npx tsc --noEmit` clean. `npm run build` clean.
+
+**Known issues:** the validator checks ids and offers, not whether the object is
+reachable now or the place is open at that hour — the prompt only lists open
+places (6.5), and a plan block that names a closed place is caught at execution
+by the sim. Person ids are empty until NPCs arrive (Phase 8), so `talk_to` will
+reject until then, as intended.
+
+**Next:** Step 6.5 — prompt builder.
+
+---
+
+## Step 6.5 — Prompt builder
+
+**Done:**
+
+- `mind/prompt.ts` — builds the two messages the mind sends:
+  - **system** — name/age/job, personality line, life goals, "you decide what
+    and why", the task question (decide vs plan), the fixed action kinds, the
+    target-id rule ("copy an id from the lists, never invent one"), and the
+    `RESPONSE_SCHEMA` pasted as JSON.
+  - **user** — time and season, place, what the character is doing, the trigger
+    that woke the mind, the needs (worst 4 with numbers plus a compact tail),
+    cash/debt/meals, nearby objects with their offers and distance, and the
+    places open now with the node ids `go_to` must use.
+  - `buildPrompt` caps the lists (12 objects, 8 places), measures with
+    `estimateMessagesTokens`, and drops places then objects from the tail until
+    it fits the budget (default 1500). It reports `trimmed` so the brain inspector
+    can show that the prompt was cut.
+  - `promptText` renders it for the console and the inspector.
+- Tests: `tests/prompt.test.ts` (9) — contains the personality/state/world data;
+  ≤1500 tokens with a 20-object world; caps respected; a 700-token budget still
+  keeps the character and time; `trimmed` is false for a small world; the plan
+  task wording; `worstNeeds` order; "none" and a missing pantry; the estimate
+  matches the LLM client's own count.
+- `scripts/check-prompt.mjs` prints both prompts (decide and plan) with their
+  token counts.
+
+**Verify:**
+
+- `npm test` → 41 files, 348 tests passed. `npm run lint` → no issues.
+  `npx tsc --noEmit` and `npm run build` clean.
+- Printed prompt (18:40 Wednesday, office, pantry empty): **685 tokens** for
+  `decide`, **702** for `plan` — under the ~1500 budget, and readable: the
+  personality sentence, "needs hunger 18, social 33…", and every object with its
+  offers (`fridge_home "fridge" offers eat/cook`).
+
+**Known issues:** objects in the prompt are the whole registry (11 today) with a
+placeholder distance supplied by the caller; the real "nearby only" filter needs
+the sim to hand the mind a filtered list, which Step 6.6 does when it wires the
+agent. `talk_to` will have no person ids to list until Phase 8.
+
+**Next:** Step 6.6 — day planner.
+
+---
+
+## Step 6.6 — Day planner
+
+**Done:**
+
+- `mind/planner.ts` — one LLM plan per game day, turned into the schedule the
+  utility AI already reads:
+  - `defaultSchedule` (weekday/weekend), `scheduleFromPlan` (validated blocks →
+    `ScheduleBlock`, one preferred kind, `PLAN_BONUS`, 12-hour cap per block),
+    `withNight` (adds a 23:00–07:00 sleep block when the plan stops early).
+  - `planDay` never throws: any failure returns the default schedule with a
+    `reason`. One repair retry when the model can fix its own mistake from the
+    error text (`overlap`, `bad_time`, `empty_plan`), and one retry when the
+    reply was empty (reasoning model ran out of budget).
+  - `DayPlanner` remembers the planned day (`dayOfYear`) so a fast clock cannot
+    multiply calls.
+- `mind/world-view.ts` — `targetWorld` / `nearbyObjects` / `openPlaces` /
+  `locationNameAt`: the sim's data as the prompt needs it (no DOM).
+- Worker wiring (`client/src/worker.ts`): `startPlan()` is called from the tick
+  loop between 05:00 and 12:00 and is never awaited; the answer sets
+  `world.schedule` and a `PlanState` for the HUD. The app password reaches the
+  worker via `onAppPassword`, and stays in memory only.
+- `sim/agent.ts` takes an optional `schedule` in `AgentWorld`; `sim/state.ts`
+  carries `SimState.plan`; `sim/schedule.ts` exports `PLAN_BONUS` (0.5 — a nudge,
+  never enough to beat a real need).
+- Prompt changes: objects are grouped by the action they offer
+  (`- work: desk_office "desk" (2 m)`), plan blocks name only a kind, and the
+  prompt says not to call tools and to use only the listed kinds.
+- Adapter: `LLM_THINKING=off|on` (default off) sends
+  `chat_template_kwargs.enable_thinking:false`; `tool_choice:"none"`;
+  `reasoning_tokens` read and logged; `finish_reason: length|tool_calls` with
+  empty content becomes a named `invalid_response`. The adapter also enforces
+  `LLM_MAX_CONCURRENT` with a queue.
+- Store: `cost_log.reasoning_tokens` (migration 2, defaults 0 for old rows).
+- Tests: `tests/planner.test.ts` (19) + updates in prompt/validator/proxy tests.
+  `scripts/check-planner.mjs` runs one LLM day and one LLM-off day;
+  `scripts/check-plan-live.mjs` retries the real plan until it lands;
+  `scripts/diagnose-plan-reply.mjs` measures the provider's reply shape and pass
+  rate (no secrets printed).
+
+**Verify:**
+
+- `npm test` → 42 files, 373 tests passed. `npm run lint` clean.
+  `npx tsc --noEmit` clean. `npm run build` clean.
+- Real plan through the proxy: `source=llm`, prompt 472 tokens, **10.3 s** —
+  blocks shower 7–8, eat 8–9, work 9–17, relax 17–20, eat 20–21, sleep 21–30.
+- `check-planner.mjs` with the real LLM: a full Tuesday where the plan drove the
+  day (`work desk_office` 16:33–18:36, `relax sofa_home`, `sleep bed_home`), and
+  with the LLM off the default routine still produced 15 actions and the same 5
+  kinds.
+- Provider measurement (real plan prompt, 20 runs): **thinking off, 4000 tokens
+  → 9/10 non-empty answers, 8/10 validator-passing plans, median 43 s, worst
+  64 s**; thinking on, 8000 tokens → 10/10 answers but 4/10 plans, and every
+  failure was the block `targetId` that has since been removed.
+
+**Known issues:** planner latency is 30–60 s (10–20 s when the provider is
+warm). That may exceed a Vercel serverless function's time limit, so in production
+the plan can fall back on a cold start. Revisit in Step 13.4 — a shorter plan
+format, or chunked/asynchronous plan generation. Some provider calls return
+empty content even with thinking off; those cost one retry and then fall back.
+`npm run build` warns that a chunk is >500 kB (Three.js); it is a warning, not an
+error, and belongs to the renderer budget in Phase 12.
+
+**Next:** Step 6.7 — trigger-based decisions and the call budget.
+
+## Step 6.7 — Trigger-based decisions
+
+**Done:**
+
+- `mind/triggers.ts` — what wakes the mind, plus the budget and cache:
+  - `NeedTriggerDetector` fires **once each time a need crosses a threshold**
+    (hunger 30/20, energy 25, bladder 20, hygiene 20, fun 20, social 15,
+    stress 70/85, money 20), then stays quiet until it recovers across the line.
+    The first update only records a baseline.
+  - `CallBudget` — a per-game-hour bucket of
+    `LLM_CALL_BUDGET_PER_GAME_HOUR` (default 6). It counts a call **before** the
+    request, so a slow provider cannot exceed the cap by queueing more.
+  - `DecisionCache` — bounded FIFO; a repeated situation in the same 2-game-hour
+    window reuses its earlier decision for free.
+  - `planBlockedTrigger` / `speechTrigger` / `needTrigger` all build a stable
+    key + a readable "Why now" line.
+- `mind/decision.ts` — `decideAction` asks the LLM for ONE next action, validates
+  it with the step 6.4 validator, and returns a `DecisionOutcome`
+  (`llm | cache | budget`) or null; never throws. `TriggerMind` glues the budget,
+  the cache and the call together and keeps counters (`calls`, `cacheHits`,
+  `budgetSkips`, `declines`) for the debug UI.
+- `sim/agent.ts` — `AgentWorld.onBlocked`: when a chosen request cannot be
+  started at all (no target, no object in reach, unknown node), the agent reports
+  it. The sim stays headless; the worker turns it into a `plan_blocked` trigger.
+- `client/src/worker.ts` — owns the `NeedTriggerDetector` and a `TriggerMind`.
+  Each tick it feeds the detector the agent's needs and asks the mind for a
+  decision on every fired trigger, **never awaiting** the call; a validated
+  answer is enqueued on the agent's action queue, so it runs after the current
+  action. `onBlocked` fires the plan-blocked trigger. No password or no budget
+  leaves the utility AI in charge. `SimState.mind` carries the counters.
+- `client/src/mind-panel.ts` — top-left panel: `calls · n/N this hour`, cache
+  hits, budget skips, declines (updates only when the text changes).
+- Tests:
+  - `tests/triggers.test.ts` (11) — budget allow/refuse/reset and bad input,
+    cache store/evict, need fires once per crossing, re-arms on recovery, stress
+    rising fires, baseline/reset, stable keys.
+  - `tests/decision.test.ts` (7) — a good reply becomes a decision with the
+    trigger in the prompt; a hallucinated target and a failing call return null
+    with a reason; the cache saves a repeat; the budget refuses once spent; a bad
+    reply is not cached; **and a real 3-day agent run** proves the calls in every
+    game hour never exceed `LLM_CALL_BUDGET_PER_GAME_HOUR` and that the utility
+    AI still drives the whole day.
+- `scripts/check-mind.mjs` — manual headless-browser check (not in the suite).
+
+**Verify:**
+
+- `npm test` → 44 files, 391 tests passed. `npm run lint` → no issues.
+  `npx tsc --noEmit` clean. `npm run build` clean (pre-existing Three chunk
+  note only).
+- `grep -rn three mind/` → no matches.
+- Headless browser (`scripts/check-mind.mjs`, dev :5183): the mind panel reads
+  `mind: calls 0 · 0/6 this hour` (no password = no calls), `__state.mind`
+  matches, and the character still lived the day (`drive_to office…` at 09:00,
+  `moving true`), so the trigger mind never blocks or crashes the sim.
+- 3-day budget proof: across three simulated days every game hour used at most
+  6 calls (`maxPerHour ≤ LLM_CALL_BUDGET_PER_GAME_HOUR`), with the utility AI
+  running the day whenever the mind was not asked.
+
+**Known issues:** with no password the trigger mind makes no calls at all, so the
+live browser check cannot exercise a real budget spend — that is covered by the
+3-day unit run with `TriggerMind` directly. Speech and random events will add
+their own triggers in Phase 8/10 (`speechTrigger` already exists). The panel is
+DOM only and shows counters, not the last decision; Step 6.9's brain inspector
+takes that over.
+
+**Next:** Step 6.8 — fallback guarantee (watchdog + "fallback used" flag).
+
+## Step 6.8 — Fallback guarantee
+
+**Done:**
+
+- `mind/watchdog.ts` — `withWatchdog(work, timeoutMs)`: resolves with the value,
+  or with `{ ok: false, timedOut: true }` after the deadline, or with the error.
+  A late result or rejection after the deadline is ignored (a promise cannot be
+  cancelled; the answer is simply dropped). Pure: promise + timer, no DOM.
+- `mind/decision.ts`:
+  - `DecisionSource` gains `'fallback'`.
+  - `TriggerMind` wraps every `decideAction` in a watchdog. Outer deadline is the
+    client timeout (`timeoutMs`, default 20000) plus a 2 s margin, or an explicit
+    `watchdogMs`. A call that never settles is abandoned: returns
+    `{ request: null, source: 'fallback', reason: 'timeout' }`, increments
+    `stats.fallbacks`, sets `lastFallback`, and does **not** cache anything, so
+    the next hour asks again.
+  - A bad reply or a failed call now also sets `lastFallback` (`mind: <reason>`)
+    so the debug UI can say why the utility AI drove.
+- `sim/state.ts` — `MindState` gains optional `fallbacks` and `lastFallback`.
+- `client/src/worker.ts` — passes `fallbacks` / `lastFallback` into `SimState.mind`.
+- `client/src/mind-panel.ts` — third line: `fallback used N (<reason>)`. N counts
+  every decide the mind could not answer for: `declines + fallbacks`.
+- `scripts/check-fallback.mjs` — manual headless-browser check (not in the suite):
+  turns the mind on with a bogus password, forces a plan-blocked trigger with a
+  walk to a non-existent node, drives the clock, and asserts the sim keeps ticking.
+- Tests: `tests/watchdog.test.ts` (6) — watchdog pass/timeout/rejection/bad input;
+  `TriggerMind` abandons a hanging call (fallback counted, no request, one call),
+  and does not cache the abandoned call so the next hour asks again.
+
+**Verify:**
+
+- `npm test` → 45 files, 397 tests passed. `npm run lint` → no issues.
+  `npx tsc --noEmit` → no errors. `npm run build` clean (pre-existing Three
+  chunk note only). `grep -rn three mind/` → no matches.
+- Headless browser (`scripts/check-fallback.mjs`, dev :5183) with the proxy
+  unreachable and a bogus password: one call was attempted, it failed `network`,
+  the character still advanced 48 ticks, kept moving and followed the plan
+  (`drive_to office…` at 09:00), and the panel read
+  `fallback used 1 (mind: network)` with `__state.mind` matching.
+
+**Known issues:** the watchdog covers the decision path; the day planner (6.6)
+already returns a fallback schedule on failure and is not wrapped (it never
+blocks the tick). A hung *plan* call would hold `planning = true` until the
+client's own timeout — a later step can wrap it the same way if needed. The
+"fallback used" number combines declines and watchdog abandonments; the panel
+shows the last reason only.
+
+**Next:** Step 6.9 — brain inspector (drives, plan, last prompt, last response,
+fallback flag).
+
+## Step 6.9 — Brain inspector
+
+**Done:**
+
+- `client/src/brain-inspector.ts` — the debug-panel section from `world.md` §12.
+  It shows, top to bottom:
+  - **drives** — the three needs pressing hardest right now (`stress 90,
+    energy 12`). Stress ranks high-is-bad like the needs bar; everything else
+    ranks low-is-worse. Pure `describeDrives` / `planLines` helpers are exported
+    and unit-tested without a DOM.
+  - **plan** — source (`llm` or `fallback` + reason) and one line per block
+    (`9-17 work`). Falls back to `plan: default routine` when the mind is off.
+  - **mind counters** — the step 6.7 numbers (`calls · n/N this h · cache ·
+    budget skips · declines`), merged into this one panel.
+  - **last trigger** and **fallback used N (<reason>)**.
+  - Two collapsible `<details>` blocks: **last prompt** and **last response**,
+    scrollable, showing the exact text the mind sent and the raw reply.
+- `mind/decision.ts` — `DecisionOutcome.prompt` now carries the exact prompt text
+  (`promptText(buildPrompt(...))`), so the inspector can show it rather than a
+  reconstruction. `rawReply` already existed.
+- `mind/planner.ts` already returned `prompt` / `rawReply`; the worker now keeps
+  the latest of either as the brain exchange.
+- `sim/state.ts` — `BrainExchange { prompt, response, trigger? }` and
+  `SimState.brain`; `computeState` takes it as the 13th optional argument.
+- `client/src/worker.ts` — records the last exchange from a decide or a plan and
+  re-posts. A cached decision sent no prompt, so the previous exchange stays
+  (no misleading blank). `MindState.lastTrigger` is posted too.
+- `client/src/main.ts` — the new panel replaces the old `plannerPanel` and the
+  `mind-panel.ts` counter panel (6.7 said 6.9 would take that over). Both files
+  removed; `scripts/check-fallback.mjs` now reads `#brain`.
+- Tests: `tests/brain-inspector.test.ts` (4) — drive ranking with inverted stress,
+  worst-need lead, plan lines with no plan, and a `decideAction` reply carrying
+  the exact prompt text (`You are the mind of Alex Morgan`, `Why now: …`) and raw
+  reply.
+- `scripts/check-brain.mjs` — manual headless-browser check (not in the suite).
+
+**Verify:**
+
+- `npm test` → 47 files, 404 tests passed. `npm run lint` → no issues.
+  `npx tsc --noEmit` → clean. `npm run build` → clean (pre-existing Three
+  chunk-note only).
+- Headless browser (`scripts/check-brain.mjs`, dev :5183) with the proxy dead and
+  a bogus password: the panel read `brain / drives: money 40, fun 47, social 51 /
+  plan: fallback (network) / mind: 1 calls · 1/6 this h · 0 cache · 0 budget skips
+  · 1 declines / last trigger: could not go_to at no_such_node / fallback used 1
+  (mind: network)`, and `__state.brain.prompt` began `--- system --- You are the
+  mind of Alex Morgan, 29.` — the exact prompt that was tried.
+- `scripts/check-fallback.mjs` still passes with the merged panel: 48 ticks
+  advanced, `drive_to office…` at 09:00, fallback flagged.
+
+**Known issues:** the inspector lives inside the collapsible debug panel (F3),
+so the prompt/response are one click away. A failed call shows an empty
+response, which is correct but not labelled; the `fallback used` line names the
+reason. Retrieved memories are not shown yet (Phase 7 adds them to the prompt;
+the inspector will show them for free because it prints the whole prompt).
+`last prompt` shows the most recent plan or decision, whichever came last.
+
+**Next:** Step 7.1 — memory store.
+
+## Step 7.1 — Memory store
+
+**Done:**
+
+- `server/store.ts` — the memory contract:
+  - `MemoryRow` (`lifeId`, `at`, `text`, `importance` 1–10, `type`, `people[]`,
+    `places[]`) and `MemoryQuery` (`lifeId`, `limit`, `since`, `minImportance`).
+  - `Store` gained `appendMemories(rows)` (batched) and `queryMemories(query)`
+    (limited, filtered). `clampMemoryLimit` (default 200, hard cap 1000) and
+    `normaliseMemoryInput`, which validates and cleans one row (non-empty text
+    ≤2000 chars, whole-number importance 1–10, short `type`, string lists).
+  - Migration 3 creates `memories` with two indexes: `(life_id, at)` for the
+    recent slice and `(life_id, importance)` for the important one. People and
+    places are comma-joined text (DECISIONS.md explains why).
+- `server/sqlite-store.ts` — `appendMemories` validates the whole batch, then
+  inserts in one `BEGIN`/`COMMIT` so a bad row writes nothing; `queryMemories`
+  builds `WHERE` clauses on life/since/importance and always ends in `LIMIT`.
+- `server/turso-store.ts` — the same two methods, batched into **one** HTTP
+  pipeline request per call (attempts + the trailing close), typed values, no
+  token in any error.
+- `server/memories.ts` — the plain handler behind `/api/memories`:
+  `GET` reads a limited slice, `POST` saves a batch. Password required
+  (constant-time), 401 without it, 405 for other methods, 413 over 512 kB, 400
+  for an invalid batch. The request's life id is stamped onto every row. A
+  store failure answers `200 { storeOffline: true }`; the caller keeps the
+  batch.
+- `client/src/memory-sync.ts` — the browser pipeline: add a memory (bounded
+  recent cache, newest last), queue it, flush in batches. No password locks the
+  queue without retrying; a network/5xx/offline failure keeps the batch and
+  retries with exponential backoff (5 s base, capped at 5 min, one flush at a
+  time); a 4xx drops the bad batch rather than retrying forever; the queue is
+  bounded at 500 with the oldest dropped. Stats (`queued/saved/dropped/
+  failures/lastError`) for the debug UI later.
+- `server/dev-server.ts` — routes `/api/memories` to the handler and gained a
+  capped `readBody` helper.
+- `api/memories.ts` — thin Vercel wrapper, same handler, store from env.
+- `client/src/worker.ts` — owns one `MemorySync`, hands it the session password
+  when the app is unlocked, and flushes once per game-hour. Nothing produces
+  memories yet (Step 7.2); the flush is a no-op while the queue is empty.
+- Tests:
+  - `tests/store.test.ts` — the shared contract now also covers memories
+    against **both** SQLite and the in-memory reference: append + newest-first
+    read, importance/since/limit filters, life isolation, a bad batch rejecting
+    with nothing written, and people/places round-tripping as lists.
+  - `tests/memories.test.ts` — 13 tests: handler password/401, save then read,
+    life id stamped over a spoofed body id, malformed batch → 400 + no write,
+    store-down → `storeOffline`, method allow-list, and `MemorySync` batching,
+    locked-queue-then-unlock, retry-without-loss, offline keeps the batch,
+    400 drops it, bounded cache, plus a note that `/api/cost-log` still rejects
+    POST.
+- `scripts/check-memories.mjs` — manual check (not in the suite): with the
+  store down the queue holds the memory; once it is back the memory is saved.
+
+**Verify:**
+
+- `npm test` → 48 files, 423 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three
+  chunk-size note only). `npx tsc --noEmit` clean.
+- No Three.js in `server/memories.ts` or `client/src/memory-sync.ts`.
+- `node scripts/check-memories.mjs` → `after outage: queued 1, saved 0, error
+  "store offline"` then `after recovery: queued 0, saved 1, lifeId dev-life` —
+  a failed save retried and kept the memory.
+
+**Known issues:** no producer yet — the character does not create memories
+until Step 7.2, so the live queue stays empty and the once-per-game-hour flush
+does nothing. The browser cache is in-memory only (a reload loses unsaved
+memories, which is what a real outage would mean anyway); persistent local
+backup is Step 7.6. Step 7.6 also replaces the server-default life id with a
+real per-game one.
+
+**Next:** Step 7.2 — event to memory (turn notable sim events into memories).
+
+## Step 7.2 — Event to memory
+
+**Done:**
+
+- `sim/memory-events.ts` (new, headless, no Three.js) — `MemoryWatcher` turns the
+  sim's raw events into `SimMemory` drafts (the shape `client/src/memory-sync.ts`
+  already queues):
+  - **Actions** — only the notable kinds become memories: `work` (importance 2),
+    `eat` (2), `buy` (3), with " at <place>" when the body is standing at a
+    location door. `actionMemory(kind, place)` is pure and exported. Walking,
+    sleeping, relaxing, driving and washing are routine and produce nothing.
+  - **Rent** — one memory per charge (`importance 6`), keyed on the ledger's
+    `rentDay` guard, so a tick pass never logs the same rent twice.
+  - **Breakdown** — stress crossing `OVERWHELMED_STRESS` (85) logs once
+    (`importance 7`); staying high is silent, recovering and crossing again
+    logs again.
+  - **Money worry** — cash falling below `LOW_CASH` (80), once per crossing
+    (`importance 5`).
+  - **Skipped meal** — hunger ≤ `HUNGRY_NO_FOOD` (15) with an empty pantry, once
+    per crossing (`importance 4`).
+  - Consumes the agent's grow-only `history` by index (`seenHistory`), so it
+    only reads new entries; if the history shrinks (a fresh game) it resets
+    instead of replaying an old log. Deterministic, no `Math.random`.
+- `client/src/worker.ts` — owns one `MemoryWatcher`, fed once per sim tick
+  after the agent runs; produced memories go straight into the existing
+  `MemorySync` queue (step 7.1), which batches and pushes them to
+  `/api/memories` once per game-hour. Timestamps are game time
+  (`clock.totalSecondsElapsed * 1000`), not wall clock, so memory order matches
+  the sim. The " at <place>" label reuses a new `placeAt` helper.
+- `mind/world-view.ts` — `locationNameAt` now delegates to a new
+  `placeAt(view, x, z)` that returns `{ id, name }` (or undefined past 25 m), so
+  the memory can record the place id as well as the readable name.
+- `sim/headless.ts` — runs the same watcher over the headless day and prints a
+  `--- memories ---` list, so "a day of play produces a sensible memory list" is
+  provable from the CLI.
+- `tests/memory-events.test.ts` (7) — notable kinds only (with place text);
+  entries not double-logged as the log grows; rent once per charge (not per
+  tick, next month logs again); breakdown once per crossing (+ importances);
+  money-low and skipped-meal once; a shrunk history (fresh game) never replays;
+  and a full headless day where `Worked`/`Had a meal` counts match the action log
+  and the list stays short (<40) instead of one line per tick.
+
+**Verify:**
+
+- `npm test` → 49 files, 430 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three
+  chunk-size note only). `npx tsc --noEmit` → no errors.
+- `npm run sim:headless` → the day's `--- memories ---` reads
+  `07:03 [6] Rent was charged: ¤600. / 07:10 [2] Had a meal. /
+  16:40 [2] Worked. / 19:23 [2] Had a meal.` — a short, believable list.
+
+**Known issues:** importance values are fixed per event type, not yet scaled by
+context (surprise, relationship, repetition) — that tuning is a later polish.
+The place label only appears when the body is within 25 m of a location door
+(the same threshold `locationNameAt` uses), so a memory made mid-walk gets no
+place. No reflection/consolidation yet (Step 7.5). The watcher lives in the
+worker, so a headless test drives it directly (as `sim/headless.ts` does).
+
+**Next:** Step 7.3 — retrieval (rank memories by recency + importance +
+relevance from a bounded candidate set).
+
+## Step 7.3 — Retrieval
+
+**Done:**
+
+- `mind/retrieval.ts` (new, headless, no Three.js/DOM) — ranks memories by
+  recency + importance + relevance from a bounded candidate set:
+  - `tokenize` (lowercase, keep apostrophes) and `scoreMemory` (`recency` =
+    0.5^(age / 2-day half-life); `relevance` = fraction of keyword set found in
+    the memory's text, people or places; `score` = 0.45 recency + 0.30
+    importance/10 + 0.25 relevance).
+  - `mergeCandidates` unions the recent and important slices, deduping by id
+    (else `at` + text).
+  - `rankMemories` sorts by score, then newer `at`, then higher id — fully
+    deterministic — and slices to `limit` (default `TOP_MEMORIES` = 10).
+  - `retrieveMemories(source, query)` does the two bounded reads in parallel:
+    the most recent `RECENT_CANDIDATES` (200) and the most important
+    `IMPORTANT_CANDIDATES` (100), then ranks. `MemorySource` is a structural
+    two-method shape, so the worker can pass an HTTP reader later and tests pass
+    SQLite.
+- `server/store.ts` — `MemoryQuery.orderBy?: 'recent' | 'importance'` plus a
+  shared `memoryOrderBy()` so both stores pick the ORDER BY that matches an
+  index (`(life_id, at)` or `(life_id, importance)`).
+- `server/sqlite-store.ts` / `server/turso-store.ts` — `queryMemories` uses
+  `memoryOrderBy(query.orderBy)`; default stays newest-first.
+- `server/memories.ts` — `GET /api/memories` accepts `?order=importance` and
+  passes it through. No new endpoint: the same limited read serves both slices.
+- Tests:
+  - `tests/retrieval.test.ts` (11) — tokenizer, recency/importance/relevance
+    scoring, a relevant-but-older memory beating a fresher irrelevant one, an
+    important memory beating a trivial one, the top-ten default + custom limit,
+    deterministic ties, candidate merge/dedupe, the exact two-slice read shape,
+    an old important memory surfaced through the importance slice, and a real
+    SQLite run returning the situation-relevant memory (all lives isolated).
+  - `tests/store.test.ts` — the shared contract now also asserts `orderBy:
+    'importance'` walks the importance index, for both SQLite and the in-memory
+    reference store (its `queryMemories` honours `orderBy`).
+
+**Verify:**
+
+- `npm test` → 50 files, 444 tests passed.
+- `npm run lint` → no issues. `npx tsc --noEmit` → no errors. `npm run build` →
+  clean (pre-existing Three chunk-size note only).
+- `grep -rn three mind/retrieval.ts` → no matches.
+
+**Known issues:** nothing calls `retrieveMemories` from the live worker yet —
+that is Step 7.4 (memories in prompts), which will supply the HTTP `MemorySource`
+and the keywords. Keywords are whatever the caller passes; there is no automatic
+keyword extraction from the current state until 7.4 decides what matters. A dead
+store returns no memories (retrieval is best-effort, never blocks a prompt).
+
+**Next:** Step 7.4 — include retrieved memories in the prompt builder.
+
+---
+
+## Step 7.4 — Memories in prompts
+
+**Done:**
+
+- `mind/prompt.ts` — `PromptInput.memories?: readonly string[]` renders a
+  "Things you remember (most relevant first; the past, not the present)" block in
+  the user message, between the money line and the objects list. Used by both the
+  decision prompt and the plan prompt, so they cannot drift.
+  - Cap `MAX_MEMORIES = 10`; identical lines are collapsed first, because step 7.2
+    writes one memory per action start and repeats are common.
+  - Under a tight token budget memories are dropped **first**, then places, then
+    objects: a memory is re-derivable and the model can still choose a target
+    without it, while objects are the most useful list for picking one.
+  - The decide task gained one rule: "Let your memories inform the choice, but
+    never take a target id from them" — memories are prose, not ids.
+- `mind/planner.ts` / `mind/decision.ts` — `PlanInput.memories` and
+  `DecisionInput.memories` flow straight into `buildPrompt`; optional, so every
+  older caller and test is unchanged.
+- `client/src/memory-recall.ts` (new) — `recallMemoryLines(options, query)`:
+  reads the two bounded slices (`limit=200` recent, `limit=100 order=importance`)
+  from `GET /api/memories`, ranks them with step 7.3's `retrieveMemories`, and
+  returns the memory texts. A locked password, network failure, 401 or bad JSON
+  falls back to ranking the browser's local `MemorySync` cache, so a prompt still
+  carries this session's memories. Never throws.
+- `client/src/worker.ts` — `recallFor(triggerLabel)` refreshes the recalled
+  memories at most once per game-hour (cached), builds keywords from the current
+  place name, the three worst needs and the trigger words, and passes the lines
+  into both `triggerMind.decide(...)` and `planner.ensurePlan(...)`.
+- Tests:
+  - `tests/prompt.test.ts` +4 — memory block present and ordered, absent when
+    empty, repeated lines collapsed, capped and dropped first under a tight
+    budget.
+  - `tests/memory-recall.test.ts` (5, new) — reads the exact two-slice shape and
+    ranks, sends the `x-app-password` header, falls back to the local cache on a
+    network error, uses only the cache when locked, empty result when nothing
+    exists.
+  - `tests/decision.test.ts` +1 and `tests/planner.test.ts` +1 — the memory block
+    reaches the prompt that is actually sent.
+- Dev scripts: `scripts/check-prompt.mjs` now prints the memory block;
+  `scripts/check-recall.mjs` writes rows through the real HTTP handler and reads
+  them back via `recallMemoryLines`; `scripts/check-recall-live.mjs` drives the
+  real app (wrong password so no LLM cost) and confirms the block in the posted
+  prompt.
+
+**Verify:**
+
+- `npm test` → 51 files, 455 tests passed.
+- `npm run lint` → no issues. `npm run build` → clean (pre-existing Three
+  chunk-size note only).
+- `node scripts/check-recall.mjs` (dev API on :8787) → save 200, then the
+  rent-relevant memory ranked first for keywords `rent, home`.
+- Headless Chrome (`scripts/check-recall-live.mjs`, dev on :5183): the posted
+  prompt contained
+  `Things you remember (most relevant first; the past, not the present):` with
+  `- Had a meal at Alex's house.`, `- Rent was charged: ¤600.`,
+  `- Worked at Brightwater Logistics.` and no repeated line after the dedupe.
+- `node scripts/check-prompt.mjs` → the decide prompt with 3 memories measured
+  830 tokens, under the 1500 budget, `trimmed false`.
+
+**Known issues:** keywords are place + worst needs + trigger words, not a proper
+salience model; retrieval cannot yet weight people (no person store until Phase
+8). The local-cache fallback only holds this session's memories, so a fresh
+session with the store offline starts with no memories in the prompt until new
+ones are produced. Memories are not persisted across reloads yet (saves are Step
+7.6). Character choices reference memories indirectly (they are in the prompt);
+proving the model *acts* on them needs the real LLM, not run here to avoid cost.
+
+**Next:** Step 7.5 — nightly reflection (summarise the day into 1–3 beliefs).
+
+---
+
+## Step 7.5 — Nightly reflection
+
+**Done:**
+
+- `mind/reflection.ts` (new, headless, no Three.js/DOM):
+  - `buildReflectionPrompt` — its own prompt (the action prompt is not reused:
+    a reflection asks for no action). System block carries the profile and one
+    rule — "a belief is a durable conclusion, not an event … do not invent
+    facts" — and demands `{"beliefs":["..."]}`. The user block carries the day,
+    the three worst needs, money and the day's memories (most recent 40).
+    Over budget, the **oldest** lines are dropped first, so the freshest day
+    still gets digested.
+  - `parseReflection` — strict: JSON object with a `beliefs` array of 1–3
+    non-empty strings ≤160 chars; duplicates (case-insensitive) collapsed;
+    prose, empty lists, a fourth belief, non-strings and long items are
+    rejected with a reason. Tolerance for code fences comes from the shared
+    `parseModelJson`.
+  - `beliefMemories` — beliefs as `type: 'reflection'`, `importance 8`
+    (`REFLECTION_IMPORTANCE`, above the stress-breakdown 7), place stamped when
+    one is close. Same `SimMemory` shape the 7.1 queue and the store take.
+  - `reflect` — never throws; one retry only on an empty reply (the reasoning
+    model burning its budget, the same case the planner handles); every other
+    failure returns no beliefs plus its reason.
+  - `NightlyReflector` — once-per-game-day guard, same pattern as `DayPlanner`.
+- `client/src/worker.ts` — collects the day's memory lines (reset when
+  `dayOfYear` changes) and calls `startReflection()` each tick from 21:00. A
+  reflection spends one call from the **same** per-game-hour `CallBudget` as
+  every other trigger (`tryConsume` + `stats.calls`), so the step 6.7 budget
+  guarantee still holds. Beliefs go into `MemorySync` and are flushed at once
+  (beliefs are the point of the night, not something to wait an hour for).
+  The exchange is posted as the brain inspector's last prompt/reply, and the
+  outcome is posted as `SimState.reflection`.
+- `sim/state.ts` — `ReflectionState` (`source`, `beliefs`, optional `reason`)
+  and `reflection?` on `SimState`, added as the last `computeState` argument so
+  no older caller changes. `client/src/brain-inspector.ts` renders
+  `beliefs: llm — …` in its existing line block.
+- Tests:
+  - `tests/reflection.test.ts` (11) — parse accept/reject matrix, fence
+    tolerance, dedupe, prompt shape (beliefs only, day's lines, needs, money),
+    oldest-dropped-first under a tight budget, `reflect` success,
+    `FailingLLM` → fallback, wrong-shape reply → fallback, one retry on an empty
+    reply, once-per-day guard, and a belief outranking a fresher routine event
+    for a matching keyword.
+  - `tests/reflection-three-days.test.ts` (1) — three UTD-driven simulated days
+    with a scripted reflector: one reflection per night (3 LLM calls), 4
+    belief memories at importance 8, and on day three the day-one rent belief
+    ranks first for the keyword `rent`. This is the step's "Done when": after
+    three simulated days reflections exist and change what the character is
+    reminded of.
+
+**Verify:**
+
+- `npm test` → 53 files, 467 tests passed.
+- `npm run lint` → no issues. `npx tsc --noEmit` → no errors. `npm run build` →
+  clean (pre-existing Three chunk-size note only).
+- `grep -rn three mind/reflection.ts` → no matches.
+
+**Known issues:** reflection runs only with the app unlocked (it needs the
+LLM), so a headless day without a password produces none. Beliefs are not
+de-duplicated against older beliefs — the same conclusion can be re-formed on
+later nights and will sit in the store again; consolidation belongs with the
+save/load work (7.6) or a later polish. The reflection prompt uses its own
+token budget (1200) rather than the decision prompt's, since it lists no
+objects or places. Budget-wise a night can use up to one of six calls in that
+hour; the morning plan is not affected because it takes a different hour.
+
+**Next:** Step 7.6 — save / load / seed.
+
+---
+
+## Step 7.6 — Save / load / seed
+
+**Done:** A life can be saved, reloaded and resumed identically, and a seeded
+new game is a new `life_id`:
+
+- `server/store.ts` — `SaveRow` and `saveGame`/`loadSave` on the `Store`
+  interface; migration 4 adds the `saves` table (`life_id` PRIMARY KEY, `at`,
+  `data`). One row per life (UPSERT), so the latest save is a keyed lookup.
+- `server/sqlite-store.ts`, `server/turso-store.ts` — both implementations:
+  SQLite `ON CONFLICT(life_id) DO UPDATE`; Turso the same UPSERT in one pipeline
+  statement, read back through the shared `valueToJs`.
+- `server/saves.ts` (new) — `handleSavesRequest`: 401 without the password,
+  POST validates and stores, GET returns the life's save or `null`. Invalid data
+  is a 400; a store outage is a 200 with `storeOffline: true` (the cost-log /
+  memory convention) so the browser keeps its local copy.
+- `api/saves.ts` (new) — thin Vercel wrapper over the handler (no logic).
+- `server/dev-server.ts` — `/api/saves` route wired for local dev.
+- `sim/save.ts` (new) — `SimSave` shape + `normaliseSave` (version, life id,
+  seed, absolute game seconds, speed, car bay, clamp ranges, bounded queue and
+  history, action kind against `ACTION_KINDS`), `snapshotLife` (build), and
+  `restoreLife` (clock at the saved time + speed, agent rebuilt).
+- `sim/clock.ts` — `startSeconds` option and `restore(totalSeconds, speed)`.
+- `sim/walker.ts` — `WalkerState` + `toState`/`restore`, so a mid-walk save
+  keeps its route, index, position, heading and crossing gate.
+- `sim/actions.ts` — `ActionStateData` + `toState`/`restore`, persisting the
+  walker, progress, start time and done flag.
+- `sim/agent.ts` — `AgentSaveState` + `toSave`/`restore`, `currentActionRef`;
+  the queue and history round-trip. (An in-flight `DriveAction` is not saved:
+  the car re-parks in its bay.)
+- `sim/action-queue.ts` — `items` getter for saves. `sim/car.ts` — `restoreBay`.
+- `client/src/save-client.ts` (new) — `SaveClient`: writes the local
+  `localStorage` backup synchronously under a per-life key, then POSTs the server
+  copy (`x-app-password`); a locked password or a network/store failure leaves
+  the local copy in place. `load()` reads the server copy. Never throws.
+- `client/src/worker.ts` — `lifeId`/`lifeSeed`; autosave once per game-hour and a
+  manual `saveNow`; the local backup loads at boot, the server copy after unlock;
+  a seeded `newGame` builds a fresh `life_id`, agent, clock and car bay; the HUD
+  gets save and new-game buttons. `MemorySync`, `MemoryRecall` and `SaveClient`
+  now read the life id through getters, so a new game moves every read/write.
+- `sim/fast-forward.ts` (new) + `npm run sim:fast-forward` — runs seeded days
+  headless with the LLM off, runs the same seed twice and asserts the digests
+  match, and with `--save` proves a resumed life matches a continuous run.
+
+**Verify:**
+
+- `node sim/fast-forward.ts --seed 1 --days 1 --save -` →
+  `same first 1 day(s) on a repeat run: yes`,
+  `resumed from save matches a continuous run: yes`.
+- `node sim/fast-forward.ts --seed 3 --days 2 --save -` → both checks `yes`
+  over two days (25 actions on day 2).
+- `npm test` → 55 files, 485 tests passed (new: `tests/save.test.ts` 6,
+  `tests/saves.test.ts` 10, `tests/store.test.ts` +1 UPSERT/isolation case run
+  against both stores).
+- `npx tsc --noEmit` → clean. `npm run lint` → clean. `npm run build` → clean
+  (pre-existing Three chunk-size note only).
+- Same seed gives the same first day with the LLM off; a save resumes
+  identically from both the local JSON copy and a re-parsed "database" copy
+  (`tests/save.test.ts`, whole-day continuation).
+
+**Known issues:** a save never resumes mid-drive (the car re-parks); night
+beliefs are still not de-duplicated (carried from 7.5). The server copy needs the
+app password, so an offline boot resumes from the browser backup only until the
+life is unlocked. The HUD's new-game button picks a random seed from the clock
+(`Math.random`), which is browser UI, not sim code.
+
+**Next:** Step 8.1 — NPC model.
+
+---
+
+## Step 8.1 — NPC model
+
+**Done:**
+
+- `sim/npcs.ts` (new) — the three Tier-2 people from `world.md` §5 as data:
+  `NpcDefinition` (`id`, `name`, `age`, `job`, `personality`, `homeLocationId`,
+  optional `workLocationId`, `schedule`). `NPC_DEFINITIONS`: **Diane Morgan**
+  (mother, 61, retired, no job), **Sam Okafor** (best friend, 28, cook at the
+  Corner Café 08:00–16:00) and **Grace Whitfield** (boss, 46, office manager at
+  Brightwater Logistics 09:00–17:00).
+- Each NPC gets its own **home location** in the existing district shells
+  (`home_mother` in 8 Willow Lane, `home_friend` in 31 Cross Street,
+  `home_boss` in 4 Willow Lane), with four furniture objects (bed, fridge, sofa,
+  shower) plus a **toilet** — the main character still has none, so an NPC day
+  does not starve the bladder drive. A `counter_cafe` work object is added for
+  Sam, and Grace reuses the office `desk_office`.
+- **No shared state:** every NPC owns a private `SmartObjectRegistry`, a
+  `LocationRegistry` copy plus the café, and an `AgentWorld` with its own
+  `schedule`. Alex's registry (and the client renderer that reads it) is
+  untouched — the café counter and NPC beds never leak into it.
+- `Npc` class wraps a `CharacterAgent` (the same needs + utility AI + actions
+  as Alex) and a `tick(gameMinutes, clock)`, so each person lives their own day.
+- `sim/agent.ts` — new optional `AgentWorld.homeLocationId` (default
+  `home_alex`), so "walk home when nothing is urgent" sends each NPC to their own
+  door instead of Alex's. One-line change; every existing caller/tests unchanged.
+- `tests/npcs.test.ts` (7) — three distinct people with distinct homes; private
+  furniture with no leak into Alex's registry (only `desk_office` offers work
+  there); each starts on its own district door; a full headless day contains
+  sleep and eat with needs in 0..100; the two working NPCs go to their own
+  workplace and the retired mother never works; the same seed reproduces every
+  NPC's history.
+
+**Verify:**
+
+- One game day, 07:00–00:00 at 20× (one clock tick per step):
+  - **Diane**: breakfast, sofa, toilet, lunch, shower, bed 18:10.
+  - **Sam**: breakfast, walks to the café, `work counter_cafe` 09:56–16:06,
+    home, relax, bed 19:06.
+  - **Grace**: breakfast, walks to the office, `work desk_office`
+    09:30–17:43, home, relax, bed 19:56.
+- `npm test` → 56 files, 492 tests passed (new `tests/npcs.test.ts`).
+- `npm run lint` → clean. `npm run build` → clean (pre-existing Three
+  chunk-size note only). `npm run sim:headless` → unchanged lived day.
+- `grep -rn three sim/npcs.ts` → no matches; `/sim` still Three.js-free.
+
+**Known issues:** NPCs are simulated headless only — nothing renders or ticks
+them in the client yet (Step 8.2 adds coloured capsules + name labels, and the
+worker wiring comes with it). `social` still drains to 0 for everyone because
+people do not meet until Step 8.4 (encounters) and Step 8.5 (dialogue). NPC
+furniture has no boxes in the client, so only the borrowed district shells are
+visible. The mother never works, so her `money` need stays at the security of
+her starting wallet. Saves do not include NPC state yet.
+
+**Next:** Step 8.2 — NPC visuals (coloured capsules, name labels on hover).
+
+---
+
+## Step 8.2 — NPC visuals
+
+**Done:**
+
+- `sim/state.ts` — `NpcState` (`id`, `name`, `x`, `z`, `heading`, `moving`,
+  optional `action`), optional 14th argument to `computeState`, so every older
+  caller and test is unchanged.
+- `sim/npcs.ts` — `Npc.body()` returns heading + motion from the walk action
+  (or the last facing it kept) and `npcStates(npcs, out)` fills a reused array
+  each tick, so the worker posts NPC bodies with no per-tick allocation. Each
+  NPC remembers its heading across walks, so a finished walk does not snap the
+  capsule north.
+- `client/src/worker.ts` — builds the three NPCs once, ticks them on the same
+  clock each sim tick, and posts `npcs` in `SimState`.
+- `client/src/npc-meshes.ts` (new) — one capsule per named person in a distinct
+  colour (mother rose, friend green, boss ochre; each its own Lambert material),
+  a name sprite in a translucent pill drawn once at creation, and a damped
+  follow (`smooth(dt)`) so a 6 Hz sim glides at 60 fps. `setHovered(id)` shows
+  one label at a time; `pickables()`/`npcIdFor()` expose raycast targets.
+- `client/src/main.ts` — renders the NPC group, updates it from each
+  `SimState`, raycasts the capsules on `pointermove` to show the hovered name,
+  and calls `smooth(dt)` every frame. Debug handle `__npcs`.
+- `client/src/hint.ts` — added the HOVER line.
+- `scripts/check-npcs.mjs` (new, manual) — headless Chrome CDP check.
+- `tests/npcs.test.ts` +2 — every NPC body is posted in a stable order with a
+  name and finite pose; `SimState.npcs` carries them out of `computeState`.
+
+**Verify:**
+
+- `npm test` → 56 files, 494 tests passed.
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (pre-existing
+  Three chunk-size note only).
+- `node scripts/check-npcs.mjs` (dev on :5173, 20×): three capsules reported at
+  their own homes/roads (`Diane -65,-16`, `Sam -12,-30 go_to`,
+  `Grace -19,-16 go_to`); `instances 3`, `pickables 3`, `CapsuleGeometry`;
+  hover toggles exactly one label (`first true → firstAfter false, second
+  true`). Render cost with NPCs: `calls 28`, `tris 3024` (three capsules + three
+  label sprites).
+
+**Known issues:** NPCs are drawn but not named unless hovered (labels are cheap
+sprites, hidden by default). Names are static in the client list, not read from
+sim data — a rename would need the state's `name` wired to the sprite (deliberate
+for now: three people, fixed names). NPC capsules are still capsules (real people
+are Step 11.3/14.20). No interaction with them yet (encounters Step 8.4). NPC
+furniture is still not drawn; they appear to walk into the borrowed district
+shells.
+
+**Next:** Step 8.3 — relationships through the Store.
+
+---
+
+## Step 8.3 — Relationships
+
+**Done:**
+
+- `sim/relationships.ts` (new) — pure score arithmetic: `InteractionKind`
+  (`greet` +2, `chat` +5, `favour` +8, `argument` -10), `applyInteraction`
+  (pure, clamped -100..100, keeps the newest 20 notes), `describeRelationship`
+  (rival/strained/stranger/friendly/friend/close), note validation.
+- `sim/relationships-book.ts` (new) — `RelationshipBook` per life: starter scores
+  (`npc_mother` 60, `npc_friend` 45, `npc_boss` 10), `interact`, `drainChanged`,
+  `markChanged` (retry after a failed write), `changed`, `all`, `restore`,
+  `reset`, and `observeHistory` — a new `talk_to` in the action log becomes a
+  `chat`. History-driven so a headless day scores exactly like the live app.
+- `server/store.ts` — `RelationshipRow`, `normaliseRelationshipInput` (clamps
+  score, id length, note count/length), `clampRelationshipLimit`, migration 5
+  (`relationships` table keyed `(life_id, npc_id)` + `(life_id, score DESC)`
+  index, notes newline-joined), `fromRawRelationshipRow`, plus
+  `saveRelationships` / `loadRelationships` on the `Store` interface.
+- `server/sqlite-store.ts`, `server/turso-store.ts` — UPSERT on
+  `(life_id, npc_id)`; reads ordered by score then id with a hard LIMIT.
+- `server/relationships.ts` (new) — `GET`/`POST /api/relationships`; password
+  required, life id stamped server-side, batch validated before any write,
+  store outage answers `storeOffline` (200) so the game keeps its in-memory
+  scores. `api/relationships.ts` (new) is the thin Vercel wrapper; the dev
+  server routes it.
+- `client/src/relationship-sync.ts` (new) — `RelationshipClient.push`/`load`.
+- `client/src/worker.ts` — owns the `RelationshipBook`, applies new `talk_to`
+  entries from the action log each tick, pushes changes on the hourly flush
+  (failed push re-marks them dirty), restores stored scores once the password
+  arrives, `reset()` on a new game. `TARGET_WORLD.people` now lists the three
+  NPC ids, so `talk_to` passes validation.
+- `mind/world-view.ts` — `targetWorld(view, people)` takes the known ids
+  instead of always an empty set.
+- `tests/relationships.test.ts` (new, 23 tests) — arithmetic, notes cap,
+  clamping, descriptions, book dirty tracking/restore/reset, history→interaction,
+  endpoint auth/validation/store-offline, row validation, browser client.
+- `tests/store.test.ts` +2 (schema contract for both implementations, atomic
+  reject) and the three test fakes gained the two new `Store` methods.
+
+**Verify:**
+
+- `npm test` → 57 files, 521 tests passed.
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (pre-existing
+  Three chunk-size note only).
+- `npm run sim:headless` → unchanged lived day; Alex's run unaffected by the
+  new layer.
+
+**Known issues:** scores change only from `talk_to` (the LLM rarely picks it
+until dialogue lands in 8.5); no encounter yet (8.4), so most days leave the
+starter scores alone. Notes are not yet fed into prompts. A relationship write
+rides the hourly memory flush, so a score can be up to one game-hour behind in
+the store.
+
+**Next:** Step 8.4 — encounters.
+
+
+
+
+---
+
+## Step 8.4 — Encounters
+
+**Goal:** when Alex and a named person are near each other and both free, they
+meet, and the meeting becomes a chat the relationship book records.
+
+**Done:**
+
+- `sim/encounters.ts` (new) — `EncounterWatcher` (pure, headless): a person
+  within `ENCOUNTER_RADIUS` (3 m) whose body can greet, the nearest such person
+  on a tick, and a `ENCOUNTER_COOLDOWN_MINUTES` (120) cooldown per person, so
+  two neighbours sharing a desk do not re-greet each tick. `canGreet(action)`
+  defines "free": everything except `sleep`, `shower`, `drive_to`, `use_toilet`.
+  That is deliberately looser than "no action", because counting only
+  standing-still bodies meant two people who share a workplace (Alex and Grace
+  at the office) never met — each is always busy with their own action.
+  `reset()` clears cooldowns for a new life; `seq` stays monotonic.
+- `sim/state.ts` — `EncounterState` (`seq`, `npcId`, `name`, `at` as HH:MM,
+  optional `place`) and an optional `encounters` list on `SimState` / the last
+  `computeState` argument.
+- `client/src/worker.ts` — owns an `EncounterWatcher`, builds the per-tick
+  `EncounterPerson` list from `npc.body()`/`agent.current`, calls
+  `canGreet` for Alex, queues the meeting as `talk_to` (so the existing
+  `RelationshipBook.observeHistory` warms the score on the next pass with no new
+  path), logs it with `placeAt(...)` and keeps the newest 20 in
+  `recentEncounters` for `SimState`. `newGame()` resets the watcher and clears
+  the list.
+- `client/src/life-log.ts` — `describeEncounter` ("bumps into Grace Whitfield at
+  the Brightwater Logistics"); the panel now merges action lines and encounter
+  lines, each seen once by `seq`, newest last.
+- `tests/encounters.test.ts` (new, 9 tests) — `canGreet` per kind, proximity,
+  nearest-wins, one-per-tick, cooldown, reset/seq, and a 5-day lived run that
+  proves Alex meets the boss at the office naturally and the score rises, plus
+  seed determinism.
+- `tests/life-log.test.ts` +2 — encounter line wording.
+
+**Verify:**
+
+- `npm test` → 58 files, 531 tests passed.
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (pre-existing
+  Three chunk-size note only).
+- `npm run sim:headless` → unchanged lived day (encounters live in the worker).
+
+**Known issues:** the lived 5-day run meets only the boss: Diane's and Sam's
+homes are far from Alex's and their days barely overlap his, so mother/friend
+meetings need the LLM's `talk_to` (8.5 dialogue) or a deliberate visit to count.
+A meeting is a queued `talk_to`, so if Alex's queue is backed up the chat runs
+late, still inside the same day. Cooldown is in-memory only (not in saves):
+reloading lets Alex greet everyone once more.
+
+**Next:** Step 8.5 — LLM dialogue.
+
+---
+
+## Step 8.5 — LLM dialogue
+
+**Goal:** a meeting with a named person becomes a short conversation written
+from that person's personality and Alex's real relationship, shown in a bubble
+and the life log, and remembered.
+
+**Done:**
+
+- `mind/dialogue.ts` (new) — `buildDialoguePrompt` (personality, age/job,
+  relationship band + score + newest note, place, up to 3 recalled memories),
+  `parseDialogue` (2–6 lines, `who` must be `alex`/`them`, ≤160 chars a line,
+  fences tolerated, one whole-reply reject on a bad line), `cannedDialogue` (four
+  bands: rival, strained, close, friend, stranger — seeded so a replay says the
+  same thing), `runDialogue` (one non-JSON retry, then canned lines; never
+  throws), `dialogueRng`.
+- `client/src/worker.ts` — every encounter now calls `speakWith`: the LLM only
+  when the password is set and the per-game-hour budget allows (one call each,
+  `purpose: 'dialogue'`); canned lines otherwise. The outcome becomes a
+  `DialogueState` in `SimState`, a `conversation` memory at importance 3 through
+  `MemorySync`, and a brain-inspector exchange. The bubble clears after 12 s by
+  a seq-guarded timer; a new game clears it.
+- `sim/state.ts` — `DialogueState` (`seq`, `npcId`, `name`, `at`, `source`,
+  `lines`) and optional `dialogue` on `SimState` / the last `computeState` arg.
+- `client/src/dialogue-bubble.ts` (new) — bottom-right bubble above the life log:
+  header with time, person and "(canned)" when the LLM did not answer, one row
+  per line with the speaker coloured (Alex gold, them green), capped at 420
+  characters. `describeDialogue` renders the life-log line.
+- `client/src/life-log.ts` — the conversation joins the same feed as an extra
+  line, seen once by `seq`.
+- `client/src/main.ts` — creates the bubble, updates it on each SimState.
+- `tests/dialogue.test.ts` (new, 13 tests) — prompt content and size, parse
+  accept/reject per reason, line and count caps, LLM path, failure path, one
+  retry on non-JSON, canned banding, seed determinism, text join.
+- `tests/life-log.test.ts` +1 — the conversation line.
+
+**Verify:**
+
+- `npm test` → 59 files, 545 tests passed.
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (pre-existing
+  Three chunk-size note only).
+- `npm run sim:headless` → unchanged lived day.
+
+**Known issues:** dialogue fires at the moment of the encounter, not when the
+queued `talk_to` actually runs, so the bubble can precede the "talking" action by
+a few minutes if Alex's queue is busy. Only one conversation is in flight at a
+time; a second meeting during a slow call gets canned lines (the `talking`
+guard). The LLM prompt has no explicit "keep it consistent with past
+conversations" instruction beyond the recalled memories (max 3).
+
+**Next:** Step 8.6 — more NPCs.
+
+---
+
+## Step 8.6 — More NPCs
+
+**Goal:** grow the named cast to the ~12 people in `world.md` §5, keeping the
+social circle recognisable and the frame cheap.
+
+**Done:**
+
+- `sim/npcs.ts` — `NPC_DEFINITIONS` is now 12 people: Diane Morgan (mother),
+  Sam Okafor (friend, café), Grace Whitfield (boss, office), Emma Morgan
+  (sister, café), Victor Hale (rival, office), Linh Nguyen (nurse, clinic),
+  Priya Raman (dog-walker, no fixed job), Tom Barlow (shopkeeper,
+  supermarket), Dr Kofi Osei (doctor, clinic), Maggie Hollis (farmer, park
+  market stall), Nadia Reid (teacher, school), Gus Peralta (retired postman,
+  no fixed job). Each has age, job, personality line and a routine from one of
+  two shared schedules (`workSchedule(start, end)` or `HOME_SCHEDULE`).
+- Homes: 11 locations. Six flats share `apartment_block` (new building in
+  `sim/district.ts`, Riverside Apartments, −75..−55 × 11..23), Linh and Gus
+  share the Nguyens' house, and the rest reuse the existing district houses.
+- Workplaces: `CLINIC_ID` and `SCHOOL_ID` added as NPC-only locations, each one
+  `work` object just inside its door (`desk_clinic`, `desk_school`). Sam and
+  Emma share the café counter; Tom works a `counter_shop_npc` behind the shop
+  till (the real till offers `buy`, not `work`); Maggie works `stall_park` in
+  the park; the two office staff use Alex's `desk_office` — capacity 1, so
+  they take turns, which is fine at this level of detail.
+- `sim/relationships-book.ts` — starter scores for all 12 (sister 55, rival
+  −20, neighbours/shopkeeper 5, the rest 0).
+- `client/src/npc-meshes.ts` — capsules no longer come from a hard-coded list:
+  they are made on first sighting from `SimState.npcs`, with a stable colour
+  per id from six shared clothing materials. 12 capsules, 12 pickables.
+- `tests/npcs.test.ts` — 12 distinct ids and names; shared doors allowed;
+  every working person clocks in at their own object; `npcStates` length
+  follows `NPC_DEFINITIONS`.
+- `tests/district.test.ts` — 10 buildings, `apartment` added to the type set.
+
+**Verify:**
+
+- `npm test` → 59 files, 546 tests passed.
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (only the
+  pre-existing Three chunk-size note).
+- `npm run sim:headless` → unchanged lived day for Alex.
+- `node scripts/check-npcs.mjs` → 12 bodies with real names and positions, 12
+  capsules, 26–29 draw calls, ~3.3k triangles, hover labels work. The
+  `--disable-gpu` headless Chrome reports 41 fps, so treat live fps as
+  unmeasured here; the NPC batch adds 12 capsules and no new material beyond
+  six shared cloth colours.
+
+**Known issues:** with the 3 m encounter radius (unchanged from 8.4) Alex
+naturally meets only Grace, Tom and Victor; the others live across town and
+their days barely overlap. Widening to 10 m met six people in a week, but that
+changes 8.4's tuning, so it is left for the crowd/materialisation step.
+Two office workers share one capacity-1 desk, so one of them waits. No
+interiors for the clinic or school — one work object just inside the door.
+
+**Next:** Step 8.7 — Biscuit the dog.
+
+---
+
+## Step 8.7 — Biscuit the dog
+
+**Goal:** a Tier-4 animal with its own small state machine: follows Alex on
+walks, eats from a bowl, wanders the garden, and takes himself out when he has
+been cooped up.
+
+**Done:**
+
+- `sim/dog.ts` — `Dog` class, no LLM, no pathfinding, no Three.js. Moods:
+  `rest | wander | follow | seek | eat | walk`. Fullness decays 4/h, walk urge
+  rises 6/h and falls 22/h while walking. Eats below 25 until 85, goes to the
+  park above 70. Follow target is a point a pace behind Alex (`DOG_FOLLOW_GAP`
+  = 2.2 m), never on top of him. Position clamped to the map. One seeded RNG
+  for garden wandering.
+- A meal comes out of Alex's own pantry via `DogContext.takeMeal()`: the bowl
+  is filled once per meal, and an empty larder leaves Biscuit hungry — the
+  shopping errand stays the player's problem. `EAT_RATE = 600`/h so a meal
+  takes a few minutes rather than all afternoon.
+- `dogBowlPosition(door)` puts the bowl in the front garden beside the door.
+- `sim/state.ts` — `SimState.dog?: DogState` (id, name, x, z, heading, moving,
+  mood), filled by `computeState`'s new last argument.
+- `client/src/worker.ts` — creates the dog with `createRng(0xd09)` in the
+  garden, ticks it every sim step after Alex and the NPCs, passes the snapshot
+  in `post()`, and `newGame` restores him via `dog.restore(...)`.
+- `client/src/dog-mesh.ts` — body, head and legs from a shared unit box; two
+  materials, three meshes, no new textures. Position and heading smoothed at
+  60 fps; a small vertical bob reads as a trot.
+- `tests/dog.test.ts` — 10 tests: body snapshot, trotting behind a walking
+  Alex while the urge drops, eating exactly one pantry meal, staying hungry
+  with an empty larder, park outing, garden wandering, map clamp, seeded
+  determinism, `restore`, bad-tick rejection.
+
+**Verify:**
+
+- `npm test` → 60 files, 556 tests passed.
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean.
+- `npm run sim:headless` → unchanged lived day for Alex.
+- No `three` import in `sim/` or `mind/`.
+
+**Known issues:** Biscuit has no pathfinding, so he walks in straight lines and
+can clip a hedge corner. He has no collision with Alex. No dog animation beyond
+the bob (no legs moving).
+
+**Next:** Step 9.1 — location-level crowd simulation.
+
+---
+
+## Step 9.1 — Location-level simulation
+
+**Goal:** far-away people exist only as "N people at place X"; bodies
+materialise when Alex comes near and vanish when he leaves.
+
+**Done:**
+
+- `sim/crowd.ts` — no per-person state at all. Each hub (shop, café, bakery,
+  school, clinic, park, office) holds a count from its opening hours: a school
+  is 30 at 10:00 and empty at 17:00, the shop peaks at noon, the park at 16:00,
+  and the count is zero outside opening hours. Counts are constant inside the
+  hour and sway ±25% per day from a seeded hash, so nobody pops in and out
+  under Alex's eyes.
+- A body's spot is a hash of (place id, index): deterministic, no memory, no
+  pathfinding. `MAX_CROWD_VISIBLE = 64` caps the drawn bodies.
+- Distances: counts within 60 m (`CROWD_NEAR_METRES`), bodies within 45 m
+  (`CROWD_MATERIALISE_METRES`), so people emerge from the fog.
+- `sim/state.ts` — `SimState.crowd?: CrowdState` (`counts[]` with locationId /
+  name / count, `people[]` with locationId, x, z, heading, colour). The worker
+  reuses one scratch object, so the per-tick path allocates nothing.
+- `client/src/worker.ts` — builds the hubs once, fills the crowd from Alex's
+  position in `post()` (before the first tick too).
+- `client/src/crowd-mesh.ts` — one `InstancedMesh` of capsules, six shared
+  instance colours, `mesh.count` set each state so walking away hides everyone.
+  One draw call for the whole crowd; no new materials.
+- `client/src/hud.ts` — a muted line names the local counts: "5 at Corner Café
+  · 2 at Central Park".
+- `scripts/check-crowd.mjs` + `__graphNearest` debug handle — a headless walk
+  to the park and away again.
+- `tests/crowd.test.ts` — 14 tests: hub set, hours, weekend school, hour
+  stability, day sway, materialise/despawn radii, counts-outlive bodies,
+  caps, colour range, determinism, scratch reuse, closed place dropped.
+
+**Verify:**
+
+- `npm test` → 61 files, 570 tests passed.
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean.
+- `npm run sim:headless` → unchanged lived day for Alex.
+- `node scripts/check-crowd.mjs` → PASS: at the park Alex saw 36 bodies drawn;
+  walking back west left 0 park bodies (the 5 remaining belong to the shops
+  near him). Draw calls 32, ~3.2k triangles in the home view.
+- `node scripts/screenshot.mjs` → HUD shows "5 at Corner Café · 2 at Central
+  Park" with Alex at home.
+
+**Known issues:** no collision with crowd bodies — Alex walks through people.
+School children stand outside the school door rather than in a yard (there are
+no interiors). Bodies do not move; a crowd is static while you look at it.
+
+**Next:** Step 9.2.
+
+---
+
 ## Step 9.2 — Pedestrian crowds
 
 **Goal:** unnamed Tier-3 people walking the pedestrian graph near Alex, with
