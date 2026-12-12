@@ -23,10 +23,10 @@ export interface MemorySyncOptions {
   /** Supplies the app password (memory only). Missing → locked, batches stay queued. */
   getPassword: () => string;
   /**
-   * Life id this save belongs to. Omit to let the server use its configured
-   * default (new games get a real id in step 7.6).
+   * Life id this save belongs to (step 7.6: a new game changes it). Omit to let
+   * the server use its configured default.
    */
-  lifeId?: string;
+  getLifeId?: () => string | undefined;
   /** Flush a partial batch once it holds this many. Default 20. */
   batchSize?: number;
   /** Soft cap on the local cache of recent memories. Default 200. */
@@ -48,7 +48,7 @@ const MAX_BACKOFF_MS = 5 * 60 * 1000;
 export class MemorySync {
   private readonly url: string;
   private readonly getPassword: () => string;
-  private readonly lifeId: string | undefined;
+  private readonly getLifeId: () => string | undefined;
   private readonly batchSize: number;
   private readonly cacheSize: number;
   private readonly retryBaseMs: number;
@@ -68,7 +68,7 @@ export class MemorySync {
   constructor(options: MemorySyncOptions) {
     this.url = options.url ?? '/api/memories';
     this.getPassword = options.getPassword;
-    this.lifeId = options.lifeId;
+    this.getLifeId = options.getLifeId ?? (() => undefined);
     this.batchSize = Math.max(1, options.batchSize ?? 20);
     this.cacheSize = Math.max(1, options.cacheSize ?? 200);
     this.retryBaseMs = Math.max(1000, options.retryBaseMs ?? 5000);
@@ -121,13 +121,14 @@ export class MemorySync {
   }
 
   private async send(batch: MemoryDraft[], password: string): Promise<void> {
+    const lifeId = this.getLifeId();
     let response: Response;
     try {
       response = await this.fetchFn(this.url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-app-password': password },
         body: JSON.stringify({
-          ...(this.lifeId ? { lifeId: this.lifeId } : {}),
+          ...(lifeId ? { lifeId } : {}),
           memories: batch,
         }),
       });

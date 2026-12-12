@@ -2446,3 +2446,72 @@ objects or places. Budget-wise a night can use up to one of six calls in that
 hour; the morning plan is not affected because it takes a different hour.
 
 **Next:** Step 7.6 — save / load / seed.
+
+---
+
+## Step 7.6 — Save / load / seed
+
+**Done:** A life can be saved, reloaded and resumed identically, and a seeded
+new game is a new `life_id`:
+
+- `server/store.ts` — `SaveRow` and `saveGame`/`loadSave` on the `Store`
+  interface; migration 4 adds the `saves` table (`life_id` PRIMARY KEY, `at`,
+  `data`). One row per life (UPSERT), so the latest save is a keyed lookup.
+- `server/sqlite-store.ts`, `server/turso-store.ts` — both implementations:
+  SQLite `ON CONFLICT(life_id) DO UPDATE`; Turso the same UPSERT in one pipeline
+  statement, read back through the shared `valueToJs`.
+- `server/saves.ts` (new) — `handleSavesRequest`: 401 without the password,
+  POST validates and stores, GET returns the life's save or `null`. Invalid data
+  is a 400; a store outage is a 200 with `storeOffline: true` (the cost-log /
+  memory convention) so the browser keeps its local copy.
+- `api/saves.ts` (new) — thin Vercel wrapper over the handler (no logic).
+- `server/dev-server.ts` — `/api/saves` route wired for local dev.
+- `sim/save.ts` (new) — `SimSave` shape + `normaliseSave` (version, life id,
+  seed, absolute game seconds, speed, car bay, clamp ranges, bounded queue and
+  history, action kind against `ACTION_KINDS`), `snapshotLife` (build), and
+  `restoreLife` (clock at the saved time + speed, agent rebuilt).
+- `sim/clock.ts` — `startSeconds` option and `restore(totalSeconds, speed)`.
+- `sim/walker.ts` — `WalkerState` + `toState`/`restore`, so a mid-walk save
+  keeps its route, index, position, heading and crossing gate.
+- `sim/actions.ts` — `ActionStateData` + `toState`/`restore`, persisting the
+  walker, progress, start time and done flag.
+- `sim/agent.ts` — `AgentSaveState` + `toSave`/`restore`, `currentActionRef`;
+  the queue and history round-trip. (An in-flight `DriveAction` is not saved:
+  the car re-parks in its bay.)
+- `sim/action-queue.ts` — `items` getter for saves. `sim/car.ts` — `restoreBay`.
+- `client/src/save-client.ts` (new) — `SaveClient`: writes the local
+  `localStorage` backup synchronously under a per-life key, then POSTs the server
+  copy (`x-app-password`); a locked password or a network/store failure leaves
+  the local copy in place. `load()` reads the server copy. Never throws.
+- `client/src/worker.ts` — `lifeId`/`lifeSeed`; autosave once per game-hour and a
+  manual `saveNow`; the local backup loads at boot, the server copy after unlock;
+  a seeded `newGame` builds a fresh `life_id`, agent, clock and car bay; the HUD
+  gets save and new-game buttons. `MemorySync`, `MemoryRecall` and `SaveClient`
+  now read the life id through getters, so a new game moves every read/write.
+- `sim/fast-forward.ts` (new) + `npm run sim:fast-forward` — runs seeded days
+  headless with the LLM off, runs the same seed twice and asserts the digests
+  match, and with `--save` proves a resumed life matches a continuous run.
+
+**Verify:**
+
+- `node sim/fast-forward.ts --seed 1 --days 1 --save -` →
+  `same first 1 day(s) on a repeat run: yes`,
+  `resumed from save matches a continuous run: yes`.
+- `node sim/fast-forward.ts --seed 3 --days 2 --save -` → both checks `yes`
+  over two days (25 actions on day 2).
+- `npm test` → 55 files, 485 tests passed (new: `tests/save.test.ts` 6,
+  `tests/saves.test.ts` 10, `tests/store.test.ts` +1 UPSERT/isolation case run
+  against both stores).
+- `npx tsc --noEmit` → clean. `npm run lint` → clean. `npm run build` → clean
+  (pre-existing Three chunk-size note only).
+- Same seed gives the same first day with the LLM off; a save resumes
+  identically from both the local JSON copy and a re-parsed "database" copy
+  (`tests/save.test.ts`, whole-day continuation).
+
+**Known issues:** a save never resumes mid-drive (the car re-parks); night
+beliefs are still not de-duplicated (carried from 7.5). The server copy needs the
+app password, so an offline boot resumes from the browser backup only until the
+life is unlocked. The HUD's new-game button picks a random seed from the clock
+(`Math.random`), which is browser UI, not sim code.
+
+**Next:** Step 8.1 — NPC model.

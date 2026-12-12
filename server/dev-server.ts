@@ -3,6 +3,7 @@ import { configFromEnv } from './proxy-config.ts';
 import { MemoryCounters, handleLlmRequest } from './llm-handler.ts';
 import { CostLog, handleCostLogRequest } from './cost-log.ts';
 import { handleMemoriesRequest } from './memories.ts';
+import { handleSavesRequest } from './saves.ts';
 import { storeFromEnv } from './turso-store.ts';
 
 const PORT = Number(process.env.API_PORT ?? 8787);
@@ -56,6 +57,29 @@ createServer(async (req, res) => {
     });
     const body = req.method === 'POST' ? await readBody(req) : undefined;
     const result = await handleMemoriesRequest(
+      {
+        method: req.method ?? 'GET',
+        headers,
+        query,
+        ...(body === undefined ? {} : { body }),
+      },
+      { store, appPassword: config.appPassword, defaultLifeId: lifeId },
+    );
+    res.writeHead(result.status, {
+      'content-type': 'application/json',
+      ...(result.headers ?? {}),
+    });
+    res.end(JSON.stringify(result.body));
+    return;
+  }
+
+  if (url.pathname.startsWith('/api/saves')) {
+    const query: Record<string, string | undefined> = {};
+    url.searchParams.forEach((value, key) => {
+      query[key] = value;
+    });
+    const body = req.method === 'POST' ? await readBody(req) : undefined;
+    const result = await handleSavesRequest(
       {
         method: req.method ?? 'GET',
         headers,

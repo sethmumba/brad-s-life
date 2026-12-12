@@ -519,3 +519,29 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   locked/offline server still yields a useful block from `MemorySync.recent()`.
   One refresh per game-hour keeps the read cost flat and matches how fast the
   situation actually changes.
+
+## Step 7.6
+
+- **One `saves` row per `life_id`, UPSERTed** — a save is a current snapshot, not
+  a log, so `ON CONFLICT(life_id) DO UPDATE` keeps exactly one row per life and
+  the read is a single keyed lookup (Turso bills rows scanned). Memories need no
+  copy: they already live in `memories` keyed by the same `life_id`, so restoring
+  a life restores its memories.
+- **The save nests the character under `agent`** — an in-progress walk must
+  resume mid-route, so `Walker.toState`/`restore` and
+  `ActiveAction.toState`/`restore` persist the route, progress and start time,
+  not just the body position.
+- **`localStorage` backup under a per-life key, server copy behind the password**
+  — the local copy loads at boot (resume on reload without unlocking); the server
+  copy is what survives clearing the browser. A new game is a new `life_id` with
+  a new storage key, so memories and saves start empty.
+- **The worker retasks the browser for the life id** — `MemorySync`,
+  `MemoryRecall` and `SaveClient` now take `getLifeId()`/`getStorageKey()` instead
+  of a fixed id, so a mid-session new game moves every read and write to the new
+  life without rebuilding the objects.
+- **A saved `DriveAction` is not resumed** — a drive has live car/lane state that
+  does not round-trip cheaply; the save re-parks the car in its bay instead. A
+  resumed life therefore never appears mid-drive.
+- **No new dependency** — the Node fast-forward uses the sim's own seeded RNG and
+  `node:fs`, nothing added.
+

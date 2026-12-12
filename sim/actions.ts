@@ -19,7 +19,7 @@ import type { Offer, SmartObjectRegistry } from './smart-objects.ts';
 import type { Path } from './pathfinding.ts';
 import type { CarSnapshot } from './traffic.ts';
 import { Walker, walkTo } from './walker.ts';
-import type { CrossingGate, WalkerSnapshot } from './walker.ts';
+import type { CrossingGate, WalkerSnapshot, WalkerState } from './walker.ts';
 
 /** The fixed action list the LLM may choose from (never any other). */
 export const ACTION_KINDS = [
@@ -116,6 +116,23 @@ interface ActiveActionInit {
   effects: Partial<Record<NeedKey, number>>;
   perHour?: Partial<Record<NeedKey, number>>;
   walker: Walker | null;
+  /** Restored from a save (step 7.6); fresh actions omit these. */
+  progress?: number;
+  started?: boolean;
+  done?: boolean;
+}
+
+/** One action in progress, as plain data (step 7.6 saves resume mid-action). */
+export interface ActionStateData {
+  kind: ActionKind;
+  targetId?: string;
+  duration: number;
+  effects: Partial<Record<NeedKey, number>>;
+  perHour?: Partial<Record<NeedKey, number>>;
+  walker: WalkerState | null;
+  progress: number;
+  started: boolean;
+  done: boolean;
 }
 
 export class ActiveAction {
@@ -123,10 +140,10 @@ export class ActiveAction {
   readonly targetId: string | undefined;
 
   private readonly needs: Needs;
-  private readonly duration: number;
-  private readonly effects: Partial<Record<NeedKey, number>>;
-  private readonly perHour: Partial<Record<NeedKey, number>> | undefined;
-  private readonly walker: Walker | null;
+  private duration: number;
+  private effects: Partial<Record<NeedKey, number>>;
+  private perHour: Partial<Record<NeedKey, number>> | undefined;
+  private walker: Walker | null;
   private progress = 0; // game minutes consumed of `duration`
   private startedFlag = false;
   private doneFlag = false;
@@ -139,6 +156,9 @@ export class ActiveAction {
     this.effects = init.effects;
     this.perHour = init.perHour;
     this.walker = init.walker;
+    this.progress = init.progress ?? 0;
+    this.startedFlag = init.started ?? false;
+    this.doneFlag = init.done ?? false;
   }
 
   get done(): boolean {
@@ -166,6 +186,41 @@ export class ActiveAction {
   start(): void {
     if (this.startedFlag || this.doneFlag) return;
     this.startedFlag = true;
+  }
+
+  /** The action's plain-data state, for a save (step 7.6). */
+  toState(): ActionStateData {
+    return {
+      kind: this.kind,
+      ...(this.targetId === undefined ? {} : { targetId: this.targetId }),
+      duration: this.duration,
+      effects: { ...this.effects },
+      ...(this.perHour === undefined ? {} : { perHour: { ...this.perHour } }),
+      walker: this.walker ? this.walker.toState() : null,
+      progress: this.progress,
+      started: this.startedFlag,
+      done: this.doneFlag,
+    };
+  }
+
+  /** Rebuild an action from a save, keeping the walk's remaining route. */
+  static restore(
+    state: ActionStateData,
+    needs: Needs,
+    gate?: CrossingGate,
+  ): ActiveAction {
+    return new ActiveAction({
+      kind: state.kind,
+      ...(state.targetId === undefined ? {} : { targetId: state.targetId }),
+      needs,
+      duration: state.duration,
+      effects: state.effects,
+      ...(state.perHour === undefined ? {} : { perHour: state.perHour }),
+      walker: state.walker ? Walker.restore(state.walker, gate) : null,
+      progress: state.progress,
+      started: state.started,
+      done: state.done,
+    });
   }
 
   /** Advance by `gameMinutes` of game time, applying effects as it goes. */

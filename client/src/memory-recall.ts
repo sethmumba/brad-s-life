@@ -14,7 +14,8 @@ export interface MemoryRecallOptions {
   getPassword: () => string;
   /** Where to GET. Default '/api/memories'. */
   url?: string;
-  lifeId?: string;
+  /** The life to read (step 7.6: follows the running life). */
+  getLifeId?: () => string | undefined;
   fetchFn?: typeof fetch;
   /** Local cache, used when the server read fails. */
   local?: () => readonly MemoryDraft[];
@@ -88,6 +89,7 @@ export async function recallMemoryLines(
 ): Promise<string[]> {
   const url = options.url ?? '/api/memories';
   const password = options.getPassword();
+  const lifeId = options.getLifeId?.();
   const fetchFn = options.fetchFn ?? fetch;
 
   if (password) {
@@ -96,7 +98,7 @@ export async function recallMemoryLines(
         fetchSlice(
           url,
           password,
-          options.lifeId,
+          lifeId,
           limit ?? 200,
           orderBy ?? 'recent',
           fetchFn,
@@ -104,7 +106,7 @@ export async function recallMemoryLines(
     };
     try {
       const ranked = await retrieveMemories(source, {
-        lifeId: options.lifeId ?? 'main',
+        lifeId: lifeId ?? 'main',
         now: query.now,
         ...(query.keywords === undefined ? {} : { keywords: query.keywords }),
         ...(query.limit === undefined ? {} : { limit: query.limit }),

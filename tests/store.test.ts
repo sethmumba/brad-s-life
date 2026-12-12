@@ -38,6 +38,7 @@ const memory = (overrides: Partial<MemoryRow> = {}): MemoryRow => ({
 function memoryStore(): Store & { rows: CostLogRow[]; memories: MemoryRow[] } {
   const rows: CostLogRow[] = [];
   const memories: MemoryRow[] = [];
+  const saves = new Map<string, { at: number; data: string }>();
   return {
     rows,
     memories,
@@ -71,6 +72,13 @@ function memoryStore(): Store & { rows: CostLogRow[]; memories: MemoryRow[] } {
             b.at - a.at,
         )
         .slice(0, clampMemoryLimit(query.limit));
+    },
+    async saveGame(row) {
+      saves.set(row.lifeId, { at: row.at, data: row.data });
+    },
+    async loadSave(lifeId) {
+      const row = saves.get(lifeId);
+      return row ? { lifeId, at: row.at, data: row.data } : null;
     },
     async close() {},
   };
@@ -205,6 +213,22 @@ function storeContract(name: string, make: () => Promise<Store> | Store): void {
       // The default stays newest-first.
       const recent = await store.queryMemories({ lifeId: 'life-a', limit: 1 });
       expect(recent[0]?.text).toBe('middle');
+      await store.close();
+    });
+
+    it('upserts one save per life and keeps lives apart (step 7.6)', async () => {
+      const store = await make();
+      await store.migrate();
+      await store.saveGame({ lifeId: 'life-a', at: 100, data: '{"n":1}' });
+      await store.saveGame({ lifeId: 'life-b', at: 200, data: '{"n":2}' });
+      await store.saveGame({ lifeId: 'life-a', at: 300, data: '{"n":3}' });
+      expect(await store.loadSave('life-a')).toEqual({
+        lifeId: 'life-a',
+        at: 300,
+        data: '{"n":3}',
+      });
+      expect((await store.loadSave('life-b'))?.data).toBe('{"n":2}');
+      expect(await store.loadSave('life-missing')).toBeNull();
       await store.close();
     });
   });

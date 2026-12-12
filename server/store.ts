@@ -143,7 +143,22 @@ export interface Store {
   appendMemories(rows: readonly MemoryRow[]): Promise<void>;
   /** Limited memory query, newest first, optionally filtered. */
   queryMemories(query: MemoryQuery): Promise<MemoryRow[]>;
+  /** Upsert one life's save (step 7.6). The JSON is validated by the caller. */
+  saveGame(row: SaveRow): Promise<void>;
+  /** The life's latest save, or null when it has never been saved. */
+  loadSave(lifeId: LifeId): Promise<SaveRow | null>;
   close(): Promise<void>;
+}
+
+/**
+ * One life's save, as the store keeps it (step 7.6). `data` is the JSON of a
+ * `SimSave`; the shape is validated in `/sim` before it is written or used.
+ */
+export interface SaveRow {
+  lifeId: LifeId;
+  /** Epoch ms the save was written. */
+  at: number;
+  data: string;
 }
 
 /** A store that is unreachable / over its limit. Callers fall back gracefully. */
@@ -231,6 +246,14 @@ export const MIGRATIONS: readonly string[] = [
    );
    CREATE INDEX IF NOT EXISTS idx_memories_life_at ON memories (life_id, at);
    CREATE INDEX IF NOT EXISTS idx_memories_life_importance ON memories (life_id, importance);`,
+  // Migration 4 (step 7.6): one save per life, keyed by life_id, so a save
+  // overwrites in place (UPSERT) instead of piling up rows. `data` is the
+  // SimSave JSON; `sim/save.ts` validates it on both read and write.
+  `CREATE TABLE IF NOT EXISTS saves (
+     life_id TEXT PRIMARY KEY,
+     at INTEGER NOT NULL,
+     data TEXT NOT NULL
+   );`,
 ];
 
 /** Row as the store returns it, before conversion to `MemoryRow`. */

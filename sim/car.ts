@@ -81,6 +81,20 @@ export class PlayerCar {
     return this.phase === 'parked';
   }
 
+  /**
+   * Put the car in a known bay when resuming a save (step 7.6). An unknown or
+   * missing bay leaves the car wherever the constructor parked it.
+   */
+  restoreBay(bayId: string | null): void {
+    if (!bayId || !this.spots.some((s) => s.id === bayId)) return;
+    this.bayId = bayId;
+    this.phase = 'parked';
+    this.edge = null;
+    this.route = [];
+    this.t = 0;
+    this.speedValue = 0;
+  }
+
   /** The bay the car is in, or null while driving. */
   get parkedIn(): string | null {
     return this.bayId;

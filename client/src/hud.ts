@@ -47,6 +47,14 @@ export function createHud(
   const lock = hudButton('🔒');
   lock.title = 'App password';
   header.appendChild(lock);
+
+  // Save & new game (step 7.6). A seeded new game is a fresh life id.
+  const save = hudButton('💾');
+  save.title = 'Save now';
+  header.appendChild(save);
+  const restart = hudButton('🔁');
+  restart.title = 'New seeded game';
+  header.appendChild(restart);
   panel.appendChild(header);
 
   const dateLine = document.createElement('div');
@@ -85,6 +93,19 @@ export function createHud(
     // Already unlocked: keep the button as a status light, no re-prompt.
     if (getAppPassword()) return;
     void openPasswordModal('App password');
+  });
+
+  // The worker autosaves each game-hour; this asks for one right now.
+  save.addEventListener('click', () => {
+    worker.postMessage({ saveNow: true });
+    save.textContent = '✓';
+    setTimeout(() => (save.textContent = '💾'), 1200);
+  });
+
+  // A seeded new game: the worker derives a fresh life id from the seed.
+  restart.addEventListener('click', () => {
+    const seed = Math.floor(Math.random() * 0x7fffffff);
+    worker.postMessage({ newGame: seed });
   });
 
   let lastUpdate = -1;

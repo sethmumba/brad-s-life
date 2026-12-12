@@ -5,22 +5,27 @@
 import type { ActionRequest } from './actions.ts';
 
 export class ActionQueue {
-  private readonly items: ActionRequest[] = [];
+  private readonly list: ActionRequest[] = [];
+
+  /** The queued requests, oldest first (step 7.6 saves the queued mind calls). */
+  get items(): readonly ActionRequest[] {
+    return this.list;
+  }
 
   enqueue(request: ActionRequest): void {
-    this.items.push(request);
+    this.list.push(request);
   }
 
   get size(): number {
-    return this.items.length;
+    return this.list.length;
   }
 
   /** Remove and return the next request, or undefined when empty. */
   shift(): ActionRequest | undefined {
-    return this.items.shift();
+    return this.list.shift();
   }
 
   clear(): void {
-    this.items.length = 0;
+    this.list.length = 0;
   }
 }

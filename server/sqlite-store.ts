@@ -20,6 +20,7 @@ import type {
   MemoryRow,
   RawCostRow,
   RawMemoryRow,
+  SaveRow,
   Store,
 } from './store.ts';
 
@@ -178,6 +179,30 @@ export class SQLiteStore implements Store {
       return (rows as unknown as RawMemoryRow[]).map(fromRawMemoryRow);
     } catch (error) {
       throw new StoreUnavailableError('could not read memories', { cause: error });
+    }
+  }
+
+  async saveGame(row: SaveRow): Promise<void> {
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO saves (life_id, at, data) VALUES (?, ?, ?)
+           ON CONFLICT(life_id) DO UPDATE SET at = excluded.at, data = excluded.data`,
+        )
+        .run(row.lifeId, row.at, row.data);
+    } catch (error) {
+      throw new StoreUnavailableError('could not write the save', { cause: error });
+    }
+  }
+
+  async loadSave(lifeId: string): Promise<SaveRow | null> {
+    try {
+      const row = this.db
+        .prepare('SELECT life_id, at, data FROM saves WHERE life_id = ?')
+        .get(lifeId) as { life_id: string; at: number | bigint; data: string } | undefined;
+      return row ? { lifeId: row.life_id, at: Number(row.at), data: row.data } : null;
+    } catch (error) {
+      throw new StoreUnavailableError('could not read the save', { cause: error });
     }
   }
 

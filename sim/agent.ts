@@ -6,10 +6,9 @@
 // piece of furniture the agent first walks straight to it (beginApproach), then
 // retries the same request once it arrives.
 
-import { approachObjectAction, beginAction, walkToPointAction } from './actions.ts';
+import { approachObjectAction, beginAction, walkToPointAction, ActiveAction } from './actions.ts';
 import type {
   ActionContext,
-  ActiveAction,
   ActionKind,
   ActionRequest,
   CarHandle,
@@ -41,6 +40,7 @@ import type { ParkingSpot } from './car.ts';
 import type { CrossingGate } from './walker.ts';
 import { chooseAction } from './utility.ts';
 import type { UtilityContext } from './utility.ts';
+import type { ActionStateData } from './actions.ts';
 
 export interface AgentWorld {
   registry: SmartObjectRegistry;
@@ -71,6 +71,23 @@ export interface ActionRecord {
   at: string; // HH:MM
   kind: ActionKind;
   targetId?: string;
+}
+
+/** Everything a save needs to resume a life mid-action (step 7.6). */
+export interface AgentSaveState {
+  bodyX: number;
+  bodyZ: number;
+  needs: Needs;
+  foodStock: number;
+  ledger: Ledger;
+  /** The action in progress, when there is one. */
+  action: ActionStateData | null;
+  /** A request waiting behind the walk that approaches its object. */
+  pending: ActionRequest | null;
+  /** Requests queued by the mind, in order. */
+  queue: ActionRequest[];
+  /** The grow-only action log, so the memory watcher does not replay it. */
+  history: ActionRecord[];
 }
 
 export class CharacterAgent {
@@ -110,6 +127,52 @@ export class CharacterAgent {
 
   get position(): { x: number; z: number } {
     return { x: this.bodyX, z: this.bodyZ };
+  }
+
+  /** The current action (ActiveAction or DriveAction), for the worker and saves. */
+  get currentActionRef(): ActiveAction | DriveAction | null {
+    return this.currentAction;
+  }
+
+  /**
+   * Everything a save needs to resume this life (step 7.6). The action in
+   * progress is included when it can be rebuilt exactly; a drive is dropped
+   * (the car re-parks rather than resume mid-route), which is the one place a
+   * save may differ from a continuous run.
+   */
+  toSave(): AgentSaveState {
+    const action = this.currentAction;
+    return {
+      bodyX: this.bodyX,
+      bodyZ: this.bodyZ,
+      needs: { ...this.needs },
+      foodStock: this.foodStock,
+      ledger: { ...this.ledger },
+      action: action instanceof ActiveAction ? action.toState() : null,
+      pending: this.pending ? { ...this.pending } : null,
+      queue: this.queue.items.map((request) => ({ ...request })),
+      history: this.history.map((record) => ({ ...record })),
+    };
+  }
+
+  /** Rebuild an agent from a save (step 7.6). The callers rebuild the car/traffic. */
+  static restore(
+    state: AgentSaveState,
+    gate?: CrossingGate,
+  ): CharacterAgent {
+    const agent = new CharacterAgent(
+      { ...state.needs },
+      { x: state.bodyX, z: state.bodyZ },
+      state.foodStock,
+      { ...state.ledger },
+    );
+    agent.history.push(...state.history.map((record) => ({ ...record })));
+    for (const request of state.queue) agent.queue.enqueue({ ...request });
+    agent.pending = state.pending ? { ...state.pending } : null;
+    agent.currentAction = state.action
+      ? ActiveAction.restore(state.action, agent.needs, gate)
+      : null;
+    return agent;
   }
 
   /**

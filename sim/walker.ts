@@ -25,7 +25,7 @@ export interface WalkerSnapshot {
   moving: boolean;
 }
 
-interface Point {
+export interface Point {
   x: number;
   z: number;
 }
@@ -33,14 +33,27 @@ interface Point {
 /** Lets a walker hold at a zebra crossing until the light lets people cross. */
 export type CrossingGate = (fromNodeId: string, toNodeId: string) => boolean;
 
+/** A walk in progress, as plain data (step 7.6 saves resume mid-walk). */
+export interface WalkerState {
+  points: Point[];
+  pointIds: string[];
+  edgeKinds: (string | undefined)[];
+  index: number;
+  px: number;
+  pz: number;
+  heading: number;
+  moving: boolean;
+  holding: boolean;
+}
+
 export class Walker {
-  private readonly points: Point[];
+  private points: Point[];
   /** Node ids alongside `points`, for the crossing gate (a prepended start is ''). */
-  private readonly pointIds: string[];
+  private pointIds: string[];
   /** Edge kind of the segment arriving at points[i]; undefined on a prepended start. */
-  private readonly edgeKinds: (string | undefined)[];
+  private edgeKinds: (string | undefined)[];
   /** Optional crossing gate, asked before stepping onto a crossing segment. */
-  private readonly gate: CrossingGate | undefined;
+  private gate: CrossingGate | undefined;
   private index: number;
   private px: number;
   private pz: number;
@@ -91,6 +104,44 @@ export class Walker {
 
   get moving(): boolean {
     return this.movingValue;
+  }
+
+  /** The walk's plain-data state, for a save (step 7.6). */
+  toState(): WalkerState {
+    return {
+      points: this.points.map((p) => ({ x: p.x, z: p.z })),
+      pointIds: [...this.pointIds],
+      edgeKinds: [...this.edgeKinds],
+      index: this.index,
+      px: this.px,
+      pz: this.pz,
+      heading: this.headingValue,
+      moving: this.movingValue,
+      holding: this.holdingValue,
+    };
+  }
+
+  /** Rebuild a walk from a save, bypassing pathfinding (the route is stored). */
+  static restore(state: WalkerState, gate?: CrossingGate): Walker {
+    if (state.points.length === 0) throw new Error('saved walk has no points');
+    const first = state.points[0]!;
+    // A one-node placeholder satisfies the constructor; the fields below then
+    // overwrite every value with the saved walk.
+    const walker = new Walker(
+      { nodes: [{ id: state.pointIds[0] ?? '', x: first.x, z: first.z }], steps: [], cost: 0 },
+      { x: state.px, z: state.pz },
+      gate,
+    );
+    walker.points = state.points.map((p) => ({ x: p.x, z: p.z }));
+    walker.pointIds = [...state.pointIds];
+    walker.edgeKinds = [...state.edgeKinds];
+    walker.index = state.index;
+    walker.px = state.px;
+    walker.pz = state.pz;
+    walker.headingValue = state.heading;
+    walker.movingValue = state.moving;
+    walker.holdingValue = state.holding;
+    return walker;
   }
 
   /** True while the walker is waiting at a red crossing light. */

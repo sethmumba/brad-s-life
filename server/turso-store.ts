@@ -23,6 +23,7 @@ import type {
   MemoryRow,
   RawCostRow,
   RawMemoryRow,
+  SaveRow,
   Store,
 } from './store.ts';
 
@@ -271,6 +272,28 @@ export class TursoStore implements Store {
       for (const [index, name] of columns.entries()) record[name] = valueToJs(row[index]!);
       return fromRawMemoryRow(record as unknown as RawMemoryRow);
     });
+  }
+
+  async saveGame(row: SaveRow): Promise<void> {
+    await this.pipeline([
+      {
+        sql: `INSERT INTO saves (life_id, at, data) VALUES (?, ?, ?)
+              ON CONFLICT(life_id) DO UPDATE SET at = excluded.at, data = excluded.data`,
+        args: [text(row.lifeId), int(row.at), text(row.data)],
+      },
+    ]);
+  }
+
+  async loadSave(lifeId: string): Promise<SaveRow | null> {
+    const [result] = await this.pipeline([
+      {
+        sql: 'SELECT life_id, at, data FROM saves WHERE life_id = ?',
+        args: [text(lifeId)],
+      },
+    ]);
+    const row = result?.rows[0];
+    if (!row) return null;
+    return { lifeId: String(valueToJs(row[0]!)), at: Number(valueToJs(row[1]!)), data: String(valueToJs(row[2]!)) };
   }
 
   async close(): Promise<void> {

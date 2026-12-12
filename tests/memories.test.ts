@@ -7,6 +7,7 @@ import { MemorySync } from '../client/src/memory-sync.ts';
 
 function fakeStore(): Store & { memories: MemoryRow[] } {
   const memories: MemoryRow[] = [];
+  const saves = new Map<string, { at: number; data: string }>();
   let nextId = 1;
   return {
     memories,
@@ -23,6 +24,13 @@ function fakeStore(): Store & { memories: MemoryRow[] } {
         .filter((m) => m.lifeId === query.lifeId && (query.since === undefined || m.at >= query.since))
         .sort((a, b) => b.at - a.at)
         .slice(0, clampMemoryLimit(query.limit));
+    },
+    async saveGame(row) {
+      saves.set(row.lifeId, { at: row.at, data: row.data });
+    },
+    async loadSave(lifeId) {
+      const row = saves.get(lifeId);
+      return row ? { lifeId, at: row.at, data: row.data } : null;
     },
     async close() {},
   };

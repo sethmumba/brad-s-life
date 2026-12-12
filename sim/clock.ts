@@ -48,6 +48,11 @@ export interface ClockOptions {
   startMinutes?: number;
   /** 1-based day of year to start on. Default 1. */
   startDayOfYear?: number;
+  /**
+   * Absolute game seconds since the life began (step 7.6: resuming a save).
+   * Overrides the two above, which only describe a fresh start.
+   */
+  startSeconds?: number;
 }
 
 export function seasonOf(dayOfYear: number): Season {
@@ -63,6 +68,13 @@ export class SimClock {
   private accumulator = 0;
 
   constructor(options: ClockOptions = {}) {
+    if (options.startSeconds !== undefined) {
+      if (!Number.isFinite(options.startSeconds) || options.startSeconds < 0) {
+        throw new Error(`startSeconds out of range: ${options.startSeconds}`);
+      }
+      this.totalSeconds = options.startSeconds;
+      return;
+    }
     const minutes = options.startMinutes ?? 7 * 60;
     const day = options.startDayOfYear ?? 1;
     if (minutes < 0 || minutes >= 24 * 60) {
@@ -112,6 +124,21 @@ export class SimClock {
 
   get totalSecondsElapsed(): number {
     return this.totalSeconds;
+  }
+
+  /**
+   * Jump to a saved game time and speed (step 7.6). The accumulator is cleared
+   * because a save is taken on a tick boundary, so the resumed life has no
+   * half-tick owed to it.
+   */
+  restore(totalSeconds: number, speed: Speed): void {
+    if (!Number.isFinite(totalSeconds) || totalSeconds < 0) {
+      throw new Error(`invalid saved seconds: ${totalSeconds}`);
+    }
+    if (!SPEEDS.includes(speed)) throw new Error(`invalid speed: ${speed}`);
+    this.totalSeconds = totalSeconds;
+    this.speedValue = speed;
+    this.accumulator = 0;
   }
 
   /** Game seconds since midnight, fractional; signals and traffic use this. */

@@ -26,13 +26,18 @@ import { targetWorld, nearbyObjects, openPlaces, locationNameAt, placeAt } from 
 import type { PlanState } from '../../sim/state.ts';
 import { MemorySync } from './memory-sync.ts';
 import { recallMemoryLines } from './memory-recall.ts';
+import { SaveClient } from './save-client.ts';
+import { snapshotLife, normaliseSave, restoreLife } from '../../sim/save.ts';
+import type { SimSave } from '../../sim/save.ts';
 import { worstNeeds } from '../../mind/prompt.ts';
 import { MemoryWatcher } from '../../sim/memory-events.ts';
 const world0 = createWorld();
-const clock = new SimClock({ startMinutes: 7 * 60 });
+const LIFESIM_START_MINUTES = 7 * 60;
+const clock = new SimClock({ startMinutes: LIFESIM_START_MINUTES });
 // Start just inside the front door, facing north into the room.
 let body: WalkerSnapshot = { x: -45, z: -13, heading: Math.PI, moving: false };
-const agent = new CharacterAgent({ ...NEED_START }, { x: body.x, z: body.z });
+const START_BODY = { x: body.x, z: body.z };
+let agent = new CharacterAgent({ ...NEED_START }, START_BODY);
 // Rule-based traffic on the lane graph (step 5.2), same seeded route every run.
 const traffic = new Traffic(world0.lanes.graph, world0.lanes.junctions, 1);
 // The pedestrian crossing gate reads the same clock the signals use, so a walk
@@ -41,7 +46,6 @@ const gate = createCrossingGate(world0.graph, world0.lanes.junctions, () => traf
 
 // The character's own car (step 5.4): drives the lane graph to a bay and parks.
 const car = new PlayerCar(world0.lanes.graph, world0.lanes.junctions, parkingSpots(world0.lanes));
-
 // Scratch objects so a tick allocates nothing in the hot path.
 const world: AgentWorld = {
   registry: world0.registry,
@@ -53,8 +57,7 @@ const world: AgentWorld = {
   parking: parkingSpots(world0.lanes),
   traffic: () => traffic.snapshots(),
 };
-world.onBlocked = (request) => onBlocked(request);
-let actionState: ActionState | null = null;
+world.onBlocked = (request) => onBlocked(request);let actionState: ActionState | null = null;
 /** Today's plan, once the LLM answers (step 6.6); null means default routine. */
 let planState: PlanState | null = null;
 /** The last LLM exchange, for the brain inspector (step 6.9). */
@@ -83,6 +86,7 @@ let appPassword = '';
 // supplies the producers; this is the pipeline they will feed.
 const memorySync = new MemorySync({
   getPassword: () => appPassword,
+  getLifeId: () => lifeId,
 });
 let lastMemoryHour = -1;
 // Turns notable sim events into memories (step 7.2). Fed once per sim tick
@@ -104,6 +108,20 @@ const REFLECT_HOUR = 21;
 let recalledMemories: string[] = [];
 let recalledHour = -1;
 
+// Saves (step 7.6): local-first backup in the browser, mirrored to /api/saves.
+// Autosaved once per game-hour; the local copy loads before the password arrives.
+// A new game gets a new `lifeId`, so its memories and save start empty.
+let lifeId = 'main';
+let lifeSeed = 1;
+const saveClient = new SaveClient({
+  getPassword: () => appPassword,
+  getLifeId: () => lifeId,
+  getStorageKey: () => `lifesim.save.${lifeId}`,
+});
+let lastSaveHour = -1;
+/** The boot state came from the local backup; a server load would be redundant. */
+let bootedFromLocal = false;
+
 /** The words that make a memory relevant right now: place, pressures, reason. */
 function situationKeywords(triggerLabel: string): string[] {
   const pos = agent.position;
@@ -124,7 +142,11 @@ async function recallFor(triggerLabel: string): Promise<string[]> {
   const hour = Math.floor(clock.totalSecondsElapsed / 3600);
   if (hour === recalledHour) return recalledMemories;
   recalledMemories = await recallMemoryLines(
-    { getPassword: () => appPassword, local: () => memorySync.recent() },
+    {
+      getPassword: () => appPassword,
+      getLifeId: () => lifeId,
+      local: () => memorySync.recent(),
+    },
     {
       now: clock.totalSecondsElapsed * 1000,
       keywords: situationKeywords(triggerLabel),
@@ -142,6 +164,89 @@ function enableMind(password: string): void {
   hasPassword = true;
   triggers.update(agent.needs); // baseline: do not fire on the starting state
   startPlan();
+  // Resume from the server copy if this tab started empty (step 7.6). The
+  // local copy already loaded at boot, so this only fills a cleared browser.
+  if (bootedFromLocal) void loadRemoteSave();
+}
+
+/** Everything a save needs right now, or null when the life must not be saved. */
+function currentSave(): SimSave | null {
+  return snapshotLife({
+    lifeId,
+    seed: lifeSeed,
+    clock,
+    agent,
+    carBay: car.parkedIn,
+    savedAt: Date.now(),
+  });
+}
+
+/** Start a brand-new life from a seed: fresh id, fresh body, fresh memories. */
+function newGame(seed: number): void {
+  lifeSeed = seed >>> 0;
+  lifeId = `life-${lifeSeed.toString(36)}-${Date.now().toString(36)}`;
+  agent = new CharacterAgent({ ...NEED_START }, START_BODY);
+  clock.restore(LIFESIM_START_MINUTES * 60, 5);
+  car.restoreBay('park_home');
+  body = { x: START_BODY.x, z: START_BODY.z, heading: Math.PI, moving: false };
+  planState = null;
+  brainExchange = null;
+  reflectionState = null;
+  dayMemories = [];
+  dayMemoriesDay = -1;
+  recalledHour = -1;
+  lastSaveHour = -1;
+  planner.reset();
+  reflector.reset();
+  void saveClient.save(currentSave()!);
+  post();
+}
+
+/** Autosave, once per game-hour: local always, server when unlocked. */
+function autosave(): void {
+  const hour = Math.floor(clock.totalSecondsElapsed / 3600);
+  if (hour === lastSaveHour) return;
+  lastSaveHour = hour;
+  const save = currentSave();
+  if (save) void saveClient.save(save);
+}
+
+/**
+ * Replace the running life with a saved one (step 7.6). The car goes back to
+ * its bay, the body to where it stood; the clock resumes at the saved time and
+ * speed. A bad save is ignored, leaving the fresh life running.
+ */
+function applySave(save: SimSave): boolean {
+  let restored: ReturnType<typeof normaliseSave>;
+  try {
+    restored = normaliseSave(save);
+  } catch {
+    return false;
+  }
+  const built = restoreLife(restored);
+  clock.restore(built.clock.totalSecondsElapsed, restored.speed);
+  agent = built.agent;
+  car.restoreBay(restored.carBay);
+  const pos = agent.position;
+  body = { x: pos.x, z: pos.z, heading: body.heading, moving: false };
+  dayMemoriesDay = -1;
+  recalledHour = -1;
+  lastSaveHour = -1;
+  return true;
+}
+
+/** Load the local backup at boot so a reload resumes without the password. */
+function loadLocalSave(): void {
+  const save = saveClient.local();
+  if (!save) return;
+  if (applySave(save)) bootedFromLocal = true;
+}
+
+/** Load the server copy once the password is known (a cleared browser). */
+async function loadRemoteSave(): Promise<void> {
+  const save = await saveClient.load();
+  if (!save) return;
+  if (applySave(save)) post();
 }
 
 /** The sim hit a request it could not run; wake the mind (step 6.7). */
@@ -430,6 +535,8 @@ function step(): void {
       lastMemoryHour = hour;
       void memorySync.flush();
     }
+    // Autosave once per game-hour (step 7.6): local always, server when unlocked.
+    autosave();
     if (clock.state.hour >= 5 && clock.state.hour < 12) startPlan();
     // Nightly reflection (step 7.5): once, near bedtime, from today's memories.
     startReflection();
@@ -444,6 +551,8 @@ function step(): void {
 }
 
 post();
+// Resume the local backup before the first tick (step 7.6), then let the sim run.
+loadLocalSave();
 setTimeout(step, 16);
 
 // The client sends a speed change, a walk target (the node id nearest the
@@ -453,11 +562,26 @@ type ClientMessage =
   | { speed: number }
   | { walkTo: string }
   | { foodStock: number }
-  | { password: string };
+  | { password: string }
+  | { newGame: number }
+  | { saveNow: boolean };
 
 self.addEventListener('message', (event: MessageEvent<ClientMessage>) => {
   const data = event.data;
   if (!data || typeof data !== 'object') return;
+  if ('saveNow' in data) {
+    // Manual save from the HUD: bypass the once-per-hour guard.
+    const save = currentSave();
+    if (save) void saveClient.save(save);
+    return;
+  }
+  if ('newGame' in data) {
+    // A seeded new game (step 7.6): a fresh life id, so memories and saves start empty.
+    if (typeof data.newGame === 'number' && Number.isFinite(data.newGame)) {
+      newGame(data.newGame);
+    }
+    return;
+  }
   if ('password' in data) {
     if (typeof data.password === 'string') enableMind(data.password);
     return;
