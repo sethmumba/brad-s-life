@@ -9,6 +9,7 @@ import { HOME_ID, createHome } from './home.ts';
 import { OFFICE_ID, createOffice } from './office.ts';
 import { SHOP_ID, createShop } from './shop.ts';
 import { PARK_ID, createPark } from './park.ts';
+import { createFarmShopLocation } from './farm.ts';
 import { WORK_END_HOUR, WORK_START_HOUR } from './job.ts';
 
 /**
@@ -103,5 +104,6 @@ export function createTownLocations(graph: Graph): LocationRegistry {
   locations.add(createOfficeLocation(graph));
   locations.add(createShopLocation(graph));
   locations.add(createParkLocation(graph));
+  locations.add(createFarmShopLocation(graph));
   return locations;
 }

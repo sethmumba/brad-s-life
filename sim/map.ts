@@ -24,6 +24,8 @@ export interface Rect {
 
 export interface TownMap {
   roads: Rect[];
+  /** Dirt farm tracks (step 10.1): drawn brown, never lit, never a lane. */
+  tracks: Rect[];
   intersections: { x: number; z: number }[];
   graph: Graph;
 }
@@ -63,6 +65,27 @@ const POLYLINES: Polyline[] = [
   // Side street (z = -40): sidewalks east of the cross street.
   { type: 'sidewalk', points: [[5, -45], [80, -45]] },
   { type: 'sidewalk', points: [[5, -35], [80, -35]] },
+  // Farm track (step 10.1): a dirt lane west from the cross street to the last
+  // farm, with a spur north to each farm gate and one to the farm shop door.
+  // It joins the walk graph at the (-5, -45) crossing node, so a walk to the
+  // farm shop is an ordinary route from town.
+  {
+    type: 'farm_track',
+    points: [
+      [-5, -45],
+      [-11, -45],
+      [-24, -45],
+      [-42, -45],
+      [-60, -45],
+      [-77, -45],
+      [-88, -45],
+    ],
+  },
+  { type: 'farm_track', points: [[-11, -45], [-11, -46]] },
+  { type: 'farm_track', points: [[-24, -45], [-24, -47]] },
+  { type: 'farm_track', points: [[-42, -45], [-42, -47]] },
+  { type: 'farm_track', points: [[-60, -45], [-60, -47]] },
+  { type: 'farm_track', points: [[-77, -45], [-77, -47]] },
 ];
 
 export function createTestMap(): TownMap {
@@ -74,6 +97,9 @@ export function createTestMap(): TownMap {
       { cx: 0, cz: 0, w: ROAD_WIDTH, h: 120 }, // cross, z -60..60
       { cx: 38, cz: -40, w: 84, h: ROAD_WIDTH }, // side, x -4..80
     ],
+    // The farm track holds its line at z -45 from x -88..-5; the thin spurs are
+    // part of the same gravel and are not worth their own slabs.
+    tracks: [{ cx: -46.5, cz: -45, w: 83, h: 4 }],
     intersections: [
       { x: 0, z: 0 },
       { x: 0, z: -40 },

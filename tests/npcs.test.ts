@@ -116,7 +116,7 @@ describe('Tier-2 NPCs', () => {
       npc_neighbour: 'desk_clinic',
       npc_doctor: 'desk_clinic',
       npc_shopkeeper: 'counter_shop_npc',
-      npc_farmer: 'stall_park',
+      npc_farmer: 'counter_farm_shop',
       npc_teacher: 'desk_school',
     };
     for (const [id, target] of Object.entries(expected)) {

@@ -20,9 +20,9 @@ describe('createTestMap', () => {
     ]);
   });
 
-  it('creates a graph with sidewalk and crossing edges', () => {
+  it('creates a graph with sidewalk, crossing and farm-track edges', () => {
     const types = new Set(map.graph.edges().map((e) => e.type));
-    expect(types).toEqual(new Set(['sidewalk', 'crossing']));
+    expect(types).toEqual(new Set(['sidewalk', 'crossing', 'farm_track']));
     expect(map.graph.nodeCount).toBeGreaterThan(10);
   });
 

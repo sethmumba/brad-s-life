@@ -15,6 +15,11 @@ export const TOWN_PALETTE: readonly number[] = [
   0x9fc6d8, // glass
   0x5170b0, // accent blue (bed, water)
   0x5f8f4e, // green (park, shelves, doors)
+  // Crop stages (step 10.1) need their own entries: the quantiser would fold a
+  // young or ripe field onto the plain green and the seasons would not read.
+  0x8a9a3c, // young crop
+  0xd9b44a, // ripe crop
+  0x445c33, // grown crop
 ];
 
 function channels(hex: number): [number, number, number] {

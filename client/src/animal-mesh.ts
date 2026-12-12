@@ -13,6 +13,10 @@ const SPECIES_COLOUR: Record<AnimalSpecies, number> = {
   duck: 0xb9a06a,
   cat: 0x8a7461,
   deer: 0x8d6a44,
+  cow: 0xd7d2c8,
+  sheep: 0xe7e2d6,
+  pig: 0xd79a92,
+  chicken: 0xc9b48a,
 };
 
 /** Cap per species: the sim never asks for more than these. */
@@ -21,6 +25,10 @@ const MAX_PER_SPECIES: Record<AnimalSpecies, number> = {
   duck: 8,
   cat: 8,
   deer: 8,
+  cow: 8,
+  sheep: 8,
+  pig: 8,
+  chicken: 8,
 };
 
 /** Body scale relative to a pedestrian, per species. */
@@ -29,6 +37,10 @@ const BODY_SCALE: Record<AnimalSpecies, number> = {
   duck: 0.3,
   cat: 0.34,
   deer: 0.75,
+  cow: 0.95,
+  sheep: 0.7,
+  pig: 0.62,
+  chicken: 0.28,
 };
 
 /** Capsule half-height before scaling, so a standing animal sits on the ground
@@ -38,9 +50,22 @@ const HALF_HEIGHT: Record<AnimalSpecies, number> = {
   duck: 0.26 + 0.25,
   cat: 0.26 + 0.25,
   deer: 0.3 + 0.5,
+  cow: 0.32 + 0.6,
+  sheep: 0.3 + 0.4,
+  pig: 0.3 + 0.32,
+  chicken: 0.2 + 0.18,
 };
 
-const SPECIES: readonly AnimalSpecies[] = ['bird', 'duck', 'cat', 'deer'];
+const SPECIES: readonly AnimalSpecies[] = [
+  'bird',
+  'duck',
+  'cat',
+  'deer',
+  'cow',
+  'sheep',
+  'pig',
+  'chicken',
+];
 
 interface Tracked {
   tx: number;
@@ -68,11 +93,12 @@ export function createAnimalMesh(): AnimalMesh {
   const group = new THREE.Group();
   const meshes = new Map<AnimalSpecies, THREE.InstancedMesh>();
   for (const species of SPECIES) {
-    // A capsule reads as a body at this size for every species; the deer is a
-    // taller, slimmer capsule so it does not look like a big dog.
+    // A capsule reads as a body at this size for every species; the deer and the
+    // cow are taller, the chicken a squat ball, so a herd is not one clone.
+    const tall = species === 'deer' || species === 'cow';
     const geometry = new THREE.CapsuleGeometry(
-      species === 'deer' ? 0.3 : 0.26,
-      species === 'deer' ? 1.0 : 0.5,
+      tall ? 0.3 : 0.26,
+      tall ? 1.0 : species === 'chicken' ? 0.2 : 0.5,
       2,
       6,
     );

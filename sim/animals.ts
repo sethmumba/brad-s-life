@@ -12,13 +12,26 @@
 
 import type { ClockState } from './clock.ts';
 import type { CarSnapshot } from './traffic.ts';
+import { FEED_WINDOW_MINUTES, FARM_PADDOCKS } from './farm.ts';
+import type { Paddock } from './farm.ts';
 import { createRng } from './rng.ts';
 import type { Rng } from './rng.ts';
 
-export type AnimalSpecies = 'bird' | 'duck' | 'cat' | 'deer';
+export type AnimalSpecies =
+  | 'bird'
+  | 'duck'
+  | 'cat'
+  | 'deer'
+  | 'cow'
+  | 'sheep'
+  | 'pig'
+  | 'chicken';
+
+/** Species that live in a farm paddock and are fed on a schedule (step 10.1). */
+export type FarmAnimalSpecies = 'cow' | 'sheep' | 'pig' | 'chicken';
 
 /** idle = standing about, wander = walking to a spot, graze = eating, sleep. */
-export type AnimalActivity = 'idle' | 'wander' | 'graze' | 'sleep' | 'flee';
+export type AnimalActivity = 'idle' | 'wander' | 'graze' | 'sleep' | 'flee' | 'feed';
 
 /** What the renderer needs each tick. */
 export interface AnimalState {
@@ -42,6 +55,10 @@ const SPEED: Record<AnimalSpecies, number> = {
   duck: 0.7,
   cat: 1.3,
   deer: 2,
+  cow: 0.8,
+  sheep: 1,
+  pig: 1.1,
+  chicken: 0.9,
 };
 
 /** Faster than a walk, slower than a car, so a flee reads as a bolt. */
@@ -50,6 +67,10 @@ const FLEE_SPEED: Record<AnimalSpecies, number> = {
   duck: 1.8,
   cat: 3.6,
   deer: 5.5,
+  cow: 2.6,
+  sheep: 3,
+  pig: 3.2,
+  chicken: 2.4,
 };
 
 /** A person inside this radius spooks the animal. */
@@ -58,6 +79,10 @@ const PERSON_SPOOK: Record<AnimalSpecies, number> = {
   duck: 5,
   cat: 3.5,
   deer: 12,
+  cow: 4,
+  sheep: 4.5,
+  pig: 4,
+  chicken: 3,
 };
 
 /** A car inside this radius, faster than a walking pace, spooks the animal. */
@@ -76,6 +101,10 @@ interface Habitat {
   count: number;
   /** Height the species is drawn at (birds fly). */
   y: number;
+  /** Night home and scheduled feeding, for a farm species (step 10.1). */
+  barn?: { x: number; z: number };
+  trough?: { x: number; z: number };
+  feedHours?: readonly number[];
 }
 
 /**
@@ -85,12 +114,28 @@ interface Habitat {
  * every disc is clear of a building footprint and of the roads so nothing
  * grazes in the middle of Main Street.
  */
-const HABITATS: readonly Habitat[] = [
+const WILDLIFE: readonly Habitat[] = [
   { species: 'bird', centre: { x: 20, z: 15 }, radius: 16, count: 12, y: 7 },
   { species: 'duck', centre: { x: 13, z: 19 }, radius: 3, count: 4, y: 0 },
   { species: 'cat', centre: { x: -62, z: -28 }, radius: 6, count: 3, y: 0 },
   { species: 'deer', centre: { x: 72, z: -22 }, radius: 8, count: 4, y: 0 },
 ];
+
+/** The livestock of the four farms, straight from the paddock data (10.1). */
+function farmHabitats(): Habitat[] {
+  return FARM_PADDOCKS.map((p: Paddock) => ({
+    species: p.species,
+    centre: p.centre,
+    radius: p.radius,
+    count: p.count,
+    y: 0,
+    barn: p.barn,
+    trough: p.trough,
+    feedHours: p.feedHours,
+  }));
+}
+
+const HABITATS: readonly Habitat[] = [...WILDLIFE, ...farmHabitats()];
 
 /** Activity weights: how often a species picks each quiet behaviour by day. */
 const DAY_WEIGHTS: Record<
@@ -101,6 +146,11 @@ const DAY_WEIGHTS: Record<
   duck: { graze: 3, wander: 2, idle: 1 },
   cat: { graze: 0, wander: 3, idle: 2 },
   deer: { graze: 3, wander: 2, idle: 1 },
+  // Livestock graze most of the day and drift about the paddock between meals.
+  cow: { graze: 4, wander: 1, idle: 1 },
+  sheep: { graze: 4, wander: 2, idle: 1 },
+  pig: { graze: 3, wander: 2, idle: 1 },
+  chicken: { graze: 2, wander: 3, idle: 1 },
 };
 
 interface Animal {
@@ -118,10 +168,26 @@ interface Animal {
   targetZ: number;
   moving: boolean;
   scale: number;
+  /** Set while walking to the barn at night, so it is not re-targeted. */
+  headingHome: boolean;
 }
 
 function isNight(clock: ClockState): boolean {
   return clock.hour < 6 || clock.hour >= 21;
+}
+
+/** Minutes past midnight, so a feed window around an hour is a plain range. */
+function minutesOfDay(clock: ClockState): number {
+  return clock.hour * 60 + clock.minute;
+}
+
+/** True when the clock is inside one of the farm's feeding windows. */
+function feedingTime(feedHours: readonly number[], clock: ClockState): boolean {
+  const now = minutesOfDay(clock);
+  return feedHours.some((hour) => {
+    const start = hour * 60;
+    return now >= start && now < start + FEED_WINDOW_MINUTES;
+  });
 }
 
 /** Distance budget for this tick, from a metres-per-real-second speed. */
@@ -153,6 +219,7 @@ export class Animals {
           targetZ: spot.z,
           moving: false,
           scale: 0.85 + this.rng() * 0.3,
+          headingHome: false,
         };
         this.chooseQuietActivity(animal, false);
         this.animals.push(animal);
@@ -173,7 +240,18 @@ export class Animals {
 
   /** Pick a quiet activity so the animal is never yanked from one by a timer. */
   private chooseQuietActivity(animal: Animal, night: boolean): void {
+    animal.headingHome = false;
     if (night && animal.species !== 'cat') {
+      // A paddock animal sleeps in its barn, so head for it when night falls.
+      if (animal.habitat.barn) {
+        animal.activity = 'sleep';
+        animal.remaining = 600;
+        animal.targetX = animal.habitat.barn.x;
+        animal.targetZ = animal.habitat.barn.z;
+        animal.moving = true;
+        animal.headingHome = true;
+        return;
+      }
       animal.activity = 'sleep';
       animal.remaining = 600;
       animal.moving = false;
@@ -268,7 +346,48 @@ export class Animals {
         continue;
       }
       animal.remaining -= gameSeconds;
+      // Farm animals are called to the trough on schedule (step 10.1), unless
+      // it is night (they are asleep) or they are already eating there.
+      if (
+        animal.activity !== 'feed' &&
+        animal.activity !== 'sleep' &&
+        animal.habitat.trough &&
+        animal.habitat.feedHours &&
+        !night &&
+        feedingTime(animal.habitat.feedHours, clock)
+      ) {
+        animal.activity = 'feed';
+        animal.targetX = animal.habitat.trough.x;
+        animal.targetZ = animal.habitat.trough.z;
+        animal.moving = true;
+      }
+      if (animal.activity === 'feed') {
+        const trough = animal.habitat.trough!;
+        const arrived = !this.moveToward(
+          animal,
+          budgetFor(SPEED[animal.species], gameSeconds),
+        );
+        if (arrived) {
+          // Stand at the trough and chew until the window closes.
+          animal.x = trough.x + (this.rng() - 0.5) * 1.4;
+          animal.z = trough.z + (this.rng() - 0.5) * 1.4;
+          animal.moving = false;
+          if (!feedingTime(animal.habitat.feedHours!, clock)) {
+            this.chooseQuietActivity(animal, night);
+          }
+        }
+        continue;
+      }
       if (animal.activity === 'sleep') {
+        // A barn animal walks home, then rests once it arrives.
+        if (animal.headingHome) {
+          if (this.moveToward(animal, budgetFor(SPEED[animal.species], gameSeconds))) {
+            animal.headingHome = false;
+            animal.moving = false;
+            animal.remaining = 600;
+          }
+          if (night) continue;
+        }
         animal.moving = false;
         if (!night || animal.remaining <= 0) this.chooseQuietActivity(animal, night);
         continue;
@@ -305,12 +424,37 @@ export class Animals {
     }
     animal.x = Math.min(WORLD_LIMIT, Math.max(-WORLD_LIMIT, animal.x));
     animal.z = Math.min(WORLD_LIMIT, Math.max(-WORLD_LIMIT, animal.z));
+    // Paddock animals stay in their field, so a wander never strays into the
+    // farmhouse. Wandering between the barn and the trough is what the radius
+    // already allows.
+    if (animal.habitat.barn) this.keepInPaddock(animal);
     // Birds bob gently while they fly; nothing else leaves the ground.
     animal.y =
       animal.species === 'bird'
         ? animal.habitat.y + Math.sin(animal.x * 0.6) * 0.4
         : animal.habitat.y;
     return arrived;
+  }
+
+  /** Fold a paddock animal back inside its disc, keeping it off the exact edge.
+   *  The barn and the trough are deliberately outside the grazing disc, so a
+   *  move aimed at either is allowed out. */
+  private keepInPaddock(animal: Animal): void {
+    const habitat = animal.habitat;
+    for (const spot of [habitat.barn, habitat.trough]) {
+      if (spot && Math.hypot(spot.x - animal.targetX, spot.z - animal.targetZ) < 0.5) {
+        return;
+      }
+    }
+    const { centre, radius } = habitat;
+    const dx = animal.x - centre.x;
+    const dz = animal.z - centre.z;
+    const d = Math.hypot(dx, dz);
+    if (d <= radius) return;
+    const nx = d > 0.01 ? dx / d : 1;
+    const nz = d > 0.01 ? dz / d : 0;
+    animal.x = centre.x + nx * radius;
+    animal.z = centre.z + nz * radius;
   }
 
   /** Snapshot into the caller's array, so a tick allocates nothing new. */
@@ -366,6 +510,7 @@ export class Animals {
       animal.y = animal.habitat.y;
       animal.activity = 'idle';
       animal.moving = false;
+      animal.headingHome = false;
       this.chooseQuietActivity(animal, false);
     }
   }
@@ -378,6 +523,10 @@ export function animalCountBySpecies(): Record<AnimalSpecies, number> {
     duck: 0,
     cat: 0,
     deer: 0,
+    cow: 0,
+    sheep: 0,
+    pig: 0,
+    chicken: 0,
   };
   for (const habitat of HABITATS) out[habitat.species] += habitat.count;
   return out;

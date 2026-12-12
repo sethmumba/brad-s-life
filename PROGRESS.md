@@ -3225,3 +3225,70 @@ variant. Closed shops still allow the crowd count to be non-zero only via other
 places; the shop's own hub already goes to zero at night, unchanged.
 
 **Next:** Phase 10 — full world, starting at step 10.1 (farmland).
+
+## Step 10.1 — Farmland
+
+**Goal:** the north of the map looks like working farms — fields that change
+with the season, barns, tractors, livestock on a feeding schedule — and a farmer
+sells at the market.
+
+**Done:**
+
+- `sim/farm.ts` (new, data only): four farmsteads across the north (`z −71..−47`,
+  `x −84..−16`) — Hollis (wheat, cows), Meadowbrook (vegetables, sheep),
+  Orchard (orchard, pigs), Sunrise (corn, chickens). Each has a grass slab, a
+  farmhouse, a barn, a silo, a parked tractor, fences and a trough; a paddock
+  per species holds its barn, trough and grazing disc. `cropStage(crop, season)`
+  maps each crop to `bare / sprouting / growing / harvest` so the fields change
+  look across the year. `FARM_SHOP` is a new location (`farm_shop`) with a
+  produce stand and till that both offer `buy`. `FARM_PADDOCKS`,
+  `FARM_SHOP_DOOR`, `FARM_SHOP_ID` exported for the rest of the game.
+- `sim/map.ts`: `TownMap.tracks` — the dirt farm track from the town crossing at
+  `(−5,−45)` west along `z −45` with north spurs to each farm gate and the shop.
+  Track edges join the walk graph, so existing pathfinding reaches the farms.
+- `sim/animals.ts`: four farm species (`cow, sheep, pig, chicken`) added to the
+  animal state machine. They graze by day in their paddock, walk to the trough
+  and `feed` at 07:00 and 16:00 for a 45-minute window, and head into the barn
+  to sleep at night. `keepInPaddock` folds them back inside their disc, except
+  when heading for the barn or trough.
+- `sim/world.ts`: `world.farm` carries the farm boxes, fields, paddocks and the
+  shop; its smart objects merge into the main registry. `sim/locations.ts` adds
+  the farm-shop location. `sim/npcs.ts`: Maggie Hollis the farmer now works at
+  the farm shop (`counter_farm_shop`) instead of the old park stall.
+- `client/src/farm-mesh.ts` (new): draws each crop field as a slab re-coloured by
+  season and the dirt track from `map.tracks`; ~2 draw calls for the lot.
+  `client/src/main.ts` draws `world.farm.boxes` with the shared building mesh and
+  re-colours the fields when the season changes. `client/src/animal-mesh.ts`
+  gains the four farm species (colours, caps, sizes). `client/src/palette.ts`
+  gains three crop-stage colours (still under 15 materials).
+- `tests/farm.test.ts` (new, 6 tests): four farms with fields and paddocks, crop
+  stages per season, a walkable path to the farm shop, the farmer's workplace
+  and the produce stand, and livestock feeding at 07:00 then sleeping at night.
+- `tests/animals.test.ts`, `tests/map.test.ts`, `tests/npcs.test.ts`: updated for
+  14 livestock (37 animals total), the `farm_track` edge type and Maggie's new
+  counter.
+- `scripts/check-farm.mjs` (new): headless Chrome check that reads the farm data
+  and the live animal counts, cycles the fields through all four seasons and
+  screenshots the north.
+
+**Verify:**
+
+- `npm test` → 66 files, 614 tests passed (608 before, +6).
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (pre-existing
+  Three chunk-size note only).
+- `npm run sim:fast-forward` → Alex's day unchanged; a repeat run is identical.
+- `APP_URL=http://localhost:5201 node scripts/check-farm.mjs` → PASS: 4 farms,
+  4 fields, 14 livestock in SimState (2 cows, 4 sheep, 2 pigs, 6 chickens),
+  winter fields all bare, autumn differs, 63 draw calls, 7212 tris.
+- Screenshot (`shots/`, not committed): spring fields read as green crop and
+  bare soil; paddocks show cows and sheep at the troughs; dirt track runs along
+  the farm frontage.
+
+**Known issues:** crops are flat coloured slabs — no stalks, rows or harvest
+props. Tractor is static, not driven. Livestock walk in straight lines and fold
+into their paddock disc rather than following fence lines. Feeding is a timed
+pose at the trough, not a shown action. The farm shop sells through the same
+`buy` action as the supermarket (no separate egg/veg stock). No farm work job for
+Alex yet — the farmer grows and sells, he does not help.
+
+**Next:** Step 10.2 — school.

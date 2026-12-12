@@ -15,7 +15,7 @@ import { NEED_START } from './needs.ts';
 import type { Needs } from './needs.ts';
 import { OFFICE_ID } from './office.ts';
 import { SHOP_ID } from './shop.ts';
-import { PARK_ID } from './park.ts';
+import { FARM_SHOP_ID } from './farm.ts';
 import type { Schedule } from './schedule.ts';
 import { SmartObjectRegistry } from './smart-objects.ts';
 import type { SmartObject } from './smart-objects.ts';
@@ -202,10 +202,10 @@ export const NPC_DEFINITIONS: readonly NpcDefinition[] = [
     id: 'npc_farmer',
     name: 'Maggie Hollis',
     age: 52,
-    job: 'farmer at the market gardens, up before dawn',
+    job: 'farmer at Hollis Farm, up before dawn',
     personality: 'plain-spoken, generous, smells of soil and coffee',
     homeLocationId: 'home_farmer',
-    workLocationId: PARK_ID,
+    workLocationId: FARM_SHOP_ID,
     schedule: workSchedule(6, 14),
   },
   {
@@ -372,20 +372,20 @@ function shopCounter(): SmartObject {
 }
 
 /**
- * Maggie's market stall (step 8.6): the farmer's work object in the park. The
- * park has no farm, so the market garden she runs is a stall beside the east
- * bench — where Alex sits on a weekend, so the two actually cross paths.
+ * Maggie's counter in the farm shop (step 10.1). It used to be a stall in the
+ * park; now the farms are real, so she serves behind the produce stand she
+ * sells from, exactly where a customer walks up to it.
  */
 function marketStall(): SmartObject {
   return {
-    id: 'stall_park',
-    type: 'market_stall',
-    location: PARK_ID,
-    position: { x: 28, z: 14.5 },
+    id: 'counter_farm_shop',
+    type: 'counter',
+    location: FARM_SHOP_ID,
+    position: { x: -11.6, z: -50.4 },
     offers: ['work'],
     useTime: 120,
     effects: { stress: 2 },
-    capacity: 2,
+    capacity: 1,
   };
 }
 
@@ -496,7 +496,7 @@ export function createNpcs(world: WorldData, clock: ClockState): Npc[] {
       if (desk) registry.add(desk);
     }
     if (definition.workLocationId === SHOP_ID) registry.add(shopCounter());
-    if (definition.workLocationId === PARK_ID) registry.add(marketStall());
+    if (definition.workLocationId === FARM_SHOP_ID) registry.add(marketStall());
     const workplace = definition.workLocationId
       ? workplaceObjects.get(definition.workLocationId)
       : undefined;

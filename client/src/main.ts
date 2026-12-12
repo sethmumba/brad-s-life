@@ -9,6 +9,8 @@ import { createPedestrianMesh } from './pedestrian-mesh.ts';
 import { createAnimalMesh } from './animal-mesh.ts';
 import { createWeatherMesh } from './weather-mesh.ts';
 import { createNightMesh } from './night-mesh.ts';
+import { createFarmMesh } from './farm-mesh.ts';
+import { cropStage } from '../../sim/farm.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
@@ -124,6 +126,19 @@ scene.add(districtMesh.group);
 const nightMesh = createNightMesh(world.map, world.district.buildings);
 scene.add(nightMesh.group);
 (globalThis as { __night?: typeof nightMesh }).__night = nightMesh;
+
+// Farmland (step 10.1): the four farms' shells, the crop fields (one slab each,
+// re-coloured by season) and the dirt track, all from sim data. The paddocks'
+// livestock ride along in SimState.animals with the wildlife.
+const farmMesh = createBuildingMesh(world.farm.boxes);
+scene.add(farmMesh.group);
+const farmFields = createFarmMesh(world.farm.fields, world.map, (field, season) =>
+  cropStage(field.crop, season),
+);
+scene.add(farmFields.group);
+(globalThis as {
+  __farm?: { farm: typeof world.farm; mesh: typeof farmMesh; fields: typeof farmFields };
+}).__farm = { farm: world.farm, mesh: farmMesh, fields: farmFields };
 
 // The HemisphereLight is created once and held by reference, so the frame loop
 // never searches the scene or allocates to find it.
@@ -571,6 +586,8 @@ window.addEventListener('resize', () => {
 });
 
 let gameHoursLogged = -1;
+/** Season the crop fields were last coloured for. */
+let fieldSeason: SimState['season'] | null = null;
 
 let lastMs = -1;
 
@@ -610,6 +627,11 @@ renderer.setAnimationLoop((nowMs) => {
     });
     // Windows light at dusk and shops go dark when they close (step 9.6).
     nightMesh.update(Math.floor(daySeconds / 3600), Math.floor((daySeconds % 3600) / 60));
+    // Crop fields change with the season (step 10.1): re-colour only on change.
+    if (currState.season !== fieldSeason) {
+      fieldSeason = currState.season;
+      farmFields.setSeason(currState.season);
+    }
   }
 
   // Cars: interpolated from the sim snapshots, drawn as instanced boxes.
