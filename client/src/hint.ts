@@ -4,6 +4,7 @@ import { hudButton, hudPanel } from './hud-root.ts';
 
 const LINES = [
   'CLICK   queue a walk to the nearest path node',
+  'HOVER   point at a named person to see their name',
   'FOLLOW  drag orbit · scroll zoom',
   'F       free-fly: WASD move, Q/E down/up, Shift fast, drag look',
   'M       top-down: drag pan · scroll zoom',

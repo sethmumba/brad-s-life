@@ -17,6 +17,7 @@ import { OFFICE_ID } from './office.ts';
 import type { Schedule } from './schedule.ts';
 import { SmartObjectRegistry } from './smart-objects.ts';
 import type { SmartObject } from './smart-objects.ts';
+import type { NpcState } from './state.ts';
 import type { WorldData } from './world.ts';
 
 export interface NpcDefinition {
@@ -185,6 +186,7 @@ export class Npc {
   readonly needs: Needs;
   readonly agent: CharacterAgent;
   private readonly world: AgentWorld;
+  private heading = Math.PI;
 
   constructor(definition: NpcDefinition, needs: Needs, agent: CharacterAgent, world: AgentWorld) {
     this.definition = definition;
@@ -201,11 +203,47 @@ export class Npc {
     return this.agent.position;
   }
 
+  /**
+   * The body as the renderer needs it (step 8.2): heading and motion from the
+   * walk action when one runs, else the last facing kept by this NPC.
+   */
+  body(): { x: number; z: number; heading: number; moving: boolean } {
+    const snap = this.agent.current?.bodySnapshot;
+    if (snap) return { x: snap.x, z: snap.z, heading: snap.heading, moving: snap.moving };
+    const pos = this.agent.position;
+    return { x: pos.x, z: pos.z, heading: this.heading, moving: false };
+  }
+
   /** Advance this person's own day by `gameMinutes` at the clock's current time. */
   tick(gameMinutes: number, clock: ClockState): void {
     this.world.clock = clock;
     this.agent.tick(gameMinutes, this.world);
+    const snap = this.agent.current?.bodySnapshot;
+    if (snap && snap.moving) this.heading = snap.heading;
   }
+}
+
+/**
+ * Every NPC's body, in a stable order, for the renderer (step 8.2). Reuses one
+ * array so the per-tick post allocates nothing.
+ */
+export function npcStates(npcs: readonly Npc[], out: NpcState[]): NpcState[] {
+  out.length = npcs.length;
+  for (let i = 0; i < npcs.length; i += 1) {
+    const npc = npcs[i]!;
+    const body = npc.body();
+    const action = npc.agent.current;
+    out[i] = {
+      id: npc.definition.id,
+      name: npc.definition.name,
+      x: body.x,
+      z: body.z,
+      heading: body.heading,
+      moving: body.moving,
+      ...(action ? { action: action.kind } : {}),
+    };
+  }
+  return out;
 }
 
 /**

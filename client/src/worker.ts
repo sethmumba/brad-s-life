@@ -31,9 +31,15 @@ import { snapshotLife, normaliseSave, restoreLife } from '../../sim/save.ts';
 import type { SimSave } from '../../sim/save.ts';
 import { worstNeeds } from '../../mind/prompt.ts';
 import { MemoryWatcher } from '../../sim/memory-events.ts';
+import { createNpcs, npcStates } from '../../sim/npcs.ts';
+import type { NpcState } from '../../sim/state.ts';
 const world0 = createWorld();
 const LIFESIM_START_MINUTES = 7 * 60;
 const clock = new SimClock({ startMinutes: LIFESIM_START_MINUTES });
+// The three Tier-2 people (step 8.2) live their own day beside Alex. Created
+// once; a fresh game leaves them running.
+const npcs = createNpcs(world0, clock.state);
+const npcScratch: NpcState[] = [];
 // Start just inside the front door, facing north into the room.
 let body: WalkerSnapshot = { x: -45, z: -13, heading: Math.PI, moving: false };
 const START_BODY = { x: body.x, z: body.z };
@@ -464,6 +470,7 @@ function post(): void {
       },
       brainExchange ?? undefined,
       reflectionState ?? undefined,
+      npcStates(npcs, npcScratch),
     ),
   );
 }
@@ -480,6 +487,8 @@ function step(): void {
     world.clock = clock.state;
     for (let i = 0; i < ticksRun; i += 1) {
       agent.tick(gameMinutes, world);
+      // Each named person lives their own day on the same clock (step 8.2).
+      for (const npc of npcs) npc.tick(gameMinutes, clock.state);
       // Traffic keeps its own seeded random route; it is pure visual flavour.
       // Its signals follow the sim clock, so what the client draws is what the
       // cars obeyed.

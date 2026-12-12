@@ -75,6 +75,18 @@ export interface BrainExchange {
   trigger?: string;
 }
 
+/** One Tier-2 person's body, for the renderer (step 8.2). */
+export interface NpcState {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  heading: number;
+  moving: boolean;
+  /** What they are doing, so the renderer can pose them (sleeping, sitting…). */
+  action?: ActionKind;
+}
+
 export interface SimState {
   tick: number;
   totalSeconds: number;
@@ -108,6 +120,8 @@ export interface SimState {
   brain?: BrainExchange;
   /** Last night's beliefs (Step 7.5). */
   reflection?: ReflectionState;
+  /** The named town people and where they stand (Step 8.2). */
+  npcs?: readonly NpcState[];
 }
 
 // The character's body comes from the Walker (which walked an A* path) or the
@@ -127,6 +141,7 @@ export function computeState(
   mind?: MindState,
   brain?: BrainExchange,
   reflection?: ReflectionState,
+  npcs?: readonly NpcState[],
 ): SimState {
   const s = clock.state;
   return {
@@ -156,5 +171,6 @@ export function computeState(
     ...(mind ? { mind } : {}),
     ...(brain ? { brain } : {}),
     ...(reflection ? { reflection } : {}),
+    ...(npcs ? { npcs } : {}),
   };
 }

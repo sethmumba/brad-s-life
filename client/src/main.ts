@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createCameraRig } from './camera.ts';
 import { createCarFleet } from './cars.ts';
 import { createPlayerCar } from './player-car.ts';
+import { createNpcMeshes } from './npc-meshes.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
@@ -138,6 +139,11 @@ scene.add(fleet.group);
 const playerCar = createPlayerCar();
 scene.add(playerCar.group);
 (globalThis as { __playerCar?: typeof playerCar }).__playerCar = playerCar;
+
+// The named people (step 8.2): coloured capsules with a name label on hover.
+const npcMeshes = createNpcMeshes();
+scene.add(npcMeshes.group);
+(globalThis as { __npcs?: typeof npcMeshes }).__npcs = npcMeshes;
 // Debug handle so the headless check can read the camera; harmless in prod.
 (globalThis as { __cam?: THREE.PerspectiveCamera }).__cam = camera;
 // Same reason, for rendering a one-off frame from a fixed viewpoint.
@@ -356,7 +362,23 @@ worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   needsPanel.update(event.data);
   lifeLog.update(event.data);
   brainInspector.update(event.data);
+  if (event.data.npcs) npcMeshes.update(event.data.npcs);
 });
+
+// ---- NPC hover labels (step 8.2) ----
+// A pointer move raycasts the NPC capsules; the hovered one shows its name.
+const npcHover = { id: null as string | null };
+renderer.domElement.addEventListener('pointermove', (event) => {
+  ndc.x = (event.clientX / window.innerWidth) * 2 - 1;
+  ndc.y = -(event.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(ndc, camera);
+  const hit = raycaster.intersectObjects(npcMeshes.pickables(), false)[0];
+  const id = hit ? npcMeshes.npcIdFor(hit.object) : null;
+  if (id === npcHover.id) return;
+  npcHover.id = id;
+  npcMeshes.setHovered(id);
+});
+// --------------------------------------
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -523,6 +545,7 @@ renderer.setAnimationLoop((nowMs) => {
   const cars = interpolatedCars();
   fleet.update(cars.cars, cars.count);
   playerCar.update(interpolatedPlayerCar());
+  npcMeshes.smooth(dt);
 
   rig.update(dt);
   // Fade the action label when the camera is far (one cheap distance check).

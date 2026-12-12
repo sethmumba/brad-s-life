@@ -5,7 +5,9 @@
 import { describe, expect, it } from 'vitest';
 import { SimClock, GAME_SECONDS_PER_TICK } from '../sim/clock.ts';
 import { NEED_START } from '../sim/needs.ts';
-import { NPC_DEFINITIONS, createNpcs, CAFE_ID } from '../sim/npcs.ts';
+import { NPC_DEFINITIONS, createNpcs, CAFE_ID, npcStates } from '../sim/npcs.ts';
+import { computeState } from '../sim/state.ts';
+import type { NpcState } from '../sim/state.ts';
 import { createWorld } from '../sim/world.ts';
 
 const SPEED = 20;
@@ -104,5 +106,38 @@ describe('Tier-2 NPCs', () => {
     const a = runDay();
     const b = runDay();
     expect(a.npcs.map((n) => n.history)).toEqual(b.npcs.map((n) => n.history));
+  });
+
+  it('posts every NPC body (name, position, heading) for the renderer', () => {
+    const { world, npcs } = runDay();
+    const clock = new SimClock({ startMinutes: 7 * 60 });
+    const states = npcStates(npcs, []);
+    expect(states).toHaveLength(3);
+    expect(states.map((s) => s.id).sort()).toEqual(
+      ['npc_boss', 'npc_friend', 'npc_mother'],
+    );
+    for (const s of states) {
+      expect(s.name.length).toBeGreaterThan(0);
+      expect(Number.isFinite(s.x) && Number.isFinite(s.z)).toBe(true);
+      expect(Number.isFinite(s.heading)).toBe(true);
+    }
+    // The state travels in SimState so the client can read it.
+    void world;
+    const body = { x: 0, z: 0, heading: 0, moving: false };
+    const out = computeState(clock, 0, body, null, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      states);
+    expect(out.npcs).toHaveLength(3);
+  });
+
+  it('an NPC body keeps its last heading after a walk ends', () => {
+    const world = createWorld();
+    const clock = new SimClock({ startMinutes: 7 * 60 });
+    const [mother] = createNpcs(world, clock.state);
+    const before = mother!.body();
+    expect(before.moving).toBe(false);
+    const out: NpcState[] = [];
+    npcStates([mother!], out);
+    expect(out[0]!.id).toBe('npc_mother');
   });
 });

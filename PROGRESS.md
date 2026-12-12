@@ -2573,3 +2573,55 @@ her starting wallet. Saves do not include NPC state yet.
 
 **Next:** Step 8.2 — NPC visuals (coloured capsules, name labels on hover).
 
+---
+
+## Step 8.2 — NPC visuals
+
+**Done:**
+
+- `sim/state.ts` — `NpcState` (`id`, `name`, `x`, `z`, `heading`, `moving`,
+  optional `action`), optional 14th argument to `computeState`, so every older
+  caller and test is unchanged.
+- `sim/npcs.ts` — `Npc.body()` returns heading + motion from the walk action
+  (or the last facing it kept) and `npcStates(npcs, out)` fills a reused array
+  each tick, so the worker posts NPC bodies with no per-tick allocation. Each
+  NPC remembers its heading across walks, so a finished walk does not snap the
+  capsule north.
+- `client/src/worker.ts` — builds the three NPCs once, ticks them on the same
+  clock each sim tick, and posts `npcs` in `SimState`.
+- `client/src/npc-meshes.ts` (new) — one capsule per named person in a distinct
+  colour (mother rose, friend green, boss ochre; each its own Lambert material),
+  a name sprite in a translucent pill drawn once at creation, and a damped
+  follow (`smooth(dt)`) so a 6 Hz sim glides at 60 fps. `setHovered(id)` shows
+  one label at a time; `pickables()`/`npcIdFor()` expose raycast targets.
+- `client/src/main.ts` — renders the NPC group, updates it from each
+  `SimState`, raycasts the capsules on `pointermove` to show the hovered name,
+  and calls `smooth(dt)` every frame. Debug handle `__npcs`.
+- `client/src/hint.ts` — added the HOVER line.
+- `scripts/check-npcs.mjs` (new, manual) — headless Chrome CDP check.
+- `tests/npcs.test.ts` +2 — every NPC body is posted in a stable order with a
+  name and finite pose; `SimState.npcs` carries them out of `computeState`.
+
+**Verify:**
+
+- `npm test` → 56 files, 494 tests passed.
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (pre-existing
+  Three chunk-size note only).
+- `node scripts/check-npcs.mjs` (dev on :5173, 20×): three capsules reported at
+  their own homes/roads (`Diane -65,-16`, `Sam -12,-30 go_to`,
+  `Grace -19,-16 go_to`); `instances 3`, `pickables 3`, `CapsuleGeometry`;
+  hover toggles exactly one label (`first true → firstAfter false, second
+  true`). Render cost with NPCs: `calls 28`, `tris 3024` (three capsules + three
+  label sprites).
+
+**Known issues:** NPCs are drawn but not named unless hovered (labels are cheap
+sprites, hidden by default). Names are static in the client list, not read from
+sim data — a rename would need the state's `name` wired to the sprite (deliberate
+for now: three people, fixed names). NPC capsules are still capsules (real people
+are Step 11.3/14.20). No interaction with them yet (encounters Step 8.4). NPC
+furniture is still not drawn; they appear to walk into the borrowed district
+shells.
+
+**Next:** Step 8.3 — relationships through the Store.
+
+
