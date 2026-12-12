@@ -2683,3 +2683,56 @@ the store.
 
 
 
+
+---
+
+## Step 8.4 — Encounters
+
+**Goal:** when Alex and a named person are near each other and both free, they
+meet, and the meeting becomes a chat the relationship book records.
+
+**Done:**
+
+- `sim/encounters.ts` (new) — `EncounterWatcher` (pure, headless): a person
+  within `ENCOUNTER_RADIUS` (3 m) whose body can greet, the nearest such person
+  on a tick, and a `ENCOUNTER_COOLDOWN_MINUTES` (120) cooldown per person, so
+  two neighbours sharing a desk do not re-greet each tick. `canGreet(action)`
+  defines "free": everything except `sleep`, `shower`, `drive_to`, `use_toilet`.
+  That is deliberately looser than "no action", because counting only
+  standing-still bodies meant two people who share a workplace (Alex and Grace
+  at the office) never met — each is always busy with their own action.
+  `reset()` clears cooldowns for a new life; `seq` stays monotonic.
+- `sim/state.ts` — `EncounterState` (`seq`, `npcId`, `name`, `at` as HH:MM,
+  optional `place`) and an optional `encounters` list on `SimState` / the last
+  `computeState` argument.
+- `client/src/worker.ts` — owns an `EncounterWatcher`, builds the per-tick
+  `EncounterPerson` list from `npc.body()`/`agent.current`, calls
+  `canGreet` for Alex, queues the meeting as `talk_to` (so the existing
+  `RelationshipBook.observeHistory` warms the score on the next pass with no new
+  path), logs it with `placeAt(...)` and keeps the newest 20 in
+  `recentEncounters` for `SimState`. `newGame()` resets the watcher and clears
+  the list.
+- `client/src/life-log.ts` — `describeEncounter` ("bumps into Grace Whitfield at
+  the Brightwater Logistics"); the panel now merges action lines and encounter
+  lines, each seen once by `seq`, newest last.
+- `tests/encounters.test.ts` (new, 9 tests) — `canGreet` per kind, proximity,
+  nearest-wins, one-per-tick, cooldown, reset/seq, and a 5-day lived run that
+  proves Alex meets the boss at the office naturally and the score rises, plus
+  seed determinism.
+- `tests/life-log.test.ts` +2 — encounter line wording.
+
+**Verify:**
+
+- `npm test` → 58 files, 531 tests passed.
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (pre-existing
+  Three chunk-size note only).
+- `npm run sim:headless` → unchanged lived day (encounters live in the worker).
+
+**Known issues:** the lived 5-day run meets only the boss: Diane's and Sam's
+homes are far from Alex's and their days barely overlap his, so mother/friend
+meetings need the LLM's `talk_to` (8.5 dialogue) or a deliberate visit to count.
+A meeting is a queued `talk_to`, so if Alex's queue is backed up the chat runs
+late, still inside the same day. Cooldown is in-memory only (not in saves):
+reloading lets Alex greet everyone once more.
+
+**Next:** Step 8.5 — LLM dialogue.

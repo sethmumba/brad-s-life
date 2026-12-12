@@ -75,6 +75,18 @@ export interface BrainExchange {
   trigger?: string;
 }
 
+/** The last run-in with a named person (step 8.4), for the life log. */
+export interface EncounterState {
+  /** Monotonic per session, so a feed only appends a line once. */
+  seq: number;
+  npcId: string;
+  name: string;
+  /** HH:MM the meeting happened. */
+  at: string;
+  /** Where it happened, when it happened near a known place. */
+  place?: string;
+}
+
 /** One Tier-2 person's body, for the renderer (step 8.2). */
 export interface NpcState {
   id: string;
@@ -122,6 +134,8 @@ export interface SimState {
   reflection?: ReflectionState;
   /** The named town people and where they stand (Step 8.2). */
   npcs?: readonly NpcState[];
+  /** Meetings with named people so far this session, newest last (Step 8.4). */
+  encounters?: readonly EncounterState[];
 }
 
 // The character's body comes from the Walker (which walked an A* path) or the
@@ -142,6 +156,7 @@ export function computeState(
   brain?: BrainExchange,
   reflection?: ReflectionState,
   npcs?: readonly NpcState[],
+  encounters?: readonly EncounterState[],
 ): SimState {
   const s = clock.state;
   return {
@@ -172,5 +187,6 @@ export function computeState(
     ...(brain ? { brain } : {}),
     ...(reflection ? { reflection } : {}),
     ...(npcs ? { npcs } : {}),
+    ...(encounters ? { encounters } : {}),
   };
 }

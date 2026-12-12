@@ -3,7 +3,7 @@
 // posts in SimState and appends only the entries it has not seen yet. Keeps the
 // last 8 lines so the panel stays a glance, not a wall.
 import type { ActionRecord } from '../../sim/agent.ts';
-import type { SimState } from '../../sim/state.ts';
+import type { EncounterState, SimState } from '../../sim/state.ts';
 import { hudPanel } from './hud-root.ts';
 
 const NAME = 'Alex';
@@ -46,6 +46,12 @@ export function describeRecord(record: ActionRecord): string {
   }
 }
 
+/** One line of the log for a run-in with a named person (step 8.4). */
+export function describeEncounter(encounter: EncounterState): string {
+  const where = encounter.place ? ` at the ${encounter.place}` : '';
+  return `bumps into ${encounter.name}${where}`;
+}
+
 export function createLifeLog(host: HTMLElement): { update(state: SimState): void } {
   const panel = hudPanel();
   panel.id = 'lifelog';
@@ -61,15 +67,26 @@ export function createLifeLog(host: HTMLElement): { update(state: SimState): voi
   host.appendChild(panel);
 
   let seen = 0;
+  let seenEncounter = 0;
 
   function update(state: SimState): void {
     const history = state.history;
-    if (!history || history.length <= seen) return;
-    for (let i = seen; i < history.length; i += 1) {
-      const record = history[i];
-      if (record) panel.appendChild(lineFor(record));
+    const encounters = state.encounters;
+
+    if (history && history.length > seen) {
+      for (let i = seen; i < history.length; i += 1) {
+        const record = history[i];
+        if (record) panel.appendChild(lineFor(record.at, `${NAME} ${describeRecord(record)}`));
+      }
+      seen = history.length;
     }
-    seen = history.length;
+    if (encounters) {
+      for (const encounter of encounters) {
+        if (encounter.seq <= seenEncounter) continue;
+        seenEncounter = encounter.seq;
+        panel.appendChild(lineFor(encounter.at, `${NAME} ${describeEncounter(encounter)}`));
+      }
+    }
     // Keep only the newest MAX_LINES; the title is the first child.
     while (panel.childElementCount > MAX_LINES + 1) {
       panel.children[1]?.remove();
@@ -77,7 +94,7 @@ export function createLifeLog(host: HTMLElement): { update(state: SimState): voi
     panel.scrollTop = panel.scrollHeight;
   }
 
-  function lineFor(record: ActionRecord): HTMLDivElement {
+  function lineFor(at: string, textContent: string): HTMLDivElement {
     const line = document.createElement('div');
     line.className = 'lifelog-line';
     line.style.display = 'flex';
@@ -85,9 +102,9 @@ export function createLifeLog(host: HTMLElement): { update(state: SimState): voi
     const time = document.createElement('span');
     time.className = 'hud-muted';
     time.style.flexShrink = '0';
-    time.textContent = record.at;
+    time.textContent = at;
     const text = document.createElement('span');
-    text.textContent = `${NAME} ${describeRecord(record)}`;
+    text.textContent = textContent;
     line.append(time, text);
     return line;
   }

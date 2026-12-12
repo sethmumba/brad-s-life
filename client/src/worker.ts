@@ -31,9 +31,12 @@ import { snapshotLife, normaliseSave, restoreLife } from '../../sim/save.ts';
 import type { SimSave } from '../../sim/save.ts';
 import { worstNeeds } from '../../mind/prompt.ts';
 import { MemoryWatcher } from '../../sim/memory-events.ts';
-import { createNpcs, npcStates, NPC_DEFINITIONS } from '../../sim/npcs.ts';import { RelationshipBook } from '../../sim/relationships-book.ts';
+import { createNpcs, npcStates, NPC_DEFINITIONS } from '../../sim/npcs.ts';
+import { RelationshipBook } from '../../sim/relationships-book.ts';
+import { EncounterWatcher, canGreet } from '../../sim/encounters.ts';
+import type { EncounterPerson } from '../../sim/encounters.ts';
 import { RelationshipClient } from './relationship-sync.ts';
-import type { NpcState } from '../../sim/state.ts';
+import type { EncounterState, NpcState } from '../../sim/state.ts';
 const world0 = createWorld();
 const LIFESIM_START_MINUTES = 7 * 60;
 const clock = new SimClock({ startMinutes: LIFESIM_START_MINUTES });
@@ -89,6 +92,13 @@ const relationshipClient = new RelationshipClient({
 });
 /** History length the relationship book has already seen. */
 let relationshipsSeen = 0;
+// Run-ins with named people (step 8.4): proximity + both free + a cooldown
+// turns a meeting into a chat, which the relationship book then warms.
+const encounterWatcher = new EncounterWatcher();
+const encounterPeople: EncounterPerson[] = [];
+const recentEncounters: EncounterState[] = [];
+/** Only the newest meetings ride along in SimState; the log is a glance. */
+const MAX_RECENT_ENCOUNTERS = 20;
 let lastTime = performance.now();
 let tick = 0;
 
@@ -227,6 +237,9 @@ function newGame(seed: number): void {
   // A new life meets everyone at their starter score (step 8.3).
   relationships.reset();
   relationshipsSeen = 0;
+  // A new life starts as strangers again, so nobody is on cooldown (step 8.4).
+  encounterWatcher.reset();
+  recentEncounters.length = 0;
   void saveClient.save(currentSave()!);
   post();
 }
@@ -474,6 +487,45 @@ function startPlan(): void {
     });
 }
 
+/**
+ * One tick of encounter detection (step 8.4). The body's own action decides
+ * whether Alex is free; each NPC's body comes from the same snapshot the
+ * renderer gets. A meeting queues a `talk_to` and lands in the life log.
+ */
+function observeEncounters(): void {
+  const pos = agent.position;
+  encounterPeople.length = 0;
+  for (const npc of npcs) {
+    const body = npc.body();
+    encounterPeople.push({
+      id: npc.definition.id,
+      name: npc.definition.name,
+      x: body.x,
+      z: body.z,
+      free: canGreet(npc.agent.current?.kind),
+    });
+  }
+  // A queue full of mind requests still leaves room for a hello; only a private
+  // or driven action rules Alex out.
+  const free = canGreet(agent.current?.kind);
+  for (const event of encounterWatcher.observe(
+    clock.totalSecondsElapsed,
+    { x: pos.x, z: pos.z, free },
+    encounterPeople,
+  )) {
+    agent.queue.enqueue({ kind: 'talk_to', targetId: event.npcId });
+    const place = placeAt(VIEW, pos.x, pos.z);
+    recentEncounters.push({
+      seq: event.seq,
+      npcId: event.npcId,
+      name: event.name,
+      at: clock.formatTime(),
+      ...(place ? { place: place.name } : {}),
+    });
+    if (recentEncounters.length > MAX_RECENT_ENCOUNTERS) recentEncounters.shift();
+  }
+}
+
 function post(): void {
   postMessage(
     computeState(
@@ -506,6 +558,7 @@ function post(): void {
       brainExchange ?? undefined,
       reflectionState ?? undefined,
       npcStates(npcs, npcScratch),
+      recentEncounters.length > 0 ? recentEncounters : undefined,
     ),
   );
 }
@@ -554,6 +607,10 @@ function step(): void {
       relationshipsSeen,
       clock.totalSecondsElapsed * 1000,
     );
+    // Run-ins with the named people (step 8.4): both standing near, both free.
+    // A meeting is queued as a `talk_to`, so the relationship book sees it on
+    // the next history pass exactly like any other chat.
+    observeEncounters();
     // Notable events → memories (step 7.2). The watcher only reads the state the
     // tick just produced, so it adds no cost to the frame loop.
     // A new game day starts with an empty day log, whatever the watcher reports.

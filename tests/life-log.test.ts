@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeRecord } from '../client/src/life-log.ts';
+import { describeEncounter, describeRecord } from '../client/src/life-log.ts';
 import { computeState } from '../sim/state.ts';
 import { SimClock } from '../sim/clock.ts';
 import { NEED_START } from '../sim/needs.ts';
@@ -25,6 +25,21 @@ describe('life log lines', () => {
     expect(describeRecord({ at: '07:03', kind: 'drive_to', targetId: 'car_home' })).toBe(
       'drives to the car',
     );
+  });
+
+  it('reads a meeting with a named person, with and without a place', () => {
+    expect(
+      describeEncounter({ seq: 1, npcId: 'npc_boss', name: 'Grace Whitfield', at: '09:46' }),
+    ).toBe('bumps into Grace Whitfield');
+    expect(
+      describeEncounter({
+        seq: 2,
+        npcId: 'npc_boss',
+        name: 'Grace Whitfield',
+        at: '09:46',
+        place: 'Brightwater Logistics',
+      }),
+    ).toBe('bumps into Grace Whitfield at the Brightwater Logistics');
   });
 });
 
