@@ -3,6 +3,7 @@ import { createCameraRig } from './camera.ts';
 import { createCarFleet } from './cars.ts';
 import { createPlayerCar } from './player-car.ts';
 import { createNpcMeshes } from './npc-meshes.ts';
+import { createDogMesh } from './dog-mesh.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
@@ -145,6 +146,10 @@ scene.add(playerCar.group);
 const npcMeshes = createNpcMeshes();
 scene.add(npcMeshes.group);
 (globalThis as { __npcs?: typeof npcMeshes }).__npcs = npcMeshes;
+// Biscuit the dog (step 8.7): a two-box low-poly animal, smoothed like the NPCs.
+const dogMesh = createDogMesh();
+scene.add(dogMesh.group);
+(globalThis as { __dog?: typeof dogMesh }).__dog = dogMesh;
 // Debug handle so the headless check can read the camera; harmless in prod.
 (globalThis as { __cam?: THREE.PerspectiveCamera }).__cam = camera;
 // Same reason, for rendering a one-off frame from a fixed viewpoint.
@@ -367,6 +372,7 @@ worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   dialogueBubble.update(event.data);
   brainInspector.update(event.data);
   if (event.data.npcs) npcMeshes.update(event.data.npcs);
+  if (event.data.dog) dogMesh.update(event.data.dog);
 });
 
 // ---- NPC hover labels (step 8.2) ----
@@ -550,6 +556,7 @@ renderer.setAnimationLoop((nowMs) => {
   fleet.update(cars.cars, cars.count);
   playerCar.update(interpolatedPlayerCar());
   npcMeshes.smooth(dt);
+  dogMesh.smooth(dt);
 
   rig.update(dt);
   // Fade the action label when the camera is far (one cheap distance check).

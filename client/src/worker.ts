@@ -40,6 +40,8 @@ import { cannedDialogue, runDialogue } from '../../mind/dialogue.ts';
 import type { DialogueOutcome, DialoguePerson } from '../../mind/dialogue.ts';
 import { RelationshipClient } from './relationship-sync.ts';
 import type { DialogueState, EncounterState, NpcState } from '../../sim/state.ts';
+import { Dog, dogBowlPosition } from '../../sim/dog.ts';
+import type { DogContext } from '../../sim/dog.ts';
 const world0 = createWorld();
 const LIFESIM_START_MINUTES = 7 * 60;
 const clock = new SimClock({ startMinutes: LIFESIM_START_MINUTES });
@@ -47,6 +49,23 @@ const clock = new SimClock({ startMinutes: LIFESIM_START_MINUTES });
 // once; a fresh game leaves them running.
 const npcs = createNpcs(world0, clock.state);
 const npcScratch: NpcState[] = [];
+// Biscuit the dog (step 8.7): a small state machine beside Alex, seeded so his
+// wandering is the same every run. He starts in the front garden by his bowl.
+const DOG_BOWL = dogBowlPosition(world0.home.footprint.door);
+const dog = new Dog(DOG_BOWL, createRng(0xd09));
+const dogContext: DogContext = {
+  owner: { x: 0, z: 0, moving: false },
+  home: world0.home.footprint.door,
+  bowl: DOG_BOWL,
+  park: world0.park.footprint.door,
+  // A bowl meal comes out of the same pantry Alex eats from, so an empty
+  // larder means a hungry dog until the next grocery run.
+  takeMeal: () => {
+    if (agent.foodStock <= 0) return false;
+    agent.foodStock -= 1;
+    return true;
+  },
+};
 // Start just inside the front door, facing north into the room.
 let body: WalkerSnapshot = { x: -45, z: -13, heading: Math.PI, moving: false };
 const START_BODY = { x: body.x, z: body.z };
@@ -235,6 +254,7 @@ function newGame(seed: number): void {
   agent = new CharacterAgent({ ...NEED_START }, START_BODY);
   clock.restore(LIFESIM_START_MINUTES * 60, 5);
   car.restoreBay('park_home');
+  dog.restore(DOG_BOWL);
   body = { x: START_BODY.x, z: START_BODY.z, heading: Math.PI, moving: false };
   planState = null;
   brainExchange = null;
@@ -658,6 +678,7 @@ function post(): void {
       npcStates(npcs, npcScratch),
       recentEncounters.length > 0 ? recentEncounters : undefined,
       lastDialogue ?? undefined,
+      dog.snapshot(),
     ),
   );
 }
@@ -676,6 +697,15 @@ function step(): void {
       agent.tick(gameMinutes, world);
       // Each named person lives their own day on the same clock (step 8.2).
       for (const npc of npcs) npc.tick(gameMinutes, clock.state);
+      // Biscuit follows Alex when he walks, eats from his bowl, and goes out
+      // when he has been cooped up too long (step 8.7).
+      {
+        const pos = agent.position;
+        dogContext.owner.x = pos.x;
+        dogContext.owner.z = pos.z;
+        dogContext.owner.moving = agent.current?.bodySnapshot?.moving ?? false;
+        dog.tick(gameMinutes, dogContext);
+      }
       // Traffic keeps its own seeded random route; it is pure visual flavour.
       // Its signals follow the sim clock, so what the client draws is what the
       // cars obeyed.

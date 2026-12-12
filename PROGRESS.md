@@ -2846,3 +2846,50 @@ Two office workers share one capacity-1 desk, so one of them waits. No
 interiors for the clinic or school — one work object just inside the door.
 
 **Next:** Step 8.7 — Biscuit the dog.
+
+---
+
+## Step 8.7 — Biscuit the dog
+
+**Goal:** a Tier-4 animal with its own small state machine: follows Alex on
+walks, eats from a bowl, wanders the garden, and takes himself out when he has
+been cooped up.
+
+**Done:**
+
+- `sim/dog.ts` — `Dog` class, no LLM, no pathfinding, no Three.js. Moods:
+  `rest | wander | follow | seek | eat | walk`. Fullness decays 4/h, walk urge
+  rises 6/h and falls 22/h while walking. Eats below 25 until 85, goes to the
+  park above 70. Follow target is a point a pace behind Alex (`DOG_FOLLOW_GAP`
+  = 2.2 m), never on top of him. Position clamped to the map. One seeded RNG
+  for garden wandering.
+- A meal comes out of Alex's own pantry via `DogContext.takeMeal()`: the bowl
+  is filled once per meal, and an empty larder leaves Biscuit hungry — the
+  shopping errand stays the player's problem. `EAT_RATE = 600`/h so a meal
+  takes a few minutes rather than all afternoon.
+- `dogBowlPosition(door)` puts the bowl in the front garden beside the door.
+- `sim/state.ts` — `SimState.dog?: DogState` (id, name, x, z, heading, moving,
+  mood), filled by `computeState`'s new last argument.
+- `client/src/worker.ts` — creates the dog with `createRng(0xd09)` in the
+  garden, ticks it every sim step after Alex and the NPCs, passes the snapshot
+  in `post()`, and `newGame` restores him via `dog.restore(...)`.
+- `client/src/dog-mesh.ts` — body, head and legs from a shared unit box; two
+  materials, three meshes, no new textures. Position and heading smoothed at
+  60 fps; a small vertical bob reads as a trot.
+- `tests/dog.test.ts` — 10 tests: body snapshot, trotting behind a walking
+  Alex while the urge drops, eating exactly one pantry meal, staying hungry
+  with an empty larder, park outing, garden wandering, map clamp, seeded
+  determinism, `restore`, bad-tick rejection.
+
+**Verify:**
+
+- `npm test` → 60 files, 556 tests passed.
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean.
+- `npm run sim:headless` → unchanged lived day for Alex.
+- No `three` import in `sim/` or `mind/`.
+
+**Known issues:** Biscuit has no pathfinding, so he walks in straight lines and
+can clip a hedge corner. He has no collision with Alex. No dog animation beyond
+the bob (no legs moving).
+
+**Next:** Step 9.1 — location-level crowd simulation.

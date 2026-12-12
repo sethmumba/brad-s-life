@@ -10,7 +10,7 @@ import type { Needs } from './needs.ts';
 import type { CarSnapshot } from './traffic.ts';
 import type { PlayerCarView } from './car.ts';
 import type { WalkerSnapshot } from './walker.ts';
-
+import type { DogState } from './dog.ts';
 /** What the character is doing right now, for the renderer (Step 3.6). */
 export interface ActionState {
   kind: ActionKind;
@@ -150,6 +150,8 @@ export interface SimState {
   encounters?: readonly EncounterState[];
   /** The latest conversation, shown as a bubble (Step 8.5). */
   dialogue?: DialogueState;
+  /** Biscuit the dog and what he is up to (Step 8.7). */
+  dog?: DogState;
 }
 
 // The character's body comes from the Walker (which walked an A* path) or the
@@ -172,6 +174,7 @@ export function computeState(
   npcs?: readonly NpcState[],
   encounters?: readonly EncounterState[],
   dialogue?: DialogueState,
+  dog?: DogState,
 ): SimState {
   const s = clock.state;
   return {
@@ -204,5 +207,6 @@ export function computeState(
     ...(npcs ? { npcs } : {}),
     ...(encounters ? { encounters } : {}),
     ...(dialogue ? { dialogue } : {}),
+    ...(dog ? { dog } : {}),
   };
 }
