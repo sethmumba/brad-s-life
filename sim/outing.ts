@@ -34,6 +34,16 @@ export const AIRPORT_TRIP_FUN_ENOUGH = 70;
 export const AIRPORT_TRIP_START_HOUR = 10;
 export const AIRPORT_TRIP_END_HOUR = 16;
 
+/** Score a weekend hike in the hills adds (step 10.5). Bigger than the park
+ *  bench, because it is a whole excursion and the walk is long. */
+export const HIKE_BONUS = 2.2;
+/** A hike fills fun fast, so one trip a weekend is enough. */
+export const HIKE_FUN_ENOUGH = 75;
+/** Sunday afternoon is the hike; Saturday already has the park and a flight. */
+export const HIKE_WEEKDAY = 6;
+export const HIKE_START_HOUR = 11;
+export const HIKE_END_HOUR = 17;
+
 export type OutingClock = Pick<ClockState, 'weekday' | 'hour'>;
 
 /**
@@ -65,4 +75,17 @@ export function flightBonus(clock: OutingClock, kind: string, fun: number): numb
   const daytime = clock.hour >= AIRPORT_TRIP_START_HOUR && clock.hour < AIRPORT_TRIP_END_HOUR;
   if (!saturday || !daytime || fun >= AIRPORT_TRIP_FUN_ENOUGH) return 0;
   return AIRPORT_TRIP_BONUS;
+}
+
+/**
+ * Score adjustment for a hike (step 10.5). A Sunday afternoon outing: the
+ * character picks the trail over the sofa while there is fun to be had, and
+ * while the trail is open. Anything else gives 0, so the hike never competes
+ * with a weekday routine.
+ */
+export function hikeBonus(clock: OutingClock, kind: string, fun: number): number {
+  if (kind !== 'hike') return 0;
+  const daytime = clock.hour >= HIKE_START_HOUR && clock.hour < HIKE_END_HOUR;
+  if (clock.weekday !== HIKE_WEEKDAY || !daytime || fun >= HIKE_FUN_ENOUGH) return 0;
+  return HIKE_BONUS;
 }

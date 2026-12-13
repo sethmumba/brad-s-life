@@ -12,7 +12,7 @@ import type { ActionKind, ActionRequest } from './actions.ts';
 import type { ClockState } from './clock.ts';
 import { LOW_FOOD_STOCK } from './food.ts';
 import type { NeedKey, Needs } from './needs.ts';
-import { ERRAND_BONUS, flightBonus, outingBonus } from './outing.ts';
+import { ERRAND_BONUS, flightBonus, hikeBonus, outingBonus } from './outing.ts';
 import { scheduleBonus } from './schedule.ts';
 import type { Schedule } from './schedule.ts';
 import { serviceTripBonus } from './services.ts';
@@ -62,6 +62,8 @@ const DRIVES: ReadonlyArray<{ kind: ActionKind; drive: Drive }> = [
   { kind: 'heal', drive: { need: 'health', weight: 1.0 } },
   { kind: 'exercise', drive: { need: 'health', weight: 0.6 } },
   { kind: 'study', drive: { need: 'fun', weight: 0.5 } },
+  // A weekend hike in the hills (step 10.5); `hikeBonus` keeps it a Sunday trip.
+  { kind: 'hike', drive: { need: 'fun', weight: 0.6 } },
 ];
 
 /** Each metre of travel costs this much score, so a far object is less attractive. */
@@ -149,8 +151,9 @@ export function scoreDrive(
     if (routine > 0) routine = Math.min(routine, needScore);
     const bonus = routine + outingBonus(ctx.clock, kind, object.location, ctx.needs.fun);
     const flight = flightBonus(ctx.clock, kind, ctx.needs.fun);
+    const hike = hikeBonus(ctx.clock, kind, ctx.needs.fun);
     const service = serviceTripBonus(ctx.clock, kind, object.location, ctx.billsDue ?? false);
-    const score = base + bonus + flight + service - dist * DISTANCE_PENALTY_PER_METRE;
+    const score = base + bonus + flight + hike + service - dist * DISTANCE_PENALTY_PER_METRE;
     if (score > best.score) best = { request: { kind, targetId: object.id }, score };
   }
   return best;

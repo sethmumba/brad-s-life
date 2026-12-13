@@ -95,6 +95,24 @@ const POLYLINES: Polyline[] = [
   { type: 'farm_track', points: [[-42, -45], [-42, -47]] },
   { type: 'farm_track', points: [[-60, -45], [-60, -47]] },
   { type: 'farm_track', points: [[-77, -45], [-77, -47]] },
+  // Hiking trail (step 10.5): up into the north-east woods from the top of the
+  // cross street, across the river on the footbridge, and out to the lookout.
+  // A `park_path` segment, so it is a walk like any other and the client draws
+  // it as a dirt path rather than pavement.
+  {
+    type: 'park_path',
+    points: [
+      [5, -60],
+      [12, -64],
+      [24, -70],
+      [38, -75],
+      [44, -75],
+      [52, -75],
+      [62, -72],
+      [72, -66],
+      [78, -60],
+    ],
+  },
 ];
 
 export function createTestMap(): TownMap {

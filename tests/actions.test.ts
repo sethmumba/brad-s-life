@@ -41,6 +41,7 @@ describe('action list', () => {
       'exercise',
       'study',
       'pay_bills',
+      'hike',
       'wait',
     ]);
   });

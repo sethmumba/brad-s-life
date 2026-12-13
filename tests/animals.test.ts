@@ -45,13 +45,15 @@ describe('animals (step 9.4, livestock 10.1)', () => {
       duck: 4,
       cat: 3,
       deer: 4,
+      rabbit: 5,
+      fox: 2,
       cow: 2,
       sheep: 4,
       pig: 2,
       chicken: 6,
     });
     const animals = new Animals(1);
-    expect(animals.count).toBe(37);
+    expect(animals.count).toBe(44);
     const counts = animalCountBySpecies();
     expect(counts.deer).toBeGreaterThan(0);
     expect(counts.cow + counts.sheep + counts.pig + counts.chicken).toBe(14);

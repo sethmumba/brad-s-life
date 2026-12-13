@@ -3521,4 +3521,66 @@ police and fire stations have a desk to wait at and nothing else — no call-out
 no staffed hours, no Tier-2 staff. Paying bills at the bank and at the post
 office does the same thing.
 
-**Next:** Step 10.5.
+**Next:** Step 10.6.
+
+---
+
+## Step 10.5 — Hills, trail, river, bridge and wild animals
+
+**Goal (instruction.md):** add the hills, trees (instanced), hiking trail, river,
+bridge and wild animals. **Done when:** the character can go hiking at the
+weekend.
+
+**Changed**
+
+- `sim/outdoors.ts` (new): five low-poly hills north-east of town, a seeded
+  forest of 41 trees on a jittered grid (keeping off the trail, the water, the
+  trailhead and the hill crowns), the river and its footbridge, the signpost and
+  lookout bench boxes, and the `hills_trail` location whose entrance is snapped
+  to the trail's first graph node. Two smart objects offer the new `hike` offer
+  (`trailhead_hills`, `lookout_hills`).
+- `sim/map.ts`: a 9-point `park_path` polyline from the top of the cross street
+  (5, -60) through the woods to the lookout node (78, -60). That type already
+  existed in `EdgeType` but had no users.
+- `sim/actions.ts`, `sim/smart-objects.ts`: new `hike` action kind and `hike`
+  offer.
+- `sim/outing.ts`, `sim/utility.ts`: `hikeBonus` (Sunday 11:00–17:00, fun < 75,
+  +2.2) wired into `scoreDrive`; a `hike` row in `DRIVES` driven by fun.
+- `sim/animals.ts`: two new species (5 rabbits, 2 foxes) and the deer habitat
+  moved from the east field into the woods, with speed, flee, spook and
+  activity tables for each.
+- `sim/world.ts`, `sim/locations.ts`: the outdoors data is built once and merged.
+- `client/src/outdoors-mesh.ts` (new): cones for the hills, two InstancedMeshes
+  for the whole forest (trunks + canopies), a water slab; the signpost and
+  bridge deck ride in the existing building mesh.
+- `client/src/town.ts`: `park_path` edges are drawn as a 2 m dirt trail from the
+  same graph data the walker follows.
+- `client/src/animal-mesh.ts`, `main.ts`, `life-log.ts`, `sim/memory-events.ts`:
+  the new species' bodies, the `hike` label, log line and memory.
+- `sim/signals.ts` (bug fix): `crossingIsOpen` assumed the walk axis opposite a
+  road was main-or-side, so the `j_cross_side` crossing (cross street × side
+  street) could never open. Every walk from town up the cross street deadlocked
+  there. The walk axis now comes from the junction's own axis order.
+- `tests/hike.test.ts` (new, 9 tests) plus updates to `map`, `animals` and
+  `actions` tests for the new edge type, species counts and action kind.
+
+**Verify**
+
+- `npx tsc --noEmit` → clean.
+- `npx vitest run` → **70 files, 663 tests passed** (+11).
+- `npm run lint` → No issues found. `npm run build` → clean.
+- `APP_URL=http://localhost:5201 node scripts/check-hike.mjs` →
+  `PASS: trail walked, 41 trees, 5 hills, 11 woods animals`; Alex walked from
+  home to the lookout and ended 4.4 m from the bench. Screenshot
+  `shots/hills-105.jpg` shows the hills, forest, river and footbridge.
+- Headless Sunday trace: `09:03` leaves home, `15:43` reaches the trailhead,
+  `15:50 hike trailhead_hills`, `17:23` starts back. A Monday run has no hike.
+
+**Known issues:** the hills are visual cones with no walkable slope, so the trail
+is drawn flat on the ground exactly as the pedestrian graph expects (Phase 14's
+14's terrain pass can lift it without touching the sim). Trees have no
+collision — nobody routes through the woods, only along the trail. The lookout
+reuses a bench rather than a viewpoint prop. Animals still ignore the river's
+edge, so a fleeing duck-less rabbit can cross the water.
+
+**Next:** Step 10.6.

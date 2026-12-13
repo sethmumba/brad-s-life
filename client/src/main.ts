@@ -12,6 +12,7 @@ import { createNightMesh } from './night-mesh.ts';
 import { createFarmMesh } from './farm-mesh.ts';
 import { createSchoolBusMesh } from './school-bus-mesh.ts';
 import { createPlaneMesh } from './plane-mesh.ts';
+import { createOutdoorsMesh } from './outdoors-mesh.ts';
 import { cropStage } from '../../sim/farm.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
@@ -173,6 +174,16 @@ scene.add(planeMesh.group);
   __airport?: { airport: typeof world.airport; mesh: typeof airportMesh; planes: typeof planeMesh };
 }).__airport = { airport: world.airport, mesh: airportMesh, planes: planeMesh };
 
+// The hills and woods north-east of town (step 10.5): cones for the slopes, the
+// instanced forest, the river and its footbridge, from sim data like the rest.
+const outdoorsMesh = createOutdoorsMesh(world.outdoors);
+scene.add(outdoorsMesh.group);
+const outdoorsSigns = createBuildingMesh(world.outdoors.boxes);
+scene.add(outdoorsSigns.group);
+(globalThis as {
+  __outdoors?: { outdoors: typeof world.outdoors; mesh: typeof outdoorsMesh };
+}).__outdoors = { outdoors: world.outdoors, mesh: outdoorsMesh };
+
 // The HemisphereLight is created once and held by reference, so the frame loop
 // never searches the scene or allocates to find it.
 const hemi = new THREE.HemisphereLight(0xbfd9ee, 0x46603a, 0.9);
@@ -259,6 +270,7 @@ const ACTION_LABELS: Record<ActionKind, string> = {
   exercise: 'exercising',
   study: 'studying',
   pay_bills: 'paying bills',
+  hike: 'hiking',
   talk_to: 'talking',
   wait: 'waiting',
 };

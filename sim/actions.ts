@@ -38,6 +38,7 @@ export const ACTION_KINDS = [
   'exercise',
   'study',
   'pay_bills',
+  'hike',
   'wait',
 ] as const;
 
@@ -102,6 +103,8 @@ const DEFINITIONS: Record<ActionKind, ActionDefinition> = {
   exercise: { offer: 'exercise' },
   study: { offer: 'study' },
   pay_bills: { offer: 'pay_bills' },
+  // The weekend hike (step 10.5): out to the hills and up the trail.
+  hike: { offer: 'hike' },
   // shortcut: "talk" has no person store until Phase 8, so any non-empty id runs
   talk_to: { duration: 20, perHour: { social: 40, stress: -20 } },
   wait: { duration: 30 },

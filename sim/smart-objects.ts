@@ -32,6 +32,7 @@ export const OFFERS = [
   'feed_pet',
   'walk_pet',
   'fly',
+  'hike',
   'wait',
 ] as const;
 

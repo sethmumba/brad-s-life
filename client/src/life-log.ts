@@ -50,6 +50,8 @@ export function describeRecord(record: ActionRecord): string {
       return 'studies';
     case 'pay_bills':
       return 'pays the bills';
+    case 'hike':
+      return where === 'lookout' ? 'hikes up to the lookout' : 'goes hiking';
     case 'talk_to':
       return 'talks to someone';
     case 'wait':

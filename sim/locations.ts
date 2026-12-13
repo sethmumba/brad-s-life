@@ -12,6 +12,7 @@ import { PARK_ID, createPark } from './park.ts';
 import { createFarmShopLocation } from './farm.ts';
 import { createSchool } from './school.ts';
 import { createAirport } from './airport.ts';
+import { createOutdoors } from './outdoors.ts';
 import { WORK_END_HOUR, WORK_START_HOUR } from './job.ts';
 
 /**
@@ -107,6 +108,7 @@ export function createTownLocations(
   school?: Location,
   airport?: Location,
   services: readonly Location[] = [],
+  outdoors?: Location,
 ): LocationRegistry {
   const locations = new LocationRegistry();
   locations.add(createHomeLocation(graph));
@@ -119,5 +121,7 @@ export function createTownLocations(
   // Town services (step 10.4): clinic, bank, gym, library, cinema, post office,
   // police and fire. Without them the café and clinic would have no location.
   for (const location of services) locations.add(location);
+  // The hills trail (step 10.5): the weekend hike's destination.
+  locations.add(outdoors ?? createOutdoors(graph).location);
   return locations;
 }

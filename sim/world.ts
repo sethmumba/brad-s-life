@@ -20,6 +20,8 @@ import type { Farm } from './farm.ts';
 import { createSchool } from './school.ts';
 import { createAirport } from './airport.ts';
 import { createServices } from './services.ts';
+import { createOutdoors } from './outdoors.ts';
+import type { Outdoors } from './outdoors.ts';
 import type { Location } from './location.ts';
 import type { HouseBox } from './home.ts';
 import { createTownLocations } from './locations.ts';
@@ -52,6 +54,8 @@ export interface WorldData {
     /** The service locations, in the order the precinct builds them. */
     locations: Location[];
   };
+  /** The hills and woods north-east of town, their trail and wildlife (10.5). */
+  outdoors: Outdoors;
   /** Houses, shops, school and clinic that round out the town (step 4.7). */
   district: District;
   /** Every smart object in the world, one flat registry for the brain. */
@@ -77,6 +81,7 @@ export function createWorld(): WorldData {
   const school = createSchool(map.graph);
   const airport = createAirport(map.graph);
   const services = createServices(map.graph);
+  const outdoors = createOutdoors(map.graph);
   const district = createDistrict();
   return {
     map,
@@ -94,6 +99,7 @@ export function createWorld(): WorldData {
       buildings: services.buildings,
       locations: services.locations,
     },
+    outdoors,
     district,
     registry: mergeObjects(
       home.registry,
@@ -104,12 +110,14 @@ export function createWorld(): WorldData {
       school.registry,
       airport.registry,
       services.registry,
+      outdoors.registry,
     ),
     locations: createTownLocations(
       map.graph,
       school.location,
       airport.location,
       services.locations,
+      outdoors.location,
     ),
   };
 }

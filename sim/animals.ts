@@ -22,6 +22,8 @@ export type AnimalSpecies =
   | 'duck'
   | 'cat'
   | 'deer'
+  | 'rabbit'
+  | 'fox'
   | 'cow'
   | 'sheep'
   | 'pig'
@@ -55,6 +57,8 @@ const SPEED: Record<AnimalSpecies, number> = {
   duck: 0.7,
   cat: 1.3,
   deer: 2,
+  rabbit: 2.4,
+  fox: 1.8,
   cow: 0.8,
   sheep: 1,
   pig: 1.1,
@@ -67,6 +71,8 @@ const FLEE_SPEED: Record<AnimalSpecies, number> = {
   duck: 1.8,
   cat: 3.6,
   deer: 5.5,
+  rabbit: 7,
+  fox: 4.8,
   cow: 2.6,
   sheep: 3,
   pig: 3.2,
@@ -79,6 +85,8 @@ const PERSON_SPOOK: Record<AnimalSpecies, number> = {
   duck: 5,
   cat: 3.5,
   deer: 12,
+  rabbit: 7,
+  fox: 10,
   cow: 4,
   sheep: 4.5,
   pig: 4,
@@ -109,8 +117,8 @@ interface Habitat {
 
 /**
  * Where each kind lives. The pond is the park's slab (13, 19); the birds work
- * the park sky; cats keep to the gardens north of the west row; deer graze the
- * field east of the school. Positions come from the map, not the models, and
+ * the park sky; cats keep to the gardens north of the west row; deer, rabbits
+ * and foxes live in the hillside woods north-east of town (step 10.5). Positions come from the map, not the models, and
  * every disc is clear of a building footprint and of the roads so nothing
  * grazes in the middle of Main Street.
  */
@@ -118,7 +126,10 @@ const WILDLIFE: readonly Habitat[] = [
   { species: 'bird', centre: { x: 20, z: 15 }, radius: 16, count: 12, y: 7 },
   { species: 'duck', centre: { x: 13, z: 19 }, radius: 3, count: 4, y: 0 },
   { species: 'cat', centre: { x: -62, z: -28 }, radius: 6, count: 3, y: 0 },
-  { species: 'deer', centre: { x: 72, z: -22 }, radius: 8, count: 4, y: 0 },
+  // Woods east of the trail (step 10.5), clear of the footbridge and the trail.
+  { species: 'deer', centre: { x: 66, z: -72 }, radius: 9, count: 4, y: 0 },
+  { species: 'rabbit', centre: { x: 30, z: -64 }, radius: 7, count: 5, y: 0 },
+  { species: 'fox', centre: { x: 58, z: -60 }, radius: 7, count: 2, y: 0 },
 ];
 
 /** The livestock of the four farms, straight from the paddock data (10.1). */
@@ -146,6 +157,8 @@ const DAY_WEIGHTS: Record<
   duck: { graze: 3, wander: 2, idle: 1 },
   cat: { graze: 0, wander: 3, idle: 2 },
   deer: { graze: 3, wander: 2, idle: 1 },
+  rabbit: { graze: 4, wander: 2, idle: 1 },
+  fox: { graze: 1, wander: 4, idle: 2 },
   // Livestock graze most of the day and drift about the paddock between meals.
   cow: { graze: 4, wander: 1, idle: 1 },
   sheep: { graze: 4, wander: 2, idle: 1 },
@@ -523,6 +536,8 @@ export function animalCountBySpecies(): Record<AnimalSpecies, number> {
     duck: 0,
     cat: 0,
     deer: 0,
+    rabbit: 0,
+    fox: 0,
     cow: 0,
     sheep: 0,
     pig: 0,

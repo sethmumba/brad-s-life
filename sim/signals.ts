@@ -107,9 +107,12 @@ export function crossingIsOpen(
 ): boolean {
   const roadAxis = roadAxisCrossed(junction, crossesRoadAlongX);
   if (!roadAxis) return true;
-  const otherAxis: JunctionAxis = roadAxis === 'main' ? 'cross' : 'main';
-  const otherSignals = new Set(Object.values(junction.approaches));
-  const walkAxis: JunctionAxis = otherSignals.has(otherAxis) ? otherAxis : 'side';
+  // The walk follows the road perpendicular to the one it spans: that road has
+  // the green while the crossed one waits. `j_cross_side` has no main-street
+  // arm, so the walk axis is chosen from the junction's own order rather than
+  // assumed to be main-or-side (that assumption deadlocked its crossing).
+  const walkAxis = junction.order.find((axis) => axis !== roadAxis);
+  if (!walkAxis) return true;
   return (
     signalAtAxis(junction, roadAxis, secondsOfDay) === 'red' &&
     signalAtAxis(junction, walkAxis, secondsOfDay) === 'green'

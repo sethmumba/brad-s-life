@@ -80,6 +80,8 @@ export function actionMemory(
       return { text: `Studied${at}.`, importance: 2 };
     case 'pay_bills':
       return { text: `Paid bills${at}.`, importance: 3 };
+    case 'hike':
+      return { text: `Went hiking${at}.`, importance: 3 };
     default:
       return null;
   }

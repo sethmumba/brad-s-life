@@ -3,6 +3,7 @@
 // Three.js lives only in /client; the map data itself stays in /sim/map.ts.
 import * as THREE from 'three';
 import type { Graph } from '../../sim/graph.ts';
+import type { EdgeType } from '../../sim/graph.ts';
 import type { TownMap } from '../../sim/map.ts';
 import { CROSSING_WIDTH, SIDEWALK_WIDTH } from '../../sim/map.ts';
 import { materialFor } from './palette.ts';
@@ -10,6 +11,8 @@ import { materialFor } from './palette.ts';
 const ROAD_Y = 0.01;
 const WALK_Y = 0.02;
 const GRAPH_Y = 0.06;
+/** Dirt path width: wide enough to read, narrow enough not to look like a lane. */
+const TRAIL_WIDTH = 2;
 
 interface Segment {
   ax: number;
@@ -39,6 +42,9 @@ export function createTown(map: TownMap): Town {
   group.add(
     instancedSegments(roadSegments, 0x3a3f47, ROAD_Y),
     instancedSegments(walkSegments(map.graph), 0xa9b0b8, WALK_Y),
+    // The hiking trail is a dirt path (step 10.5), drawn from the same graph
+    // data that the walker follows. The farm track keeps its own slab.
+    instancedSegments(pathSegments(map.graph, ['park_path'], TRAIL_WIDTH), 0x7c5738, WALK_Y),
   );
 
   const debug = buildGraphOverlay(map.graph);
@@ -76,6 +82,22 @@ function walkSegments(graph: Graph): Segment[] {
         bz: b.z,
         width: e.type === 'crossing' ? CROSSING_WIDTH : SIDEWALK_WIDTH,
       };
+    });
+}
+
+/** Dirt edges (farm track, hiking trail) drawn from the same graph data. */
+function pathSegments(
+  graph: Graph,
+  kinds: readonly EdgeType[],
+  width: number,
+): Segment[] {
+  return graph
+    .edges()
+    .filter((e) => kinds.includes(e.type))
+    .map((e) => {
+      const a = graph.getNode(e.from);
+      const b = graph.getNode(e.to);
+      return { ax: a.x, az: a.z, bx: b.x, bz: b.z, width };
     });
 }
 

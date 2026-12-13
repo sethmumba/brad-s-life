@@ -20,10 +20,22 @@ describe('createTestMap', () => {
     ]);
   });
 
-  it('creates a graph with sidewalk, crossing and farm-track edges', () => {
+  it('creates a graph with sidewalk, crossing, farm-track and trail edges', () => {
     const types = new Set(map.graph.edges().map((e) => e.type));
-    expect(types).toEqual(new Set(['sidewalk', 'crossing', 'farm_track']));
+    expect(types).toEqual(new Set(['sidewalk', 'crossing', 'farm_track', 'park_path']));
     expect(map.graph.nodeCount).toBeGreaterThan(10);
+  });
+
+  it('runs a hike trail from town up into the north-east woods', () => {
+    const trail = map.graph
+      .edges()
+      .filter((e) => e.type === 'park_path')
+      .map((e) => map.graph.getNode(e.to));
+    expect(trail.length).toBeGreaterThan(4);
+    // Joined to the town at the top of the cross street, ending in the woods.
+    expect(map.graph.hasNode(nodeId(5, -60))).toBe(true);
+    expect(trail.some((n) => n.z < -70)).toBe(true);
+    expect(findPath(map.graph, nodeId(5, -60), nodeId(78, -60))).not.toBeNull();
   });
 
   it('joins sidewalk runs at shared corners (no floating nodes)', () => {
