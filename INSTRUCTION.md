@@ -593,5 +593,77 @@ Farm buildings, animals and airport pieces are optional extras and can be added 
 **Done when:** tests pass, the hash matches the baseline, every entrance is reachable, and the game runs without `assets/raw/`.
 
 ### Step 14.28 — Screenshot tour, docs, and final report
-**Do:** Add a camera tour mode that flies through the districts. Update `README.md` (asset list, licences, quality settings), `DECISIONS.md` and `PROGRESS.md`. Tag the commit `visual-upgrade-complete`. Send a final notify message summarising the finished project, performance numbers per preset, known issues and ideas for next versions.
+**Do:** Add a camera tour mode that flies through the districts. Update `README.md` (asset list, licences, quality settings), `DECISIONS.md` and `PROGRESS.md`. Tag the commit `visual-upgrade-complete`. Send a final notify message summarising the finished project, performance numbers per preset, known issues and ideas for next versions, and state that **Phase 15 (desktop release) has NOT been started**.
 **Done when:** the owner receives the final message. **STOP.**
+
+
+---
+
+# PHASE 15 — Desktop release (downloadable Windows game, players bring their own AI key)
+
+**Goal:** a downloadable Windows app (Electron) with a main menu, save slots, Continue, autosave, and a settings screen where each player chooses an AI provider and pastes their own key, or plays fully offline. The web/Vercel version keeps working unchanged.
+
+**Start only when the owner says so.** Phase 13 must be complete. Phase 14 is not required (the desktop app can ship with the Phase 13 visuals and gain Phase 14 later, because it is only a different shell around the same client).
+
+## Rules for the whole phase (read before every Phase 15 step)
+
+1. **Never ship a key.** No developer API key, token or password may appear in the installer, the packaged app files, source maps, config files, logs or crash output. Players supply their own key. Step 15.7 scans the packaged output for this.
+2. **The key never reaches the game window.** All LLM calls run in the Electron **main process**. The renderer (the game page) talks to it over IPC through a preload script with `contextIsolation: true`, `nodeIntegration: false` and `sandbox: true`. The renderer may learn "a key is set: yes/no" but can never read the key.
+3. **Same handlers everywhere.** The request handlers in `/server` run unchanged in the Electron main process, on the web dev server and on Vercel. Do not copy or fork logic. Only the configuration source and the Store location differ by mode.
+4. **Config precedence in desktop mode:** player settings (secure store) first, then built-in provider presets. `.env` is a developer override only and must not be read by the packaged app.
+5. **The game must work fully offline.** With no key and no network, the utility AI runs the whole life. The LLM only makes it richer. A missing key is never an error screen.
+6. **Do not change `/sim` or `/mind` logic.** New work lives in `/server` (config, secrets, saves), `/client` (menus and settings UI) and a new `/desktop` folder.
+7. **The web and Vercel versions must keep working.** Run the existing web tests and the secrets scan after each step.
+8. **Never publish, sign, upload or create releases.** Do not push, do not use `gh`, do not create GitHub releases, do not touch code-signing certificates or store credentials. The owner distributes.
+9. Record every new dependency (for example `electron`, `electron-builder`) with a one-line reason in `DECISIONS.md`. Check current docs before relying on any Electron API or flag. Do not guess flags or settings from memory, and note in `DECISIONS.md` what you verified.
+10. Windows is the first target. Mac and Linux go in `BACKLOG.md`.
+
+---
+
+### Step 15.1 — Config layering and provider presets
+**Do:** Add `config/providers.json` with presets: **100milionseek**, **Groq** (only if an adapter profile for it already exists), **Custom OpenAI-compatible**, **Local model** (Ollama or LM Studio, base URL on localhost) and **Offline**. Each preset holds: id, label, base URL, default model, limits (requests and tokens per minute, concurrency, daily token soft limit), and quirks (thinking setting, token-limit parameter name, JSON mode support, error and quota-header mapping). A preset without a dedicated adapter profile uses the generic OpenAI-compatible profile with conservative limits. Build a settings loader with this precedence: player settings, then env (developer override, web and dev only), then preset defaults. Add tests.
+**Done when:** the loader returns the right effective config for each mode (web with env, desktop with player settings, offline) and tests cover precedence.
+
+### Step 15.2 — Secret storage
+**Do:** Add a `SecretStore` interface in `/server`: `get`, `set`, `delete`, `has`. Implementations: **web mode** uses server env only (no player keys); **desktop mode** encrypts the key with the operating system's credential protection (check Electron's `safeStorage` documentation for the current API and availability); if encryption is unavailable, keep the key in memory for the session only and tell the player, never store it as plain text. The key is never logged, never returned over IPC, and never included in saves. Add a "forget my key" operation. Use mocks in tests.
+**Done when:** tests show the key round-trips through the encrypted store, is never present in logs, errors or serialised settings, and deletion removes it.
+
+### Step 15.3 — Settings screen and first-run wizard
+**Do:** In `/client`, build a settings screen and a first-run wizard: choose a provider preset, paste an API key (masked field, never echoed back), press **Test connection**, and see a clear result (works, key rejected, rate limited, unreachable, model not found), then start. Include **Play offline** as an equal option. An **Advanced** section edits base URL, model, requests/tokens per minute, thinking mode and the call budget. Show a plain note about what is sent to the provider (prompts built from the game state) and a link to the provider's key page as plain text. In web/Vercel mode, hide key fields and show only non-secret options.
+**Done when:** a new player can reach a running game in under a minute with or without a key; Test connection reports each failure type correctly against mocked responses; the key never appears in the DOM after saving.
+
+### Step 15.4 — Offline and degraded modes
+**Do:** Make the AI mode explicit: **Offline** (utility AI only) and **AI on**. Show the current mode and the last error in the HUD. Let the player switch mid-game from settings. Handle a missing key, a rejected key, rate limits and network loss by dropping to Offline for that call and carrying on. Never block the menu or the game on the network.
+**Done when:** a 7-day headless run with no key and no network completes normally; switching modes mid-run does not break the sim; a rejected key shows one clear message, not repeated errors.
+
+### Step 15.5 — Main menu, save slots and Continue
+**Do:** Build a main menu: **Continue**, **New Life**, **Load**, **Settings**, **Credits**, **Quit** (Quit only in the desktop app). Save slots show name, in-game date, play time and last-saved time. Autosave once per game-day and on quit or window close. Add a **save format version** and migrations, so a save from an older build still loads. A save from a newer build is refused with a clear message and left untouched. A corrupt save is moved aside to a backup, not deleted. Add export and import of a save file, and delete with confirmation. Saves live in the `Store` (`life_id`), never contain keys. Credits screen lists the asset packs and their licences from the generated licence file.
+**Done when:** you can start a life, play, quit, and Continue exactly where you left off; a v1 test save migrates to the current version; corrupt and future-version saves are handled without crashing; tests cover migration and slot operations.
+
+### Step 15.6 — Electron shell
+**Do:** Create `/desktop` with the main process, a preload script and the window. The main process hosts the same `/server` handlers (no copies), keeps the local SQLite file in the user's app-data folder, and exposes only the IPC channels the game needs (typed, with validated inputs). If the local SQLite library is a native module, rebuild it for Electron and document the command. Rules for the window: single-instance lock, external links open in the default browser, no navigation to remote pages, a strict Content Security Policy, remembered window size and position, fullscreen toggle. Add `npm run desktop:dev` (runs the client dev server inside Electron) and `npm run desktop:start` (runs the built client).
+**Done when:** the game runs inside the Electron window with the same behaviour as the web version, saves persist across restarts, and the LLM call path goes renderer to main process to provider.
+
+### Step 15.7 — Security check
+**Do:** Verify and document: `contextIsolation` on, `nodeIntegration` off, `sandbox` on, IPC inputs validated, no `remote` module, no `eval`, CSP enforced. Add `npm run scan:secrets:desktop` that unpacks or inspects the packaged app output and fails if it finds any key-like string, any `.env` file, any developer token, or any source map containing secrets. Add a test that the renderer's global scope exposes no key, and that logs and error reports redact secrets.
+**Done when:** the scan passes on a fresh build, the renderer test passes, and a deliberately planted fake key in a test build is detected by the scan.
+
+### Step 15.8 — Graphics settings and performance
+**Do:** Persist the quality preset (Low, Medium, High), a frame-rate cap, vsync, and window or fullscreen in player settings. Investigate how Electron chooses a GPU on laptops with two GPUs and what the supported way to prefer the dedicated one is (check Electron's current docs and report what you found; do not guess flags). Measure fps and draw calls in the desktop window and in the browser on the same scene and camera, and record both in `PROGRESS.md`.
+**Done when:** settings persist across restarts and a short report compares desktop and browser performance honestly.
+
+### Step 15.9 — Packaging
+**Do:** Configure `electron-builder` for Windows: an installer (NSIS) and a portable zip. Include `assets/models/` and the built client; exclude `assets/raw/`, tests, `.env`, scripts and source maps. Generate `THIRD_PARTY_LICENSES.txt` from the asset packs' licence files and dependency licences. Version comes from `package.json`. Add `npm run desktop:build`. Report the installer size. Do not sign the build, and document the Windows SmartScreen warning for unsigned apps.
+**Done when:** `npm run desktop:build` produces an installer and a portable zip; the packaged app launches with `--smoke` (a flag that opens the main menu, checks the Store and exits with code 0); `npm run scan:secrets:desktop` passes on the output.
+
+### Step 15.10 — Clean-install test plan
+**Do:** Write `TESTING_DESKTOP.md` with a checklist the owner follows on a clean Windows user account or virtual machine: install, first-run wizard, play offline, add a key and press Test connection, AI on, save and quit, Continue, export and import a save, change quality settings, uninstall (and whether saves remain), reinstall. Run everything that can be automated yourself, and say plainly what only the owner can verify.
+**Done when:** the checklist exists and every automatable item has been run and reported.
+
+### Step 15.11 — Distribution documents
+**Do:** Add to `README.md` and a new `DISTRIBUTION.md`: system requirements, how players get a free key (name the providers by site, no affiliate links), a privacy statement (what is sent to the provider, that the key stays on the player's machine, that no telemetry is collected), the credits and licence list, version and changelog format, known issues, file names, and SHA-256 checksums for the installer and zip. Add a checklist for publishing on itch.io or GitHub Releases for the owner. **Do not upload or publish anything.**
+**Done when:** the documents exist and the checksums are generated by a script, `npm run desktop:checksums`.
+
+### Step 15.12 — Final report
+**Do:** Send a notify message summarising what exists, installer size, performance comparison, known issues, and ideas (Mac and Linux builds, code signing, auto-update, a hosted proxy). Tag the commit `desktop-release-candidate`.
+**Done when:** the owner receives the message. **STOP.** The owner tests and distributes.
