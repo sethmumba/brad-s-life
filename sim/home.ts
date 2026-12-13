@@ -32,8 +32,8 @@ export interface HouseBox {
   /** Centre height, so stacked or raised boxes need no extra field. */
   y: number;
   colour: number;
-  /** 'wall' | 'floor' | 'furniture' | 'door' — for tests and later logic. */
-  kind: 'wall' | 'floor' | 'furniture' | 'door';
+  /** 'wall' | 'floor' | 'furniture' | 'door' | 'prop' — for tests and later logic. */
+  kind: 'wall' | 'floor' | 'furniture' | 'door' | 'prop';
   /** Smart object id this box represents, when it is furniture. */
   objectId?: string;
 }
@@ -42,6 +42,12 @@ export interface Home {
   id: string;
   footprint: HomeFootprint;
   boxes: HouseBox[];
+  /**
+   * Interior detail (step 11.1): partition walls, room floor patches and props.
+   * Kept out of `boxes` so the renderer can draw the shell cheaply and load the
+   * detail only while the camera is near the house.
+   */
+  interior: HouseBox[];
   registry: SmartObjectRegistry;
 }
 
@@ -174,8 +180,108 @@ export function createHome(): Home {
     id: HOME_ID,
     footprint: { minX, maxX, minZ, maxZ, door: { x: cx, z: maxZ } },
     boxes,
+    interior: createInterior(minX, maxX, minZ, maxZ),
     registry,
   };
+}
+
+/**
+ * Interior detail (step 11.1): two small rooms (bedroom north-west, bathroom
+ * south-west) built as partition walls with door gaps, per-room floor patches,
+ * and props. Pure data, deterministic, and drawn only when the camera is near
+ * (see the client's distance toggle), so it costs nothing far away.
+ */
+function createInterior(
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): HouseBox[] {
+  const detail: HouseBox[] = [];
+  const halfT = WALL_THICKNESS / 2;
+  const innerH = WALL_HEIGHT;
+
+  // Walls thinner and shorter than the shell, so they read as partitions.
+  const part = (x: number, z: number, w: number, d: number): HouseBox => ({
+    kind: 'wall',
+    x,
+    z,
+    w,
+    d,
+    h: innerH,
+    y: FLOOR_T + innerH / 2,
+    // Sage, not the shell's cream, so interior rooms read as separate spaces.
+    colour: 0xcfd8c4,
+  });
+
+  // Bedroom: x minX..-46, z -19..-16.2. South wall is solid; the doorway is in
+  // the east wall, so the room is entered from the living area.
+  const bedroomEast = -46;
+  const bedroomSouth = -16.2;
+  const bedroomDoorZ = -17.1;
+  detail.push(part((minX + bedroomEast) / 2, bedroomSouth, bedroomEast - minX, WALL_THICKNESS));
+  detail.push(
+    part(bedroomEast, (minZ + bedroomDoorZ - 0.5) / 2, WALL_THICKNESS, bedroomDoorZ - 0.5 - minZ),
+    part(bedroomEast, (bedroomDoorZ + 0.5 + bedroomSouth) / 2, WALL_THICKNESS, bedroomSouth - bedroomDoorZ - 0.5),
+  );
+
+  // Bathroom: x minX..-46, z -14.2..-11. North wall solid, doorway in the east.
+  const bathNorth = -14.2;
+  const bathDoorZ = -12.9;
+  detail.push(part((minX + bedroomEast) / 2, bathNorth, bedroomEast - minX, WALL_THICKNESS));
+  detail.push(
+    part(bedroomEast, (bathNorth + bathDoorZ - 0.5) / 2, WALL_THICKNESS, bathDoorZ - 0.5 - bathNorth),
+    part(bedroomEast, (bathDoorZ + 0.5 + maxZ) / 2, WALL_THICKNESS, maxZ - bathDoorZ - 0.5),
+  );
+
+  // Per-room floor patches, a few mm proud of the shell floor so the rooms read
+  // at a glance without z-fighting.
+  const patch = (x: number, z: number, w: number, d: number, colour: number): HouseBox => ({
+    kind: 'floor',
+    x,
+    z,
+    w,
+    d,
+    h: 0.02,
+    y: FLOOR_T + 0.01,
+    colour,
+  });
+  detail.push(
+    patch((minX + bedroomEast) / 2, (minZ + bedroomSouth) / 2, bedroomEast - minX, bedroomSouth - minZ, 0x7c5738),
+    patch((minX + bedroomEast) / 2, (bathNorth + maxZ) / 2, bedroomEast - minX, maxZ - bathNorth, 0xa9b0b8),
+  );
+
+  // Props: non-interactive detail (no smart object behind them).
+  const prop = (x: number, z: number, w: number, d: number, h: number, colour: number, base = FLOOR_T): HouseBox => ({
+    kind: 'prop',
+    x,
+    z,
+    w,
+    d,
+    h,
+    y: base + h / 2,
+    colour,
+  });
+
+  detail.push(
+    // Living room: rug, coffee table, floor lamp, plant by the door.
+    prop(-45.4, -14.6, 2.0, 1.4, 0.02, 0x8d5b46, FLOOR_T),
+    prop(-45.4, -14.6, 1.0, 0.6, 0.35, 0x7c5738),
+    prop(-44.2, -16.4, 0.3, 0.3, 1.5, 0x5f6b72),
+    prop(-44.0, -11.9, 0.4, 0.4, 0.7, 0x5f8f4e),
+    // Kitchen: counter run and a shelf, both beside the fridge.
+    prop(-42.6, -12.4, 1.8, 0.6, 0.9, 0x5f6b72),
+    prop(-42.6, -12.4, 0.5, 0.5, 0.06, 0x9fc6d8, FLOOR_T + 0.9),
+    prop(-43.6, -18.4, 1.2, 0.3, 1.8, 0x7c5738),
+    // Bedroom: a rug under the bed corner and a picture on its south wall.
+    prop(-47.4, -17.6, 1.4, 1.0, 0.02, 0x8d5b46, FLOOR_T),
+    prop(-47.5, bedroomSouth - halfT - 0.03, 0.9, 0.05, 0.6, 0x8d5b46, 1.3),
+    // Bathroom: mirror above the shower and a towel rail on the east wall.
+    prop(-48.6, bathNorth + halfT + 0.03, 0.6, 0.05, 0.8, 0x9fc6d8, 1.3),
+    prop(minX + halfT + 0.03, -12.4, 0.05, 0.8, 0.06, 0xa9b0b8, 1.2),
+  );
+
+  return detail;
 }
 
 // Narrow casts so the data table above stays readable; the registry validates

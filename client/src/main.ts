@@ -19,6 +19,7 @@ import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
 import { createBuildingMesh } from './house.ts';
+import type { BuildingMesh } from './house.ts';
 import { createLaneView } from './lanes.ts';
 import { createTrafficLights, createZebraStripes } from './traffic-lights.ts';
 import { CROSSING_WIDTH } from '../../sim/map.ts';
@@ -103,8 +104,33 @@ const homeMesh = createBuildingMesh(world.home.boxes);
 scene.add(homeMesh.group);
 const officeMesh = createBuildingMesh(world.office.boxes);
 scene.add(officeMesh.group);
+// Interior detail (step 11.1) is built lazily on first approach and then only
+// drawn while the camera is near the house, so it costs nothing across town.
+const homeCentre = {
+  x: (world.home.footprint.minX + world.home.footprint.maxX) / 2,
+  z: (world.home.footprint.minZ + world.home.footprint.maxZ) / 2,
+};
+const HOME_INTERIOR_RANGE = 45;
+// Debug handle (same pattern as __cam): the headless check shrinks this to prove
+// the interior hides when the camera is far, without fighting the camera rig.
+let homeInteriorRange = HOME_INTERIOR_RANGE;
+let homeInterior: BuildingMesh | null = null;
 (globalThis as { __home?: { home: typeof world.home; mesh: typeof homeMesh } }).__home =
   { home: world.home, mesh: homeMesh };
+// Interior detail for the home (step 11.1): built on first approach, then drawn
+// only near the camera. The debug handle reads how many props are live.
+(globalThis as {
+  __homeInterior?: () => { loaded: boolean; visible: boolean; boxes: number };
+}).__homeInterior = () => ({
+  loaded: homeInterior !== null,
+  visible: homeInterior !== null && homeInterior.group.visible,
+  boxes: world.home.interior.length,
+});
+(globalThis as {
+  __setHomeInteriorRange?: (metres: number) => void;
+}).__setHomeInteriorRange = (metres: number) => {
+  homeInteriorRange = metres;
+};
 (globalThis as { __office?: { office: typeof world.office; mesh: typeof officeMesh } }).__office =
   { office: world.office, mesh: officeMesh };
 
@@ -754,6 +780,16 @@ renderer.setAnimationLoop((nowMs) => {
 
   rig.update(dt);
   applyViewFog();
+  // Load-on-demand home interior (step 11.1): build once on first approach,
+  // then draw only while the camera is near. One distance check per frame.
+  const nearHome =
+    Math.hypot(camera.position.x - homeCentre.x, camera.position.z - homeCentre.z) <
+    homeInteriorRange;
+  if (nearHome && !homeInterior) {
+    homeInterior = createBuildingMesh(world.home.interior);
+    scene.add(homeInterior.group);
+  }
+  if (homeInterior) homeInterior.group.visible = nearHome;
   // Fade the action label when the camera is far (one cheap distance check).
   character.setLabelDistance(camera.position.distanceTo(character.group.position));
   stats.setMode(rig.mode);

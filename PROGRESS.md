@@ -3711,3 +3711,55 @@ walks to the desk (Nadia's own schedule is not holiday-aware).
 
 **Next:** Phase 10 complete. Phase 11 (interiors and polish) is next when the
 owner says so.
+
+---
+
+## Step 11.1 — Detailed home
+
+**Done**
+
+- `sim/home.ts`: the home now has an `interior` list of boxes kept **separate**
+  from the shell `boxes`, so the renderer can draw the shell cheaply and add the
+  detail only while you are near. Added `kind: 'prop'` to `HouseBox`.
+  - Two small rooms: a bedroom (north-west) and a bathroom (south-west), each a
+    pair of partition walls (sage, not the shell cream) with a **door gap** in
+    the east side, plus a per-room floor patch (wood bedroom, tiled bathroom)
+    a few mm proud of the shell floor.
+  - Props (non-interactive, no smart object behind them): living-room rug,
+    coffee table, floor lamp, plant by the door; kitchen counter + shelf and a
+    tall cupboard beside the fridge; bedroom rug and a wall picture; bathroom
+    mirror and towel rail.
+  - 19 interior boxes total; all strictly inside the footprint; deterministic.
+- `client/src/main.ts`: the interior is **built lazily** on the first approach
+  and then only drawn while the camera is within `HOME_INTERIOR_RANGE` (45 m) of
+  the house — one distance check per frame, no allocation. Debug handles
+  `__homeInterior()` (loaded / visible / boxes) and `__setHomeInteriorRange()`
+  so a headless check can prove the toggle without fighting the camera rig.
+- `tests/home.test.ts` (+4): interior has partitions + props, all inside the
+  footprint, kept out of the shell boxes (shell still 11 boxes, no props),
+  every furniture object clear of every partition (door gaps usable), and
+  reproducible.
+
+**Verify**
+
+- `npm test` → **74 files, 690 tests passed** (+4).
+- `npm run lint` → No issues found. `npm run build` → clean (same >500 kB Three
+  note).
+- `APP_URL=http://localhost:5201 node scripts/check-home-interior.mjs` →
+  `PASS: 19 interior boxes, visible near (80 calls, 9942 tris), hidden far
+  (73 calls), saves 7 calls while away`.
+- `shots/home-interior.jpg` — three-quarter view at midday: bedroom partition +
+  bed, bathroom partition + shower, wood bedroom floor, rug, counter and
+  cupboard all read inside the open-roof house.
+
+**Known issues:** the partitions are thin boxes, not cut door frames; the
+character still walks straight through the walls to reach furniture (the same
+straight-leg `approachObjectAction` as before — real indoor nodes are a later
+step), so the rooms are illustrative, not routing. Interior detail is one extra
+`createBuildingMesh` (a handful of instanced draw calls) that shows only near the
+house; it is not LOD'd per preset yet (step 14.26). Bathroom and bedroom have no
+objects of their own beyond the existing shower/bed. Other buildings (office,
+shop) still have no interior — that is step 11.2 and later.
+
+**Next:** Step 11.2 — workplace interior (office desks, meeting room, coffee
+area, coworkers at desks).

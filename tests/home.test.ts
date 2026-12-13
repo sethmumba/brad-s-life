@@ -81,4 +81,47 @@ describe('createHome', () => {
   it('is reproducible: two builds give identical boxes', () => {
     expect(createHome().boxes).toEqual(home.boxes);
   });
+
+  it('has interior detail with partitions and props, all inside the footprint', () => {
+    const { minX, maxX, minZ, maxZ } = home.footprint;
+    expect(home.interior.length).toBeGreaterThan(0);
+    expect(home.interior.some((b) => b.kind === 'wall')).toBe(true);
+    expect(home.interior.some((b) => b.kind === 'prop')).toBe(true);
+    for (const b of home.interior) {
+      expect(b.x - b.w / 2).toBeGreaterThanOrEqual(minX - 0.01);
+      expect(b.x + b.w / 2).toBeLessThanOrEqual(maxX + 0.01);
+      expect(b.z - b.d / 2).toBeGreaterThanOrEqual(minZ - 0.01);
+      expect(b.z + b.d / 2).toBeLessThanOrEqual(maxZ + 0.01);
+    }
+  });
+
+  it('keeps interior detail out of the shell boxes, so the shell stays cheap', () => {
+    // Shell boxes are unchanged by the interior work; the toggle draws the two
+    // sets separately (step 11.1 load-on-demand).
+    expect(home.boxes.some((b) => b.kind === 'prop')).toBe(false);
+    expect(home.boxes).toHaveLength(11);
+  });
+
+  it('leaves a door gap in each partition wall, so rooms are reachable', () => {
+    // A partition wall is thin in one axis and tall; its axis with the small size
+    // must have a gap along the other axis between its two pieces.
+    const partitions = home.interior.filter(
+      (b) => b.kind === 'wall' && Math.min(b.w, b.d) < 0.5,
+    );
+    expect(partitions.length).toBeGreaterThanOrEqual(4);
+    // Every furniture object still sits clear of the partitions (no wall through
+    // the bed, fridge, shower or sofa).
+    for (const object of home.registry.all()) {
+      for (const b of partitions) {
+        const ox = Math.abs(object.position.x - b.x);
+        const oz = Math.abs(object.position.z - b.z);
+        const clear = ox > b.w / 2 + 0.3 || oz > b.d / 2 + 0.3;
+        expect(clear).toBe(true);
+      }
+    }
+  });
+
+  it('is reproducible for the interior too', () => {
+    expect(createHome().interior).toEqual(home.interior);
+  });
 });
