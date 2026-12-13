@@ -376,9 +376,16 @@ Then log every LLM call (timestamp, tokens in/out, latency, estimated cost, quot
 **Do:** Make the character's home properly lived-in (rooms, furniture, posters, plants) with load-on-demand interiors.
 **Done when:** the home feels personal and costs nothing when you're far away.
 
-### Step 11.2 — Workplace interior
-**Do:** Detail the office (desks, meeting room, coffee area) and coworkers sitting at desks.
-**Done when:** a work scene looks believable.
+### Step 11.2 — Workplace interior, roofs on every building, and indoor follow camera
+**Do:**
+1. **Workplace interior:** detail the office (desks, meeting room, coffee area) and coworkers sitting at desks, loaded on demand like the home interior in Step 11.1.
+2. **Roofs on every building:** every building (houses, shops, office, school, clinic, services) gets a roof as its own separate mesh or node, so it can be hidden independently. Buildings the character never enters stay closed boxes with a roof and no interior loaded. Roof shape and height are visual only: the sim data (footprint, entrance, smart object positions) must not change. Use instancing for repeated roofs and keep draw calls within budget.
+3. **Cutaway:** when the character is inside a building, or the camera is inside its footprint (use the footprint from the sim data), fade or hide that building's roof and any wall blocking the view, and show the interior. Restore them when the camera and the character are outside. Fade by changing one material uniform or by hiding the mesh, never by making the whole building transparent and sorting it every frame. Add an `R` key to force roofs on or off.
+4. **Indoor follow camera:** the follow camera behaves differently inside a building: shorter default distance, a higher and steeper angle, and a ceiling-aware height limit. It must never end up outside a wall or look through the back of one. Pull the camera in along the line to Alex when a wall or furniture blocks it (a raycast against wall and furniture colliders, smoothed so it does not jitter), and slide back out when the view clears. Crossing a doorway should transition smoothly between the outdoor and indoor camera settings, with no jump.
+5. **Following the day indoors:** the camera follows Alex through every indoor action that exists (cook, eat, shower, sleep, relax, work) and keeps him visible. If there are no housework actions yet (cleaning, laundry, dishes), do not add them in this step. Add "chores as smart-object actions" to `BACKLOG.md`.
+6. **Lighting indoors:** light interiors with a cheap warm ambient or one point light per loaded interior (never per object), and switch it off when the interior unloads.
+7. **Performance:** load an interior only when the character or camera is near. No allocations in the frame loop. Record draw calls and fps outdoors, indoors at home and indoors at the office in `PROGRESS.md`.
+**Done when:** every building has a roof; walking Alex into his house and into the office hides the roof and shows the interior without clipping through walls; the camera stays inside the room and follows him through cooking, eating, showering, sleeping and working; walking back out restores the roof smoothly; `R` toggles roofs; sim tests pass unchanged; and fps stays at the Low-preset target.
 
 ### Step 11.3 — Better character models and animations
 **Do:** Replace capsules with low-poly humans (tinted variations). Add idle, walk, sit, sleep, eat, talk, drive animations. Use instancing and vertex-animation textures for crowds.
