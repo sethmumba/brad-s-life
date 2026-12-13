@@ -9,6 +9,7 @@ import type { HouseBox } from './home.ts';
 import { weekdayHours } from './location.ts';
 import type { Location } from './location.ts';
 import { SmartObjectRegistry } from './smart-objects.ts';
+import { isSchoolHoliday } from './calendar.ts';
 
 export const SCHOOL_ID = 'school_primary';
 
@@ -39,12 +40,20 @@ export function isOutdoorPhase(phase: SchoolPhase): boolean {
 }
 
 /**
- * Which part of the school day a clock time falls in. Weekends are closed, and
- * so is the night either side. Break and lunch are bands around their hour, so
- * children are outdoors only while the bell has rung.
+ * Which part of the school day a clock time falls in. Weekends and school
+ * holidays are closed, and so is the night either side. Break and lunch are
+ * bands around their hour, so children are outdoors only while the bell has
+ * rung. `dayOfYear` is optional: omit it (tests, old callers) and only the
+ * weekend rule applies.
  */
-export function schoolPhaseAt(hour: number, weekday: number, minute = 0): SchoolPhase {
+export function schoolPhaseAt(
+  hour: number,
+  weekday: number,
+  minute = 0,
+  dayOfYear?: number,
+): SchoolPhase {
   if (weekday >= 5) return 'closed';
+  if (dayOfYear !== undefined && isSchoolHoliday(dayOfYear)) return 'closed';
   const t = hour + minute / 60;
   if (t < SCHOOL_BELL.arriveHour) return 'closed';
   if (t < SCHOOL_BELL.lessonsStartHour) return 'arriving';
@@ -271,9 +280,15 @@ export class SchoolBus {
   }
 
   /** Advance `gameSeconds` of game time at this clock time. */
-  tick(gameSeconds: number, hour: number, weekday: number, minute = 0): void {
+  tick(
+    gameSeconds: number,
+    hour: number,
+    weekday: number,
+    minute = 0,
+    dayOfYear?: number,
+  ): void {
     if (!Number.isFinite(gameSeconds) || gameSeconds < 0) return;
-    const phase = schoolPhaseAt(hour, weekday, minute);
+    const phase = schoolPhaseAt(hour, weekday, minute, dayOfYear);
     const wanted = phase === 'arriving' ? 'morning' : phase === 'home' ? 'afternoon' : null;
 
     if (wanted !== this.run) {

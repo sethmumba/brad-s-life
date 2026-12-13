@@ -264,6 +264,7 @@ export class CharacterAgent {
 
   private utilityContext(world: AgentWorld): UtilityContext {
     const shop = world.locations?.get('supermarket_main');
+    const locations = world.locations;
     return {
       needs: this.needs,
       clock: world.clock,
@@ -276,6 +277,16 @@ export class CharacterAgent {
       schedule: world.schedule ?? scheduleFor(world.clock),
       // The bank errand only exists while there is debt to settle (step 10.4).
       billsDue: this.ledger.debt > 0 && this.billsPaidDay !== world.clock.dayOfYear,
+      // A closed place cannot be used (step 10.7): the Saturday market only
+      // exists on Saturday mornings. Unknown locations count as open.
+      ...(locations
+        ? {
+            locationOpen: (id: string) => {
+              const location = locations.get(id);
+              return location ? isOpen(location.openingHours, world.clock) : true;
+            },
+          }
+        : {}),
     };
   }
 

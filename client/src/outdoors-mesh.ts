@@ -4,6 +4,8 @@
 // nothing here decides where anything is. Three.js lives only in /client.
 import * as THREE from 'three';
 import type { Outdoors, Tree } from '../../sim/outdoors.ts';
+import type { Season } from '../../sim/clock.ts';
+import { SEASON_LOOK } from '../../sim/calendar.ts';
 import { materialFor } from './palette.ts';
 
 const RIVER_Y = 0.05;
@@ -12,6 +14,8 @@ export interface OutdoorsMesh {
   group: THREE.Group;
   /** Trees and hills currently drawn, for checks and the HUD. */
   readonly treeCount: number;
+  /** Re-tint the forest canopy for the season (step 10.7). */
+  setSeason(season: Season): void;
 }
 
 export function createOutdoorsMesh(outdoors: Outdoors): OutdoorsMesh {
@@ -29,10 +33,16 @@ export function createOutdoorsMesh(outdoors: Outdoors): OutdoorsMesh {
   }
 
   // Forest: a trunk and a canopy per tree, instanced so the whole wood is two
-  // draw calls whatever its size.
+  // draw calls whatever its size. The canopy is held so the season can tint it.
+  const canopies = instancedTrees(
+    outdoors.trees,
+    new THREE.ConeGeometry(1, 2.4, 5, 1),
+    2.5,
+    SEASON_LOOK.spring.canopy,
+  );
   group.add(
     instancedTrees(outdoors.trees, new THREE.BoxGeometry(0.35, 2.2, 0.35), 1.1, 0x7c5738),
-    instancedTrees(outdoors.trees, new THREE.ConeGeometry(1, 2.4, 5, 1), 2.5, 0x445c33),
+    canopies,
   );
 
   // River: flat slabs at water level, drawn above the ground plane.
@@ -50,7 +60,16 @@ export function createOutdoorsMesh(outdoors: Outdoors): OutdoorsMesh {
   water.instanceMatrix.needsUpdate = true;
   group.add(water);
 
-  return { group, treeCount: outdoors.trees.length };
+  // The palette caches materials, so the canopy gets its own copy: the season
+  // tint must not recolour every other cone in the town.
+  const canopyMaterial = (canopies.material as THREE.MeshLambertMaterial).clone();
+  canopies.material = canopyMaterial;
+
+  function setSeason(season: Season): void {
+    canopyMaterial.color.setHex(SEASON_LOOK[season].canopy);
+  }
+
+  return { group, treeCount: outdoors.trees.length, setSeason };
 }
 
 function instancedTrees(

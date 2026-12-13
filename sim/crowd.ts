@@ -14,6 +14,7 @@ import type { WorldData } from './world.ts';
 import { weatherCrowdFactor } from './weather.ts';
 import type { WeatherState } from './weather.ts';
 import { isOutdoorPhase, schoolPhaseAt, SCHOOL_YARD } from './school.ts';
+import { isSchoolHoliday } from './calendar.ts';
 import { AIRPORT_IDLE_PEOPLE, AIRPORT_PASSENGERS, airportBusyHour } from './airport.ts';
 
 export type CrowdPlace = 'shop' | 'cafe' | 'school' | 'clinic' | 'park' | 'office' | 'airport';
@@ -103,7 +104,9 @@ export function createCrowdHubs(world: WorldData): CrowdHub[] {
       ...(place === 'school'
         ? {
             anchor: (clock: ClockState) =>
-              isOutdoorPhase(schoolPhaseAt(clock.hour, clock.weekday, clock.minute))
+              isOutdoorPhase(
+                schoolPhaseAt(clock.hour, clock.weekday, clock.minute, clock.dayOfYear),
+              )
                 ? { x: SCHOOL_YARD.x, z: SCHOOL_YARD.z }
                 : { x: door.x, z: door.z },
           }
@@ -162,7 +165,7 @@ function crowdPlaceFor(type: string): CrowdPlace | null {
 }
 
 /** How many people a place holds at this clock time, before day-to-day sway. */
-function baseCount(place: CrowdPlace, t: number, weekday: number): number {
+function baseCount(place: CrowdPlace, t: number, weekday: number, dayOfYear?: number): number {
   const weekend = weekday >= 5;
   switch (place) {
     case 'shop':
@@ -173,7 +176,9 @@ function baseCount(place: CrowdPlace, t: number, weekday: number): number {
       if (t < 7) return 0;
       return 2 + 6 * bell(t, 8.5, 1.5) + 4 * bell(t, 13, 2) + 5 * bell(t, 22, 2);
     case 'school':
-      return weekend || t < 8.5 || t >= 15.5 ? 0 : 30;
+      // School holidays empty the school just like a weekend (step 10.7).
+      if (weekend || (dayOfYear !== undefined && isSchoolHoliday(dayOfYear))) return 0;
+      return t < 8.5 || t >= 15.5 ? 0 : 30;
     case 'clinic':
       return weekend || t < 8 || t >= 18 ? 0 : 2 + 4 * bell(t, 11, 2.5);
     case 'park':
@@ -195,7 +200,7 @@ export function crowdCountAt(
 ): number {
   // Hour granularity on purpose: a crowd that changes every game minute would
   // pop bodies in and out under Alex's eyes.
-  const base = baseCount(hub.place, clock.hour, clock.weekday);
+  const base = baseCount(hub.place, clock.hour, clock.weekday, clock.dayOfYear);
   if (base === 0) return 0;
   const sway = 0.75 + 0.5 * hash(hashId(hub.id), clock.dayOfYear * 24 + clock.hour);
   // Weather empties the park and thins the queue outside the shop (step 9.5).

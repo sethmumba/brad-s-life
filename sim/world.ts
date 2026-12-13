@@ -17,6 +17,8 @@ import { createPark } from './park.ts';
 import type { Park } from './park.ts';
 import { createFarm } from './farm.ts';
 import type { Farm } from './farm.ts';
+import { createMarket } from './market.ts';
+import type { Market } from './market.ts';
 import { createSchool } from './school.ts';
 import { createAirport } from './airport.ts';
 import { createServices } from './services.ts';
@@ -43,6 +45,8 @@ export interface WorldData {
   park: Park;
   /** The farms north of town, their fields and their farm shop (step 10.1). */
   farm: Farm;
+  /** The Saturday market square in the park (step 10.7). */
+  market: Market;
   /** The school grounds behind the district shell, and its smart objects (10.2). */
   school: { location: Location; boxes: HouseBox[] };
   /** The regional airport south-east of town, its objects and its boxes (10.3). */
@@ -78,6 +82,7 @@ export function createWorld(): WorldData {
   const shop = createShop();
   const park = createPark();
   const farm = createFarm();
+  const market = createMarket(map.graph);
   const school = createSchool(map.graph);
   const airport = createAirport(map.graph);
   const services = createServices(map.graph);
@@ -92,6 +97,7 @@ export function createWorld(): WorldData {
     shop,
     park,
     farm,
+    market,
     school: { location: school.location, boxes: school.boxes },
     airport: { location: airport.location, boxes: airport.boxes },
     services: {
@@ -107,6 +113,7 @@ export function createWorld(): WorldData {
       shop.registry,
       park.registry,
       farm.registry,
+      market.registry,
       school.registry,
       airport.registry,
       services.registry,
@@ -118,6 +125,7 @@ export function createWorld(): WorldData {
       airport.location,
       services.locations,
       outdoors.location,
+      market.location,
     ),
   };
 }

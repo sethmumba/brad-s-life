@@ -11,8 +11,17 @@ import { offerFor } from './actions.ts';
 import type { ActionKind, ActionRequest } from './actions.ts';
 import type { ClockState } from './clock.ts';
 import { LOW_FOOD_STOCK } from './food.ts';
+import { isMarketOpen } from './market.ts';
 import type { NeedKey, Needs } from './needs.ts';
-import { ERRAND_BONUS, flightBonus, hikeBonus, outingBonus } from './outing.ts';
+import {
+  ERRAND_BONUS,
+  MARKET_TRIP_STOCK,
+  festivalBonus,
+  flightBonus,
+  hikeBonus,
+  marketBonus,
+  outingBonus,
+} from './outing.ts';
 import { scheduleBonus } from './schedule.ts';
 import type { Schedule } from './schedule.ts';
 import { serviceTripBonus } from './services.ts';
@@ -33,6 +42,12 @@ export interface UtilityContext {
   schedule?: Schedule;
   /** True when the bank or post office errand is due today (step 10.4). */
   billsDue?: boolean;
+  /**
+   * Whether a location is open right now (step 10.7). When given, objects in a
+   * closed place are never scored, so a Saturday market stall is not walked to
+   * on a Tuesday. Omitted: every object counts, as before.
+   */
+  locationOpen?: (locationId: string) => boolean;
 }
 
 interface Drive {
@@ -131,7 +146,11 @@ export function scoreDrive(
 ): ScoredAction | null {
   const offer = offerFor(kind);
   if (!offer) return null;
-  const objects = ctx.registry.byOffer(offer);
+  const all = ctx.registry.byOffer(offer);
+  // A closed place cannot be used (step 10.7): the market is Saturday only.
+  const objects = ctx.locationOpen
+    ? all.filter((object) => ctx.locationOpen!(object.location))
+    : all;
   if (objects.length === 0) return null;
   const fallback = nearestObject(objects, ctx.body.x, ctx.body.z);
   if (!fallback) return null;
@@ -152,8 +171,11 @@ export function scoreDrive(
     const bonus = routine + outingBonus(ctx.clock, kind, object.location, ctx.needs.fun);
     const flight = flightBonus(ctx.clock, kind, ctx.needs.fun);
     const hike = hikeBonus(ctx.clock, kind, ctx.needs.fun);
+    const market = marketBonus(ctx.clock, kind, object.location);
+    const festival = festivalBonus(ctx.clock, kind, object.location);
     const service = serviceTripBonus(ctx.clock, kind, object.location, ctx.billsDue ?? false);
-    const score = base + bonus + flight + hike + service - dist * DISTANCE_PENALTY_PER_METRE;
+    const score =
+      base + bonus + flight + hike + market + festival + service - dist * DISTANCE_PENALTY_PER_METRE;
     if (score > best.score) best = { request: { kind, targetId: object.id }, score };
   }
   return best;
@@ -174,7 +196,7 @@ export function scoreActions(ctx: UtilityContext): ScoredAction[] {
     if (entry) scored.push(entry);
   }
 
-  if (ctx.shopOpen && (emptyPantry || weekendErrand(ctx))) {
+  if (ctx.shopOpen && (emptyPantry || weekendErrand(ctx) || marketErrand(ctx))) {
     const shop = scoreDrive('buy', { need: 'hunger', weight: 1.0 }, ctx);
     if (shop) {
       // An errand is a deliberate weekend trip, not a hunger emergency, so the
@@ -198,6 +220,17 @@ function weekendErrand(ctx: UtilityContext): boolean {
   if (stock === undefined || stock > LOW_FOOD_STOCK) return false;
   const { weekday, hour } = ctx.clock;
   return weekday >= 5 && hour >= 9 && hour < 18;
+}
+
+/**
+ * A Saturday-morning market run (step 10.7) while there is some shopping to do.
+ * `weekendErrand` only fires on a nearly empty pantry; the market is the
+ * pleasant weekly trip, so it opens up sooner.
+ */
+function marketErrand(ctx: UtilityContext): boolean {
+  const stock = ctx.foodStock;
+  if (stock === undefined || stock > MARKET_TRIP_STOCK) return false;
+  return ctx.clock.weekday === 5 && isMarketOpen(ctx.clock);
 }
 
 /**

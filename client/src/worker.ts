@@ -761,7 +761,12 @@ function post(): void {
       animals.snapshot(animalScratch),
       sky,
       {
-        phase: schoolPhaseAt(clock.state.hour, clock.state.weekday, clock.state.minute),
+        phase: schoolPhaseAt(
+          clock.state.hour,
+          clock.state.weekday,
+          clock.state.minute,
+          clock.state.dayOfYear,
+        ),
         bus: schoolBus.state,
       },
       airportPlanesAt(clock.state.hour, clock.state.minute, clock.state.weekday),
@@ -823,6 +828,7 @@ function step(): void {
         clock.state.hour,
         clock.state.weekday,
         clock.state.minute,
+        clock.state.dayOfYear,
       );
     }
     const walking = agent.current?.bodySnapshot;
@@ -921,7 +927,9 @@ type ClientMessage =
   | { password: string }
   | { newGame: number }
   | { saveNow: boolean }
-  | { weather: WeatherKind | 'auto' };
+  | { weather: WeatherKind | 'auto' }
+  // Debug only (step 10.7 check): jump the clock to a given game second.
+  | { clockSeconds: number };
 
 self.addEventListener('message', (event: MessageEvent<ClientMessage>) => {
   const data = event.data;
@@ -966,6 +974,15 @@ self.addEventListener('message', (event: MessageEvent<ClientMessage>) => {
     // A click becomes a queued `go_to`; the agent runs it after its current
     // action, so a click never cancels what the character is doing.
     if (typeof data.walkTo === 'string') agent.queue.enqueue({ kind: 'go_to', targetId: data.walkTo });
+    return;
+  }
+  if ('clockSeconds' in data) {
+    // Debug only (step 10.7 check): jump to a game second so the Saturday
+    // market or the festival evening can be shown on demand.
+    if (typeof data.clockSeconds === 'number' && Number.isFinite(data.clockSeconds)) {
+      clock.restore(Math.max(0, data.clockSeconds), clock.speed);
+      post();
+    }
     return;
   }
   if ('speed' in data) {

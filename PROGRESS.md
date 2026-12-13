@@ -3641,3 +3641,73 @@ the drive after a breakdown until midnight, not until it is repaired.
 
 **Next:** Step 10.7.
 
+
+---
+
+## Step 10.7 — Seasons and calendar events
+
+**Goal (instruction.md):** add seasons (colours, crops, snow), the Saturday
+market, school holidays and a winter festival. **Done when:** a full year runs
+headless without errors.
+
+**Changed**
+
+- `sim/calendar.ts` (new): the year as pure functions of the game day —
+  `SCHOOL_HOLIDAYS` (a spring half-term, four summer weeks, the last week of the
+  year), `isSchoolHoliday`, `MARKET_HOURS` (Sat 08:00–14:00), `isMarketOpen`,
+  `FESTIVAL_DAY` (357) + `FESTIVAL_HOUR` (17:00) + `festivalAt`, and
+  `SEASON_LOOK` (ground and forest-canopy colour per season, all existing
+  palette entries).
+- `sim/market.ts` (new): the Saturday market square in the park's north strip.
+  Two `buy` stalls (`stall_greengrocer`, `stall_bakery`) with trestle and canopy
+  boxes, and a `market_square` location open **Saturday only** (08:00–14:00).
+- `sim/school.ts`: `schoolPhaseAt` and `SchoolBus.tick` take an optional
+  `dayOfYear`; a holiday closes the school like a weekend. Optional, so every
+  old caller and test is unchanged.
+- `sim/crowd.ts`: school crowd and its break-time yard anchor read `dayOfYear`,
+  so holidays empty the school. The worker now passes it.
+- `sim/utility.ts`: `UtilityContext.locationOpen` — when given, an object in a
+  closed place is never scored, so a Saturday stall is not walked to on a
+  Tuesday. The agent supplies it from the location registry (unknown places
+  count as open). `marketErrand` (Sat, market open, pantry ≤ 4) adds the market
+  trip to the `buy` scoring window; `marketBonus`/`festivalBonus` in
+  `sim/outing.ts` make the stall and the festival evening worth the walk.
+- `sim/world.ts`, `sim/locations.ts`: the market is built once and merged, its
+  location added to the town registry.
+- `client/src/outdoors-mesh.ts`: `setSeason` re-tints a private copy of the
+  canopy material (never the shared palette entry).
+- `client/src/festival-mesh.ts` (new): one instanced, unlit bulb string across
+  the park, visible only on the festival evening — one draw call, no real light.
+- `client/src/main.ts`: the ground plane follows `SEASON_LOOK`; the season change
+  also re-tints the woods; the festival mesh updates from day-of-year + hour.
+  The market boxes render through the shared building mesh (`__market` handle).
+- `client/src/worker.ts`: a debug `{ clockSeconds }` jump so a check can show a
+  Saturday or the festival on demand; the school phase/bus now get `dayOfYear`.
+- `tests/calendar.test.ts` (new), `tests/market.test.ts` (new, 4),
+  `tests/long-year.test.ts` (new, 4 — runs all 365 days twice, proves
+  reproducibility, market visits, the festival and the holidays).
+- `scripts/check-calendar.mjs` (new): live-app check + screenshots.
+
+**Verify**
+
+- `npx tsc --noEmit` → clean. `npm run lint` → No issues found.
+- `npm run build` → clean (same >500 kB Three note).
+- `npx vitest run` → **74 files, 686 tests passed** (+14).
+- `npm run sim:headless` → a lived day, unchanged shape.
+- `APP_URL=http://localhost:5201 node scripts/check-calendar.mjs` →
+  `PASS: market 2 stalls drawn on Saturday, festival lit on day 357, winter
+ground tint`. Screenshots `shots/calendar-market-107.jpg` (stalls in the park on
+  a Saturday) and `shots/calendar-festival-107.jpg` (lit park at dusk, day 357).
+- `node sim/fast-forward.ts --days 365` → same 365-day digest on a repeat run in
+  under 5 s. Regression browser checks still pass (`check-hike`, `check-school`).
+
+**Known issues:** the market is two stalls in the park rather than a dedicated
+square; the festival is lights only (no crowd behaviour change, no gift giving).
+Winter's ground tint is applied by the season, but snow cover still comes from
+the weather (step 9.5 / 14.24), so a dry winter day is grey-green, not white.
+The festival day is fixed (day 357); it is not keyed to the seed, so every life
+has it on the same day. Schools close for holidays but the NPC teacher still
+walks to the desk (Nadia's own schedule is not holiday-aware).
+
+**Next:** Phase 10 complete. Phase 11 (interiors and polish) is next when the
+owner says so.

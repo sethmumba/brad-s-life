@@ -13,6 +13,7 @@ import { createFarmMesh } from './farm-mesh.ts';
 import { createSchoolBusMesh } from './school-bus-mesh.ts';
 import { createPlaneMesh } from './plane-mesh.ts';
 import { createOutdoorsMesh } from './outdoors-mesh.ts';
+import { createFestivalMesh } from './festival-mesh.ts';
 import { cropStage } from '../../sim/farm.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
@@ -36,6 +37,7 @@ import type { SimState } from '../../sim/state.ts';
 import type { WeatherState } from '../../sim/weather.ts';
 import { MAX_CARS } from '../../sim/traffic.ts';
 import { createWorld } from '../../sim/world.ts';
+import { SEASON_LOOK } from '../../sim/calendar.ts';
 
 const app = document.querySelector<HTMLDivElement>('#app');
 if (!app) throw new Error('#app not found');
@@ -54,7 +56,10 @@ scene.fog = new THREE.Fog(skyColor, 40, 140);
 // Wider than the built world (x -84..117, z -62..70) by a big margin, so the
 // overview camera at full-map zoom never shows the plane's edge or a void.
 const groundGeometry = new THREE.PlaneGeometry(1200, 1200);
-const groundMaterial = new THREE.MeshLambertMaterial({ color: 0x5f8a4a });
+// The ground colour follows the season (step 10.7), so the flat plane never
+// reads as one green forever. The material is created once and recoloured, not
+// recreated, so the frame loop never allocates or churns shaders.
+const groundMaterial = new THREE.MeshLambertMaterial({ color: SEASON_LOOK.spring.ground });
 const ground = new THREE.Mesh(groundGeometry, groundMaterial);
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
@@ -115,6 +120,17 @@ const parkMesh = createBuildingMesh(world.park.boxes);
 scene.add(parkMesh.group);
 (globalThis as { __park?: { park: typeof world.park; mesh: typeof parkMesh } }).__park =
   { park: world.park, mesh: parkMesh };
+
+// The Saturday market (step 10.7): stalls in the park, drawn from sim data like
+// every other building. They only exist as objects while the square is open.
+const marketMesh = createBuildingMesh(world.market.boxes);
+scene.add(marketMesh.group);
+(globalThis as { __market?: { market: typeof world.market; mesh: typeof marketMesh } }).__market =
+  { market: world.market, mesh: marketMesh };
+// Festival lights, shown on the festival evening (step 10.7).
+const festivalMesh = createFestivalMesh(world.park);
+scene.add(festivalMesh.group);
+(globalThis as { __festival?: typeof festivalMesh }).__festival = festivalMesh;
 
 // The rest of the town (houses, shops, school, clinic), drawn from the same box
 // data as everything else so a new building is one data entry, not new render
@@ -710,11 +726,18 @@ renderer.setAnimationLoop((nowMs) => {
     });
     // Windows light at dusk and shops go dark when they close (step 9.6).
     nightMesh.update(Math.floor(daySeconds / 3600), Math.floor((daySeconds % 3600) / 60));
-    // Crop fields change with the season (step 10.1): re-colour only on change.
+    // Crop fields and the ground/forest follow the season (steps 10.1, 10.7):
+    // recolour only on change, never per frame.
     if (currState.season !== fieldSeason) {
       fieldSeason = currState.season;
       farmFields.setSeason(currState.season);
+      outdoorsMesh.setSeason(currState.season);
+      groundMaterial.color.setHex(SEASON_LOOK[currState.season].ground);
     }
+    // Festival lights only on their evening (step 10.7). Day-of-year is the
+    // same derivation the HUD uses, so the two never disagree.
+    const dayOfYear = (Math.floor(currState.totalSeconds / 86400) % 365) + 1;
+    festivalMesh.update(dayOfYear, currState.hour);
   }
 
   // Cars: interpolated from the sim snapshots, drawn as instanced boxes.

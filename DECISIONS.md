@@ -572,3 +572,30 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   watcher and the ticket cost all name the trip correctly.
 - **No new dependency.** The aircraft is three boxes and two cylinders from
   Three.js; the airport check reuses the existing CDP pattern.
+
+## Step 10.7
+- **The calendar is pure functions of the game day**, like the weather (9.5) and
+  the seeded events (10.6): no saved state, and a resumed life replays the same
+  year. `sim/calendar.ts` holds the holidays, the market window, the festival day
+  and the seasonal look so the sim and the renderer read one source.
+- **`schoolPhaseAt` / `SchoolBus.tick` take `dayOfYear` as an optional last
+  argument** rather than a new clock-shaped object: every existing caller and
+  test keeps working, and the worker (the only place a real calendar exists)
+  passes it. Omitted means "weekend rule only".
+- **A closed place is gated in the utility AI, not in the action.** A new
+  optional `UtilityContext.locationOpen` filters objects before scoring, so the
+  Saturday stall is never chosen on a Tuesday without a new action path. Unknown
+  locations count as open, so a registry entry without a location still works.
+- **The market lives in the park's north strip and reuses the park gate** as its
+  door, so the Saturday walk is an ordinary route already in the graph. A
+  dedicated market square building would be more geometry for no sim benefit.
+- **The festival is lights, not a mechanic.** One instanced MeshBasicMaterial
+  string in the park on day 357 after 17:00 costs a single draw call and zero
+  real-time lights (CLAUDE.md §5). Crowd and NPC behaviour are unchanged; the
+  brief asks for a festival, not a scripted scene.
+- **Seasonal ground/woods colours reuse palette entries.** Re-tinting a private
+  copy of the canopy material keeps the shared palette cache intact; the ground
+  plane's single material is recoloured in place, so the frame loop allocates
+  nothing.
+- **No new dependency.** The check reuses the existing CDP pattern; the calendar
+  and market are plain TypeScript.

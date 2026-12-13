@@ -4,6 +4,8 @@
 // next to the constants they use. No DOM, no Three.js.
 
 import type { ClockState } from './clock.ts';
+import { festivalAt } from './calendar.ts';
+import { isMarketOpen, MARKET_ID } from './market.ts';
 import { PARK_ID } from './park.ts';
 
 export { PARK_ID };
@@ -45,6 +47,38 @@ export const HIKE_START_HOUR = 11;
 export const HIKE_END_HOUR = 17;
 
 export type OutingClock = Pick<ClockState, 'weekday' | 'hour'>;
+
+/** Score a Saturday market visit adds (step 10.7). */
+export const MARKET_BONUS = 1.4;
+/** The market trip only exists while there is a little shopping to do. */
+export const MARKET_TRIP_STOCK = 4;
+
+/**
+ * Score adjustment for shopping at the Saturday market (step 10.7). The square
+ * is open Saturday morning only, so a stall can only win while `isMarketOpen`.
+ */
+export function marketBonus(clock: OutingClock, kind: string, locationId: string | undefined): number {
+  if (kind !== 'buy' || locationId !== MARKET_ID) return 0;
+  return isMarketOpen(clock) ? MARKET_BONUS : 0;
+}
+
+/** Score a winter-festival evening in the park adds (step 10.7). */
+export const FESTIVAL_BONUS = 2.4;
+
+/**
+ * The winter festival (step 10.7): one evening a year the park is lit and the
+ * character goes down to it. Only `relax` at the park, only on the festival day,
+ * only once the lights are on.
+ */
+export function festivalBonus(
+  clock: OutingClock & { dayOfYear?: number },
+  kind: string,
+  locationId: string | undefined,
+): number {
+  if (kind !== 'relax' || locationId !== PARK_ID) return 0;
+  if (clock.dayOfYear === undefined) return 0;
+  return festivalAt({ dayOfYear: clock.dayOfYear, hour: clock.hour }) ? FESTIVAL_BONUS : 0;
+}
 
 /**
  * Score adjustment for relaxing at this place at this moment: the weekend park

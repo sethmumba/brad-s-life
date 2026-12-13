@@ -10,6 +10,7 @@ import { OFFICE_ID, createOffice } from './office.ts';
 import { SHOP_ID, createShop } from './shop.ts';
 import { PARK_ID, createPark } from './park.ts';
 import { createFarmShopLocation } from './farm.ts';
+import { createMarket } from './market.ts';
 import { createSchool } from './school.ts';
 import { createAirport } from './airport.ts';
 import { createOutdoors } from './outdoors.ts';
@@ -109,6 +110,7 @@ export function createTownLocations(
   airport?: Location,
   services: readonly Location[] = [],
   outdoors?: Location,
+  market?: Location,
 ): LocationRegistry {
   const locations = new LocationRegistry();
   locations.add(createHomeLocation(graph));
@@ -123,5 +125,8 @@ export function createTownLocations(
   for (const location of services) locations.add(location);
   // The hills trail (step 10.5): the weekend hike's destination.
   locations.add(outdoors ?? createOutdoors(graph).location);
+  // The Saturday market (step 10.7), built by the world so its stalls are
+  // registered in the one merged registry the brain reads.
+  locations.add(market ?? createMarket(graph).location);
   return locations;
 }
