@@ -160,7 +160,7 @@ describe('day plan replies', () => {
       'bad_note',
     );
     const good = { startHour: 8, endHour: 9, kind: 'wait' };
-    const bad = { startHour: 10, endHour: 11, kind: 'fly' };
+    const bad = { startHour: 10, endHour: 11, kind: 'teleport' };
     expect(reject(plan([good, bad]))?.reason).toBe('unknown_kind');
   });
 

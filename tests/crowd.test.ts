@@ -35,7 +35,7 @@ function hub(id: string): CrowdHub {
 }
 
 describe('crowd hubs', () => {
-  it('covers the shop, park, office, café, school and clinic with real doors', () => {
+  it('covers the shop, park, office, café, school, clinic and airport', () => {
     const ids = hubs.map((h) => h.id).sort();
     expect(ids).toEqual(
       [
@@ -46,6 +46,7 @@ describe('crowd hubs', () => {
         world.park.id,
         world.shop.id,
         'school_primary',
+        world.airport.location.id,
       ].sort(),
     );
     const shop = hub(world.shop.id);

@@ -3346,4 +3346,90 @@ The bus only ever drives the one straight run east; it does not join the lane
 graph or pick up the children from their homes. Break and lunch are the only
 times the children appear outdoors, so the yard is empty between bells.
 
-**Next:** Step 10.3 — airport.
+
+
+## Step 10.3 — airport
+
+**What changed**
+
+- `sim/airport.ts` (new): Brightwater Regional Airport, south-east of town.
+  - **Site data**: `createAirport(graph)` returns the terminal location plus
+    ~90 `HouseBox`es — terminal building with a west door, a 88×12 runway with
+    dashes and threshold bars, apron, control tower with a glazed cab, hangar,
+    car park with bays, taxi rank and two parked taxis.
+  - **Timetable**: `FLIGHTS` (07:30/08:05, 12:15/12:55, 17:40/18:20 daily, plus
+    10:00/10:40 Sundays). `flightsOn(weekday)` filters it.
+  - **Planes are pure**: `airportPlanesAt(hour, minute, weekday)` returns the
+    aircraft on the ground with `phase: landing|parked|takeoff` and an x along
+    the runway. No saved state, no RNG: a replayed day shows the same arrivals.
+    The landing/take-off rolls are 3 game minutes each.
+  - **Crowd input**: `airportBusyHour(hour, weekday)` is true for the hour
+    before an arrival until the departure hour, so passengers gather for a
+    flight and the terminal is quiet between them.
+- `sim/map.ts`: the cross-street pavement is split at z = 49 and a new
+  `sidewalk` run goes east to the terminal door at (40, 49), so the airport is
+  reachable on foot from town with no teleport.
+- `sim/world.ts` / `sim/locations.ts`: `WorldData.airport`, the airport registry
+  merged into the flat one, `createTownLocations(graph, school, airport)`.
+- `sim/crowd.ts`: new `'airport'` crowd place, a hub at the terminal door with
+  radius 6, `AIRPORT_PASSENGERS = 14` while a flight is due and
+  `AIRPORT_IDLE_PEOPLE = 3` otherwise, closed 22:00–06:00. `baseCount` now
+  takes the weekday number so the Sunday-only flight is counted correctly.
+- **`fly` is now a real action** (`sim/actions.ts`): added to `ACTION_KINDS`
+  after `buy` (12 kinds), mapped to the `fly` offer. Objects: `checkin_airport`
+  and `gate_airport` (both offer `fly`), `cafe_airport` (eat/drink/social) and
+  `taxi_rank_airport` (wait/travel).
+- `sim/outing.ts`: `flightBonus(clock, kind, fun)` — the "occasional trip" rule:
+  Saturday only, 10:00–16:00 only, and not once fun is already ≥ 70.
+- `sim/utility.ts`: `fly` joins the scored drives on the `fun` need, plus the
+  flight bonus in `scoreDrive`.
+- `sim/money.ts` / `sim/agent.ts`: a finished flight pays `TICKET_COST` (¤120)
+  as a `ticket` ledger event.
+- `sim/state.ts`: `SimState.planes` (last `computeState` argument).
+- `client/src/plane-mesh.ts` (new): a pool of two aircraft groups (fuselage,
+  nose, wing, tail, stripe), snapped on first sight then smoothed each frame.
+- `client/src/worker.ts` / `main.ts`: posts `airportPlanesAt(...)` each tick,
+  draws `world.airport.boxes` and feeds the planes.
+- `client/src/life-log.ts`, `sim/memory-events.ts`: `fly` reads "takes a
+  flight" and leaves a "Flew out of town" memory (importance 4).
+- `tests/airport.test.ts` (new, 15 tests): location and door snapped to the
+  walk graph, boxes present, opening hours, smart objects and offers, flight
+  days, no plane when nothing is due, land→park→take-off order along the
+  runway, busy/quiet terminal hours, crowd sizes, and the Saturday-only trip.
+- `scripts/check-airport.mjs` (new): fast-forwards at 20x to just before the
+  07:30 arrival, drops to 1x and reads the plane once a game minute (landing →
+  parked), shoots the airfield at midday, then does the same for the 18:20
+  take-off; finally walks Alex to the terminal door and measures the gap.
+- Existing tests updated: `ACTION_KINDS` now includes `fly`; two tests that used
+  `fly` as a *fake* kind now use `teleport`; the crowd hub list includes the
+  airport; `player-car.test.ts`'s walking fallback needed a 30 s timeout (it was
+  already over the 5 s default before this step).
+
+**Verify:**
+
+- `npx tsc --noEmit` → clean.
+- `npx vitest run` → **68 files, 641 tests passed** (+15).
+- `npm run lint` → No issues found.
+- `npm run build` → clean (pre-existing Three chunk-size note only).
+- `npm run sim:fast-forward` → `day 1: actions 16 [...] cash 615 debt 900`,
+  `seed 1: same first 1 day(s) on a repeat run: yes`.
+- `APP_URL=http://localhost:5201 node scripts/check-airport.mjs` → PASS twice:
+  `morning: landing>parked` (landing@30 → landing@43 → parked@50) and
+  `evening: parked>takeoff` (takeoff@50 → @73 → @95), then
+  `PASS: Alex reached the terminal, 0.3 m from the door`.
+- HUD at 12:22 showed "11 at Brightwater Regional Airport" while the midday
+  flight was at the stand, with the other places unchanged.
+- Screenshot (`shots/airport-103.jpg`, not committed): terminal, runway with
+  markings, tower and a parked aircraft in full daylight.
+
+**Known issues:** the aircraft is a single low-poly shape that pops into
+existence at the western threshold and vanishes past the eastern one — no
+approach path, no sound, no gear or flaps. There is no lane or taxiway drive:
+`airportPlanesAt` slides the plane along one straight runway axis, so two
+aircraft on the ground at once would overlap. Passengers and staff are the
+airport crowd hub and the existing Tier-3 pedestrians, not new Tier-2 NPCs, so
+nobody checks a bag or walks to a stand. A `fly` trip is a 60-game-minute wait at
+the gate and a ticket charge; Alex leaves town without arriving anywhere else,
+and there is no return flight.
+
+**Next:** Step 10.4 — town services.

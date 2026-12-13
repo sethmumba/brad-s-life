@@ -40,6 +40,8 @@ export function describeRecord(record: ActionRecord): string {
       return 'works';
     case 'buy':
       return 'buys groceries';
+    case 'fly':
+      return 'takes a flight';
     case 'talk_to':
       return 'talks to someone';
     case 'wait':

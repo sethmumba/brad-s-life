@@ -36,6 +36,7 @@ describe('action list', () => {
       'talk_to',
       'drive_to',
       'buy',
+      'fly',
       'wait',
     ]);
   });

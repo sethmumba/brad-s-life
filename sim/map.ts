@@ -61,7 +61,11 @@ const POLYLINES: Polyline[] = [
   { type: 'crossing', points: [[5, -45], [5, -35]] },
   { type: 'sidewalk', points: [[5, -35], [5, -5]] },
   { type: 'crossing', points: [[5, -5], [5, 5]] },
-  { type: 'sidewalk', points: [[5, 5], [5, 60]] },
+  // Split at z = 49 so the airport access road can join the street here.
+  { type: 'sidewalk', points: [[5, 5], [5, 49]] },
+  { type: 'sidewalk', points: [[5, 49], [5, 60]] },
+  // Airport access road (step 10.3): a pavement out to the terminal door.
+  { type: 'sidewalk', points: [[5, 49], [40, 49]] },
   // Side street (z = -40): sidewalks east of the cross street.
   { type: 'sidewalk', points: [[5, -45], [80, -45]] },
   { type: 'sidewalk', points: [[5, -35], [80, -35]] },

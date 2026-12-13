@@ -39,6 +39,8 @@ export const COMFORT_STRESS_RELIEF_PER_HOUR = 0.05;
 export const CASH_FOR_FULL_SECURITY = 600;
 /** Debt that costs one point of security. */
 export const DEBT_PER_SECURITY_POINT = 90;
+/** A return air ticket, paid when the character reaches the gate (step 10.3). */
+export const TICKET_COST = 120;
 
 export interface Ledger {
   cash: number;
@@ -69,7 +71,7 @@ export function rentDue(clock: Pick<ClockState, 'dayOfYear'>): boolean {
   return isFirstOfMonth(clock.dayOfYear);
 }
 
-export type LedgerEventKind = 'salary' | 'groceries' | 'rent';
+export type LedgerEventKind = 'salary' | 'groceries' | 'rent' | 'ticket';
 
 export interface LedgerEvent {
   kind: LedgerEventKind;

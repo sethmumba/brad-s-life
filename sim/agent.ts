@@ -27,6 +27,7 @@ import {
   moneyStressDelta,
   payFor,
   securityFrom,
+  TICKET_COST,
 } from './money.ts';
 import type { Ledger } from './money.ts';
 import { scheduleFor } from './schedule.ts';
@@ -227,6 +228,11 @@ export class CharacterAgent {
       }
       if (this.currentAction.kind === 'eat') {
         this.foodStock = Math.max(0, this.foodStock - 1);
+      }
+      // A completed flight is paid for at the gate, like a grocery run at the till.
+      if (this.currentAction.kind === 'fly') {
+        payFor(this.ledger, 'ticket', TICKET_COST);
+        this.needs.money = securityFrom(this.ledger);
       }
       this.currentAction = null;
     }

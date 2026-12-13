@@ -559,3 +559,16 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   day score exactly like the live app.
 - **No new dependency** — the client, handler and both stores reuse the existing
   Store/etch shape.
+
+## Step 10.3
+- **Planes are a pure function of the clock** (`airportPlanesAt`) rather than a
+  state machine with a saved cursor: a flight is 3 game minutes long, a day is
+  replayed from the same seed, and a saved life should never resume mid-roll
+  with a plane half-way down a runway it can no longer remember. This is the
+  same choice as the weather (step 9.5) and it costs nothing.
+- **`fly` added to `ACTION_KINDS`** (now 12) rather than reusing `wait` behind a
+  gate object: the brief asks for `fly` as an *activity*, the offer list already
+  had the word, and a distinct kind means the LLM, the life log, the memory
+  watcher and the ticket cost all name the trip correctly.
+- **No new dependency.** The aircraft is three boxes and two cylinders from
+  Three.js; the airport check reuses the existing CDP pattern.

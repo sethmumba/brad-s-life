@@ -16,6 +16,7 @@ import type { PedestrianState } from './pedestrians.ts';
 import type { AnimalState } from './animals.ts';
 import type { WeatherState } from './weather.ts';
 import type { SchoolBusState, SchoolPhase } from './school.ts';
+import type { AirportPlaneState } from './airport.ts';
 /** What the character is doing right now, for the renderer (Step 3.6). */
 export interface ActionState {
   kind: ActionKind;
@@ -167,6 +168,8 @@ export interface SimState {
   weather?: WeatherState;
   /** What part of the school day it is, and where the school bus is (10.2). */
   school?: { phase: SchoolPhase; bus: SchoolBusState };
+  /** Aircraft on the ground at the airport right now (10.3). */
+  planes?: readonly AirportPlaneState[];
 }
 
 // The character's body comes from the Walker (which walked an A* path) or the
@@ -195,6 +198,7 @@ export function computeState(
   animals?: readonly AnimalState[],
   weather?: WeatherState,
   school?: { phase: SchoolPhase; bus: SchoolBusState },
+  planes?: readonly AirportPlaneState[],
 ): SimState {
   const s = clock.state;
   return {
@@ -233,5 +237,6 @@ export function computeState(
     ...(animals ? { animals } : {}),
     ...(weather ? { weather } : {}),
     ...(school ? { school } : {}),
+    ...(planes ? { planes } : {}),
   };
 }

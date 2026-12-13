@@ -131,7 +131,9 @@ describe('commuting by car', () => {
     expect(Math.hypot(bodyPos.x - parked.x, bodyPos.z - parked.z)).toBeGreaterThan(1);
   });
 
-  it('falls back to a walk when the car is already out', () => {
+  // Walking the whole commute at 20x is a few thousand ticks; the world is big
+  // enough now that this needs more than the default 5 s.
+  it('falls back to a walk when the car is already out', { timeout: 30000 }, () => {
     const { agent, car, step } = buildWorld();
     car.driveToBay('park_office'); // take the car away first
     for (let i = 0; i < 2500; i += 1) step();

@@ -14,8 +14,9 @@ import type { WorldData } from './world.ts';
 import { weatherCrowdFactor } from './weather.ts';
 import type { WeatherState } from './weather.ts';
 import { isOutdoorPhase, schoolPhaseAt, SCHOOL_YARD } from './school.ts';
+import { AIRPORT_IDLE_PEOPLE, AIRPORT_PASSENGERS, airportBusyHour } from './airport.ts';
 
-export type CrowdPlace = 'shop' | 'cafe' | 'school' | 'clinic' | 'park' | 'office';
+export type CrowdPlace = 'shop' | 'cafe' | 'school' | 'clinic' | 'park' | 'office' | 'airport';
 
 export interface CrowdHub {
   id: string;
@@ -134,6 +135,16 @@ export function createCrowdHubs(world: WorldData): CrowdHub[] {
       z: world.office.footprint.door.z,
       radius: 4,
     },
+    // The airport terminal (step 10.3): passengers wait in the building, so the
+    // crowd sits at the door rather than out on the apron.
+    {
+      id: world.airport.location.id,
+      name: world.airport.location.name,
+      place: 'airport',
+      x: world.airport.location.entrances[0]!.x,
+      z: world.airport.location.entrances[0]!.z,
+      radius: 6,
+    },
   );
   return hubs;
 }
@@ -151,7 +162,8 @@ function crowdPlaceFor(type: string): CrowdPlace | null {
 }
 
 /** How many people a place holds at this clock time, before day-to-day sway. */
-function baseCount(place: CrowdPlace, t: number, weekend: boolean): number {
+function baseCount(place: CrowdPlace, t: number, weekday: number): number {
+  const weekend = weekday >= 5;
   switch (place) {
     case 'shop':
       return t < 8 || t >= 21 ? 0 : 3 + 7 * bell(t, 12, 3);
@@ -168,6 +180,10 @@ function baseCount(place: CrowdPlace, t: number, weekend: boolean): number {
       return t < 7 || t >= 21 ? 0 : 2 + 9 * bell(t, 16, 3);
     case 'office':
       return weekend || t < 8 || t >= 18 ? 0 : 10;
+    case 'airport':
+      // Open whenever the terminal is staffed; a flight due doubles the crowd.
+      if (t < 6 || t >= 22) return 0;
+      return airportBusyHour(Math.floor(t), weekday) ? AIRPORT_PASSENGERS : AIRPORT_IDLE_PEOPLE;
   }
 }
 
@@ -179,7 +195,7 @@ export function crowdCountAt(
 ): number {
   // Hour granularity on purpose: a crowd that changes every game minute would
   // pop bodies in and out under Alex's eyes.
-  const base = baseCount(hub.place, clock.hour, clock.weekday >= 5);
+  const base = baseCount(hub.place, clock.hour, clock.weekday);
   if (base === 0) return 0;
   const sway = 0.75 + 0.5 * hash(hashId(hub.id), clock.dayOfYear * 24 + clock.hour);
   // Weather empties the park and thins the queue outside the shop (step 9.5).

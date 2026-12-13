@@ -26,6 +26,14 @@ export const OUTING_END_HOUR = 12;
 /** Score a weekend grocery errand adds while the pantry is low. */
 export const ERRAND_BONUS = 0.9;
 
+/** Score an occasional Saturday flight adds (step 10.3). */
+export const AIRPORT_TRIP_BONUS = 1.6;
+/** Above this much fun the character has no reason to leave town. */
+export const AIRPORT_TRIP_FUN_ENOUGH = 70;
+/** The trip's window: out after breakfast, back before dinner. */
+export const AIRPORT_TRIP_START_HOUR = 10;
+export const AIRPORT_TRIP_END_HOUR = 16;
+
 export type OutingClock = Pick<ClockState, 'weekday' | 'hour'>;
 
 /**
@@ -44,4 +52,17 @@ export function outingBonus(
   const daytime = clock.hour >= OUTING_START_HOUR && clock.hour < OUTING_END_HOUR;
   if (!weekend || !daytime || fun >= OUTING_FUN_ENOUGH) return -PARK_PENALTY;
   return OUTING_BONUS;
+}
+
+/**
+ * Score adjustment for taking a flight (step 10.3). "Occasionally" in the
+ * brief is spelled out here: only on Saturday morning, only while there is
+ * fun to be had, so a plane trip is a rare treat rather than a routine.
+ */
+export function flightBonus(clock: OutingClock, kind: string, fun: number): number {
+  if (kind !== 'fly') return 0;
+  const saturday = clock.weekday === 5;
+  const daytime = clock.hour >= AIRPORT_TRIP_START_HOUR && clock.hour < AIRPORT_TRIP_END_HOUR;
+  if (!saturday || !daytime || fun >= AIRPORT_TRIP_FUN_ENOUGH) return 0;
+  return AIRPORT_TRIP_BONUS;
 }

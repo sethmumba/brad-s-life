@@ -11,6 +11,7 @@ import { createWeatherMesh } from './weather-mesh.ts';
 import { createNightMesh } from './night-mesh.ts';
 import { createFarmMesh } from './farm-mesh.ts';
 import { createSchoolBusMesh } from './school-bus-mesh.ts';
+import { createPlaneMesh } from './plane-mesh.ts';
 import { cropStage } from '../../sim/farm.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
@@ -151,6 +152,16 @@ scene.add(schoolBusMesh.group);
   __school?: { school: typeof world.school; mesh: typeof schoolMesh; bus: typeof schoolBusMesh };
 }).__school = { school: world.school, mesh: schoolMesh, bus: schoolBusMesh };
 
+// The airport (step 10.3): the terminal, runway, tower and hangar from sim
+// data, plus the aircraft the timetable puts on the runway.
+const airportMesh = createBuildingMesh(world.airport.boxes);
+scene.add(airportMesh.group);
+const planeMesh = createPlaneMesh();
+scene.add(planeMesh.group);
+(globalThis as {
+  __airport?: { airport: typeof world.airport; mesh: typeof airportMesh; planes: typeof planeMesh };
+}).__airport = { airport: world.airport, mesh: airportMesh, planes: planeMesh };
+
 // The HemisphereLight is created once and held by reference, so the frame loop
 // never searches the scene or allocates to find it.
 const hemi = new THREE.HemisphereLight(0xbfd9ee, 0x46603a, 0.9);
@@ -230,6 +241,7 @@ const ACTION_LABELS: Record<ActionKind, string> = {
   relax: 'relaxing',
   work: 'working',
   buy: 'shopping',
+  fly: 'travelling',
   talk_to: 'talking',
   wait: 'waiting',
 };
@@ -459,6 +471,7 @@ worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   pedestrianMesh.update(event.data.pedestrians ?? []);
   animalMesh.update(event.data.animals ?? []);
   if (event.data.school) schoolBusMesh.update(event.data.school.bus);
+  planeMesh.update(event.data.planes ?? []);
 });
 
 // ---- NPC hover labels (step 8.2) ----
@@ -655,6 +668,7 @@ renderer.setAnimationLoop((nowMs) => {
   pedestrianMesh.smooth(dt);
   animalMesh.smooth(dt);
   schoolBusMesh.smooth(dt);
+  planeMesh.smooth(dt);
   weatherMesh.update(dt, camera, currState?.weather);
 
   rig.update(dt);

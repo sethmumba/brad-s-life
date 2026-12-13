@@ -70,6 +70,8 @@ export function actionMemory(
       return { text: `Had a meal${at}.`, importance: 2 };
     case 'buy':
       return { text: `Bought groceries${at}.`, importance: 3 };
+    case 'fly':
+      return { text: `Flew out of town${at}.`, importance: 4 };
     default:
       return null;
   }

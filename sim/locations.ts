@@ -11,6 +11,7 @@ import { SHOP_ID, createShop } from './shop.ts';
 import { PARK_ID, createPark } from './park.ts';
 import { createFarmShopLocation } from './farm.ts';
 import { createSchool } from './school.ts';
+import { createAirport } from './airport.ts';
 import { WORK_END_HOUR, WORK_START_HOUR } from './job.ts';
 
 /**
@@ -99,9 +100,13 @@ export function createParkLocation(graph: Graph): Location {
 }
 
 /** Every location in the town so far, with entrances snapped to the map. The
- *  school is built by the caller (its grounds are part of the world), so it is
- *  passed in rather than built twice. */
-export function createTownLocations(graph: Graph, school?: Location): LocationRegistry {
+ *  school and the airport are built by the caller (their grounds are part of
+ *  the world), so they are passed in rather than built twice. */
+export function createTownLocations(
+  graph: Graph,
+  school?: Location,
+  airport?: Location,
+): LocationRegistry {
   const locations = new LocationRegistry();
   locations.add(createHomeLocation(graph));
   locations.add(createOfficeLocation(graph));
@@ -109,5 +114,6 @@ export function createTownLocations(graph: Graph, school?: Location): LocationRe
   locations.add(createParkLocation(graph));
   locations.add(createFarmShopLocation(graph));
   locations.add(school ?? createSchool(graph).location);
+  locations.add(airport ?? createAirport(graph).location);
   return locations;
 }

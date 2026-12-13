@@ -114,7 +114,7 @@ describe('planner always falls back, never throws', () => {
       { startHour: 11, endHour: 13, kind: 'wait' },
     ] })],
     ['a fake kind', JSON.stringify({ plan: [
-      { startHour: 9, endHour: 10, kind: 'fly' },
+      { startHour: 9, endHour: 10, kind: 'teleport' },
     ] })],
   ] as const) {
     it(`falls back on ${label}`, async () => {

@@ -12,7 +12,7 @@ import type { ActionKind, ActionRequest } from './actions.ts';
 import type { ClockState } from './clock.ts';
 import { LOW_FOOD_STOCK } from './food.ts';
 import type { NeedKey, Needs } from './needs.ts';
-import { ERRAND_BONUS, outingBonus } from './outing.ts';
+import { ERRAND_BONUS, flightBonus, outingBonus } from './outing.ts';
 import { scheduleBonus } from './schedule.ts';
 import type { Schedule } from './schedule.ts';
 import { distanceToObject } from './smart-objects.ts';
@@ -52,6 +52,8 @@ const DRIVES: ReadonlyArray<{ kind: ActionKind; drive: Drive }> = [
   { kind: 'relax', drive: { need: 'fun', weight: 0.7 } },
   // No desk in the world until Step 4.2, so work only scores once one exists.
   { kind: 'work', drive: { need: 'money', weight: 0.6 } },
+  // An airport trip is driven by fun (step 10.3); `flightBonus` keeps it rare.
+  { kind: 'fly', drive: { need: 'fun', weight: 0.5 } },
 ];
 
 /** Each metre of travel costs this much score, so a far object is less attractive. */
@@ -138,7 +140,8 @@ export function scoreDrive(
     let routine = ctx.schedule ? scheduleBonus(ctx.schedule, kind, ctx.clock.hour) : 0;
     if (routine > 0) routine = Math.min(routine, needScore);
     const bonus = routine + outingBonus(ctx.clock, kind, object.location, ctx.needs.fun);
-    const score = base + bonus - dist * DISTANCE_PENALTY_PER_METRE;
+    const flight = flightBonus(ctx.clock, kind, ctx.needs.fun);
+    const score = base + bonus + flight - dist * DISTANCE_PENALTY_PER_METRE;
     if (score > best.score) best = { request: { kind, targetId: object.id }, score };
   }
   return best;

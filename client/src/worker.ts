@@ -51,6 +51,7 @@ import type { AnimalState } from '../../sim/animals.ts';
 import { weatherAt } from '../../sim/weather.ts';
 import type { WeatherKind, WeatherState } from '../../sim/weather.ts';
 import { SchoolBus, schoolPhaseAt } from '../../sim/school.ts';
+import { airportPlanesAt } from '../../sim/airport.ts';
 
 const world0 = createWorld();
 const LIFESIM_START_MINUTES = 7 * 60;
@@ -721,6 +722,7 @@ function post(): void {
         phase: schoolPhaseAt(clock.state.hour, clock.state.weekday, clock.state.minute),
         bus: schoolBus.state,
       },
+      airportPlanesAt(clock.state.hour, clock.state.minute, clock.state.weekday),
     ),
   );
 }

@@ -33,6 +33,7 @@ export const ACTION_KINDS = [
   'talk_to',
   'drive_to',
   'buy',
+  'fly',
   'wait',
 ] as const;
 
@@ -90,6 +91,8 @@ const DEFINITIONS: Record<ActionKind, ActionDefinition> = {
   relax: { offer: 'relax' },
   work: { offer: 'work' },
   buy: { offer: 'buy' },
+  // The airport trip (step 10.3): check in and wait for a flight at the gate.
+  fly: { offer: 'fly' },
   // shortcut: "talk" has no person store until Phase 8, so any non-empty id runs
   talk_to: { duration: 20, perHour: { social: 40, stress: -20 } },
   wait: { duration: 30 },
