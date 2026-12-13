@@ -13,6 +13,7 @@ import type { ClockState } from './clock.ts';
 import type { WorldData } from './world.ts';
 import { weatherCrowdFactor } from './weather.ts';
 import type { WeatherState } from './weather.ts';
+import { isOutdoorPhase, schoolPhaseAt, SCHOOL_YARD } from './school.ts';
 
 export type CrowdPlace = 'shop' | 'cafe' | 'school' | 'clinic' | 'park' | 'office';
 
@@ -24,6 +25,9 @@ export interface CrowdHub {
   z: number;
   /** How far bodies scatter around the spot, metres. */
   radius: number;
+  /** Where the crowd stands right now, when it moves through the day (the
+   *  school yard at break, the door during lessons). Defaults to x/z. */
+  anchor?: (clock: ClockState) => { x: number; z: number };
 }
 
 export interface CrowdPersonState {
@@ -85,13 +89,24 @@ export function createCrowdHubs(world: WorldData): CrowdHub[] {
   for (const building of world.district.buildings) {
     const place = crowdPlaceFor(building.type);
     if (!place) continue;
+    const door = building.footprint.door;
     hubs.push({
       id: building.id,
       name: building.name,
       place,
-      x: building.footprint.door.x,
-      z: building.footprint.door.z,
+      x: door.x,
+      z: door.z,
       radius: place === 'school' ? 8 : 4,
+      // The school is a campus (step 10.2): at break the bell sends everyone
+      // into the yard, the rest of the day they are at the door.
+      ...(place === 'school'
+        ? {
+            anchor: (clock: ClockState) =>
+              isOutdoorPhase(schoolPhaseAt(clock.hour, clock.weekday, clock.minute))
+                ? { x: SCHOOL_YARD.x, z: SCHOOL_YARD.z }
+                : { x: door.x, z: door.z },
+          }
+        : {}),
     });
   }
   hubs.push(
@@ -209,14 +224,15 @@ export function crowdStates(
 
   for (const { hub, distance, count } of local) {
     if (distance > CROWD_MATERIALISE_METRES + hub.radius) continue;
+    const spot = hub.anchor ? hub.anchor(clock) : hub;
     const seed = hashId(hub.id);
     for (let i = 0; i < count && out.people.length < MAX_CROWD_VISIBLE; i += 1) {
       const angle = hash(seed, i) * Math.PI * 2;
       const spread = hub.radius * Math.sqrt(hash(seed, i + 7919));
       out.people.push({
         locationId: hub.id,
-        x: hub.x + Math.cos(angle) * spread,
-        z: hub.z + Math.sin(angle) * spread,
+        x: spot.x + Math.cos(angle) * spread,
+        z: spot.z + Math.sin(angle) * spread,
         // Facing outward from the place, so the crowd does not all stare one way.
         heading: angle + Math.PI / 2,
         colour: Math.floor(hash(seed, i + 15485863) * 6) % 6,

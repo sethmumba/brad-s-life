@@ -10,6 +10,7 @@ import { createAnimalMesh } from './animal-mesh.ts';
 import { createWeatherMesh } from './weather-mesh.ts';
 import { createNightMesh } from './night-mesh.ts';
 import { createFarmMesh } from './farm-mesh.ts';
+import { createSchoolBusMesh } from './school-bus-mesh.ts';
 import { cropStage } from '../../sim/farm.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
@@ -139,6 +140,16 @@ scene.add(farmFields.group);
 (globalThis as {
   __farm?: { farm: typeof world.farm; mesh: typeof farmMesh; fields: typeof farmFields };
 }).__farm = { farm: world.farm, mesh: farmMesh, fields: farmFields };
+
+// School grounds (step 10.2): the yard, pitch and shelter east of the shell the
+// district already draws, plus the bus on its bell timetable.
+const schoolMesh = createBuildingMesh(world.school.boxes);
+scene.add(schoolMesh.group);
+const schoolBusMesh = createSchoolBusMesh();
+scene.add(schoolBusMesh.group);
+(globalThis as {
+  __school?: { school: typeof world.school; mesh: typeof schoolMesh; bus: typeof schoolBusMesh };
+}).__school = { school: world.school, mesh: schoolMesh, bus: schoolBusMesh };
 
 // The HemisphereLight is created once and held by reference, so the frame loop
 // never searches the scene or allocates to find it.
@@ -447,6 +458,7 @@ worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   crowdMesh.update(event.data.crowd?.people ?? []);
   pedestrianMesh.update(event.data.pedestrians ?? []);
   animalMesh.update(event.data.animals ?? []);
+  if (event.data.school) schoolBusMesh.update(event.data.school.bus);
 });
 
 // ---- NPC hover labels (step 8.2) ----
@@ -642,6 +654,7 @@ renderer.setAnimationLoop((nowMs) => {
   dogMesh.smooth(dt);
   pedestrianMesh.smooth(dt);
   animalMesh.smooth(dt);
+  schoolBusMesh.smooth(dt);
   weatherMesh.update(dt, camera, currState?.weather);
 
   rig.update(dt);

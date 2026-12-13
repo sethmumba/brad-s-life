@@ -288,41 +288,10 @@ function cafeCounter(): SmartObject {
   };
 }
 
-/**
- * A workplace only NPCs use (step 8.6): the clinic and the school have no
- * interiors, so each gets one small "work here" object just inside the door.
- * Sim data only — the building shell comes from the district (world.md §11).
- */
-interface NpcWorkplace {
-  id: string;
-  name: string;
-  type: string;
-  buildingId: string;
-  objectId: string;
-  offers: readonly string[];
-}
 
-const NPC_WORKPLACES: readonly NpcWorkplace[] = [
-  {
-    id: CLINIC_ID,
-    name: 'Brightwater Clinic',
-    type: 'clinic',
-    buildingId: 'clinic_town',
-    objectId: 'desk_clinic',
-    offers: ['work'],
-  },
-  {
-    id: SCHOOL_ID,
-    name: 'Brightwater Primary School',
-    type: 'school',
-    buildingId: 'school_primary',
-    objectId: 'desk_school',
-    offers: ['work', 'study'],
-  },
-];
-
-function npcWorkplaceLocation(
-  spec: NpcWorkplace,
+/** Clinic desk: the town has no clinic location of its own, so this builds one
+ *  beside the district shell. The school's location comes from `school.ts`. */
+function clinicWorkplace(
   door: { x: number; z: number },
   graph: Graph,
 ): { location: Location; object: SmartObject } {
@@ -330,11 +299,11 @@ function npcWorkplaceLocation(
   // One step inside the door, so the worker is not standing in the doorway.
   const position = { x: door.x, z: door.z + 1.5 };
   const object: SmartObject = {
-    id: spec.objectId,
+    id: 'desk_clinic',
     type: 'desk',
-    location: spec.id,
+    location: CLINIC_ID,
     position,
-    offers: spec.offers as SmartObjectOffers,
+    offers: ['work'],
     useTime: 120,
     effects: { stress: 3 },
     capacity: 4,
@@ -342,14 +311,31 @@ function npcWorkplaceLocation(
   return {
     object,
     location: {
-      id: spec.id,
-      name: spec.name,
-      type: spec.type,
+      id: CLINIC_ID,
+      name: 'Brightwater Clinic',
+      type: 'clinic',
       openingHours: weekdayHours([7 * 60, 19 * 60]),
       roles: [],
       entrances: [{ id: 'front_door', x: door.x, z: door.z, nodeId: node ? node.id : '' }],
-      smartObjectIds: [spec.objectId],
+      smartObjectIds: [object.id],
     },
+  };
+}
+
+/** The teacher's desk, one step inside the school door. It lives only in her own
+ *  registry; the school's public objects are in `school.ts` (step 10.2). */
+function schoolDesk(
+  door: { x: number; z: number },
+): SmartObject {
+  return {
+    id: 'desk_school',
+    type: 'desk',
+    location: SCHOOL_ID,
+    position: { x: door.x, z: door.z + 1.5 },
+    offers: ['work', 'study'],
+    useTime: 120,
+    effects: { stress: 3 },
+    capacity: 4,
   };
 }
 
@@ -460,7 +446,7 @@ export function npcStates(npcs: readonly Npc[], out: NpcState[]): NpcState[] {
  * changes Alex's world.
  */
 export function createNpcs(world: WorldData, clock: ClockState): Npc[] {
-  const door = (buildingId: string): { x: number; z: number } => {
+  const buildingDoor = (buildingId: string): { x: number; z: number } => {
     const building = world.district.buildings.find((b) => b.id === buildingId);
     if (!building) throw new Error(`unknown building for an NPC home: ${buildingId}`);
     return building.footprint.door;
@@ -468,21 +454,27 @@ export function createNpcs(world: WorldData, clock: ClockState): Npc[] {
 
   const locations = new LocationRegistry();
   for (const location of world.locations.all()) locations.add(location);
-  locations.add(cafeLocation(world.graph, door(CAFE_ID)));
+  locations.add(cafeLocation(world.graph, buildingDoor(CAFE_ID)));
 
-  // NPC-only workplaces (step 8.6): one work object each, no interior.
-  const workplaceObjects = new Map<string, SmartObject>();
-  for (const spec of NPC_WORKPLACES) {
-    const { location, object } = npcWorkplaceLocation(spec, door(spec.buildingId), world.graph);
-    locations.add(location);
-    workplaceObjects.set(spec.id, object);
-  }
+  // NPC-only workplaces (step 8.6): the clinic has no interior of its own, so
+  // it gets one "work here" desk and a location beside its shell. The school's
+  // location comes in with the world (step 10.2), so only its desk is added,
+  // and only to Nadia's own registry.
+  const clinicDoor = buildingDoor('clinic_town');
+  const { location: clinicLocation, object: clinicDeskObject } = clinicWorkplace(
+    clinicDoor,
+    world.graph,
+  );
+  locations.add(clinicLocation);
+  const workplaceObjects = new Map<string, SmartObject>([[CLINIC_ID, clinicDeskObject]]);
+  // The teacher's desk sits where she starts: at the school's door.
+  const schoolDeskObject = schoolDesk(buildingDoor(SCHOOL_ID));
 
   const homeObjectsById = new Map<string, SmartObject[]>();
   for (const spec of HOMES) {
     const objects = homeObjects(spec);
     homeObjectsById.set(spec.locationId, objects);
-    locations.add(homeLocation(spec, door(spec.buildingId), objects, world.graph));
+    locations.add(homeLocation(spec, buildingDoor(spec.buildingId), objects, world.graph));
   }
 
   return NPC_DEFINITIONS.map((definition) => {
@@ -497,6 +489,7 @@ export function createNpcs(world: WorldData, clock: ClockState): Npc[] {
     }
     if (definition.workLocationId === SHOP_ID) registry.add(shopCounter());
     if (definition.workLocationId === FARM_SHOP_ID) registry.add(marketStall());
+    if (definition.workLocationId === SCHOOL_ID) registry.add(schoolDeskObject);
     const workplace = definition.workLocationId
       ? workplaceObjects.get(definition.workLocationId)
       : undefined;

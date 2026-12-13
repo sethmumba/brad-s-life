@@ -17,6 +17,9 @@ import { createPark } from './park.ts';
 import type { Park } from './park.ts';
 import { createFarm } from './farm.ts';
 import type { Farm } from './farm.ts';
+import { createSchool } from './school.ts';
+import type { Location } from './location.ts';
+import type { HouseBox } from './home.ts';
 import { createTownLocations } from './locations.ts';
 import type { LocationRegistry } from './location.ts';
 import { createDistrict } from './district.ts';
@@ -36,6 +39,8 @@ export interface WorldData {
   park: Park;
   /** The farms north of town, their fields and their farm shop (step 10.1). */
   farm: Farm;
+  /** The school grounds behind the district shell, and its smart objects (10.2). */
+  school: { location: Location; boxes: HouseBox[] };
   /** Houses, shops, school and clinic that round out the town (step 4.7). */
   district: District;
   /** Every smart object in the world, one flat registry for the brain. */
@@ -58,6 +63,7 @@ export function createWorld(): WorldData {
   const shop = createShop();
   const park = createPark();
   const farm = createFarm();
+  const school = createSchool(map.graph);
   const district = createDistrict();
   return {
     map,
@@ -68,6 +74,7 @@ export function createWorld(): WorldData {
     shop,
     park,
     farm,
+    school: { location: school.location, boxes: school.boxes },
     district,
     registry: mergeObjects(
       home.registry,
@@ -75,7 +82,8 @@ export function createWorld(): WorldData {
       shop.registry,
       park.registry,
       farm.registry,
+      school.registry,
     ),
-    locations: createTownLocations(map.graph),
+    locations: createTownLocations(map.graph, school.location),
   };
 }

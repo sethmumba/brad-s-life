@@ -3290,5 +3290,60 @@ into their paddock disc rather than following fence lines. Feeding is a timed
 pose at the trough, not a shown action. The farm shop sells through the same
 `buy` action as the supermarket (no separate egg/veg stock). No farm work job for
 Alex yet — the farmer grows and sells, he does not help.
+## Step 10.2 — school
 
-**Next:** Step 10.2 — school.
+**What changed**
+
+- `sim/school.ts` (new): the school day as data. `SCHOOL_BELL` (arrive 08:15,
+  lessons 08:30, break 10:30 for 30 min, lunch 12:00 for 45 min, afternoon
+  13:00, home 15:00, buses gone 15:15), `schoolPhaseAt(hour, weekday, minute)`
+  returning `closed|arriving|lessons|break|lunch|afternoon|home`,
+  `isOutdoorPhase()` (break and lunch only), and `createSchoolGrounds()` — a
+  paved yard, a green pitch with centre line and two goals, a bench, a bin and a
+  bus shelter, all `HouseBox` data drawn by the renderer.
+- `createSchool(graph)` registers the `school_primary` location (weekday 08:00
+  16:00) with `bench_school` (relax/social/rest) and `bus_stop_school`
+  (wait/travel). The building shell itself already exists in `sim/district.ts`.
+- `SchoolBus` in `sim/school.ts`: a deterministic timetable mover, not a lane
+  drive. `away -> inbound -> dwelling (5 game min) -> outbound -> away` between
+  a garage east of town and the stop at (66, -42), 7 m/s. Weekends never run.
+- `sim/crowd.ts`: `CrowdHub` gained an optional `anchor(clock)`. The school hub
+  anchors to the yard during break and lunch and to the door otherwise, so the
+  crowd physically moves out with the bell instead of just changing count.
+- `sim/npcs.ts`: `NPC_WORKPLACES` slimmed to the clinic (which has no location
+  of its own); the school desk now lives only in Nadia's registry and the school
+  location comes from `school.ts`, fixing the duplicate `school_primary` id.
+- `sim/state.ts`: `SimState.school = { phase, bus }`.
+- `client/src/worker.ts`: ticks the bus with game seconds and posts the phase.
+- `client/src/school-bus-mesh.ts` (new): one yellow bus group (body, two window
+  bands, four instanced wheels), smoothed toward the sim position each frame.
+- `client/src/main.ts`: draws `world.school.boxes`, adds the bus, feeds it from
+  each new state.
+- `tests/school.test.ts` (new, 12 tests): bell order, weekends closed, outdoor
+  phases only, yard packs at break and empties after home time, bodies move to
+  the yard at break, bus calls both runs and never at the weekend, reset.
+- `scripts/check-school.mjs` (new): drives the weekday at 20x and samples the
+  live phase, bus and crowd; screenshots the campus at break.
+
+**Verify:**
+
+- `npm test` → 67 files, 626 tests passed (+12).
+- `npx tsc --noEmit`, `npm run lint`, `npm run build` → clean (pre-existing
+  Three chunk-size note only).
+- `APP_URL=http://localhost:5201 node scripts/check-school.mjs` → PASS: every
+  phase seen in order (closed>arriving>lessons>break>lunch>afternoon>home), the
+  bus visible on both the morning and the home-time run, 61 draw calls.
+- HUD during the run showed 20 people at Brightwater Primary School in the
+  afternoon and 0 once it closed.
+- Screenshot (`shots/school-102.jpg`, not committed): the paved yard, pitch,
+  goals, bench and bus shelter beside the existing school shell.
+
+**Known issues:** students and teachers are the existing Tier-3 `schoolchild`
+pedestrians and the crowd hub, not new Tier-2 NPCs — nobody has a timetable of
+their own, and the teacher does not walk the class through the day. The yard is
+a paved slab with a flat pitch; no climbing frame, markings or planted edges.
+The bus only ever drives the one straight run east; it does not join the lane
+graph or pick up the children from their homes. Break and lunch are the only
+times the children appear outdoors, so the yard is empty between bells.
+
+**Next:** Step 10.3 — airport.

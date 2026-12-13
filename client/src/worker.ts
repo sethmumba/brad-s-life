@@ -50,6 +50,7 @@ import { Animals } from '../../sim/animals.ts';
 import type { AnimalState } from '../../sim/animals.ts';
 import { weatherAt } from '../../sim/weather.ts';
 import type { WeatherKind, WeatherState } from '../../sim/weather.ts';
+import { SchoolBus, schoolPhaseAt } from '../../sim/school.ts';
 
 const world0 = createWorld();
 const LIFESIM_START_MINUTES = 7 * 60;
@@ -69,6 +70,9 @@ const pedestrianScratch: PedestrianState[] = [];
 // west row, deer in the east field. Seeded and rule-based like the pedestrians.
 const animals = new Animals(0xa419);
 const animalScratch: AnimalState[] = [];
+// The school bus (step 10.2): a fixed timetable, not a lane-graph drive. It
+// calls before lessons and after the last bell.
+const schoolBus = new SchoolBus();
 // Weather (step 9.5): a pure function of the clock and season, so a saved day
 // replays the same sky. A step check may pin it to prove the crowd thins.
 let weatherOverride: WeatherState | null = null;
@@ -281,6 +285,7 @@ function newGame(seed: number): void {
   dog.restore(DOG_BOWL);
   pedestrians.clear();
   animals.clear();
+  schoolBus.reset();
   body = { x: START_BODY.x, z: START_BODY.z, heading: Math.PI, moving: false };
   planState = null;
   brainExchange = null;
@@ -712,6 +717,10 @@ function post(): void {
       pedestrians.snapshot(pedestrianScratch),
       animals.snapshot(animalScratch),
       sky,
+      {
+        phase: schoolPhaseAt(clock.state.hour, clock.state.weekday, clock.state.minute),
+        bus: schoolBus.state,
+      },
     ),
   );
 }
@@ -759,6 +768,14 @@ function step(): void {
         clock.state,
         agent.position,
         traffic.snapshots(),
+      );
+      // The school bus runs its bell timetable (step 10.2). Game seconds, so it
+      // reads the same at every clock speed.
+      schoolBus.tick(
+        GAME_SECONDS_PER_TICK * clock.speed,
+        clock.state.hour,
+        clock.state.weekday,
+        clock.state.minute,
       );
     }
     const walking = agent.current?.bodySnapshot;
