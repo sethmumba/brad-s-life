@@ -3,10 +3,11 @@
 // module-level scratch vectors, so the frame loop allocates nothing.
 import * as THREE from 'three';
 
-export type CameraMode = 'follow' | 'fly' | 'top';
+export type CameraMode = 'follow' | 'fly' | 'overview';
 
 export interface CameraRig {
   readonly mode: CameraMode;
+  setMode(next: CameraMode): void;
   update(dtSeconds: number): void;
   dispose(): void;
 }
@@ -32,13 +33,35 @@ const FLY_BOOST = 3.5;
 const FLY_LOOK_SENS = 0.0045;
 const FLY_MAX_PITCH = Math.PI / 2 - 0.02;
 
-// Top-down
-const TOP_MIN_HEIGHT = 8;
-const TOP_MAX_HEIGHT = 70;
-const TOP_DAMP = 10;
-const TOP_PAN_SENS = 0.0016;
+// Overview (map) camera: an orbit around a point on the ground, so the altitude
+// is dist * sin(pitch) and the camera can never dip under the ground.
+const OVERVIEW_MIN_DIST = 5;
+const OVERVIEW_MAX_DIST = 260;
+const OVERVIEW_HOME_DIST = 175;
+const OVERVIEW_HOME_PITCH = 0.95; // steep enough to read the whole town
+const OVERVIEW_MIN_PITCH = 0.3;
+const OVERVIEW_MAX_PITCH = 1.45; // short of straight down, so it cannot flip
+const OVERVIEW_DAMP = 12;
+const OVERVIEW_ORBIT_SENS = 0.005;
+const OVERVIEW_ROTATE_SPEED = 1.6; // rad/s on Q/E
+const OVERVIEW_PAN_SPEED = 1.4; // metres/s per metre of altitude
+const OVERVIEW_GLIDE_SECONDS = 0.6;
+const MODE_BLEND_SECONDS = 0.8;
+// Centre of the built world (the town, farms and airport together), in sim
+// metres. Home puts the map's middle under the camera, not the origin.
+const HOME_X = 17;
+const HOME_Z = 4;
 
 const MOVE_KEYS = new Set(['w', 'a', 's', 'd', 'q', 'e']);
+// Arrow keys are the same four panning keys as WASD.
+const ARROW_KEYS: Record<string, string> = {
+  arrowup: 'w',
+  arrowdown: 's',
+  arrowleft: 'a',
+  arrowright: 'd',
+};
+
+const smoothstep = (t: number): number => t * t * (3 - 2 * t);
 
 export function createCameraRig(
   camera: THREE.PerspectiveCamera,
@@ -47,7 +70,8 @@ export function createCameraRig(
 ): CameraRig {
   let mode: CameraMode = 'follow';
 
-  // Follow: damped yaw/pitch/distance, current and target values.
+  // Follow: damped yaw/pitch/distance, current and target values. They survive a
+  // trip through another mode, so returning to follow restores the old orbit.
   let yaw = 0;
   let pitch = FOLLOW_START_PITCH;
   let dist = FOLLOW_START_DIST;
@@ -60,63 +84,145 @@ export function createCameraRig(
   let flyPitch = 0;
   const flyPos = new THREE.Vector3();
 
-  // Top-down: centre on the ground plus height, damped.
-  let cx = 0;
-  let cz = 0;
-  let height = TOP_MIN_HEIGHT + 2;
+  // Overview: ground focus, orbit distance, yaw and elevation. Kept while the
+  // rig is in another mode, so going back to the map resumes where it was left.
+  let cx = HOME_X;
+  let cz = HOME_Z;
+  let ovDist = OVERVIEW_HOME_DIST;
+  let ovYaw = 0;
+  let ovPitch = OVERVIEW_HOME_PITCH;
   let cxTarget = cx;
   let czTarget = cz;
-  let heightTarget = height;
+  let ovDistTarget = ovDist;
+  let ovYawTarget = ovYaw;
+  let ovPitchTarget = ovPitch;
+  let glideT = 1;
+  const glideFrom = { cx: 0, cz: 0, dist: 0 };
 
-  // Scratch vectors reused every frame.
+  // Mode-switch blend: the pose the camera left behind and how far through the
+  // blend it is. Every switch eases instead of snapping.
+  let blendT = 1;
+  const blendPos = new THREE.Vector3();
+  const blendQuat = new THREE.Quaternion();
+
+  // Scratch, reused every frame.
   const eye = new THREE.Vector3();
   const offset = new THREE.Vector3();
   const forward = new THREE.Vector3();
   const left = new THREE.Vector3();
   const lookAt = new THREE.Vector3();
   const dir = new THREE.Vector3();
+  const focus = new THREE.Vector3();
+  const posePos = new THREE.Vector3();
+  const poseQuat = new THREE.Quaternion();
+  const qScratch = new THREE.Quaternion();
+  const mScratch = new THREE.Matrix4();
+  const groundHit = new THREE.Vector3();
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   const keys = new Set<string>();
 
   camera.up.set(0, 1, 0);
 
   let dragging = false;
+  let orbiting = false;
   let lastX = 0;
   let lastY = 0;
 
+  /** Build a look-at pose for `pos` aiming at `focusPoint`, into the scratch pair. */
+  function poseAt(pos: THREE.Vector3, focusPoint: THREE.Vector3): void {
+    posePos.copy(pos);
+    mScratch.lookAt(pos, focusPoint, camera.up);
+    poseQuat.setFromRotationMatrix(mScratch);
+  }
+
+  /** Ease the live camera from the pose it left behind into `poseAt`'s result. */
+  function applyPose(dt: number): void {
+    if (blendT >= 1) {
+      camera.position.copy(posePos);
+      camera.quaternion.copy(poseQuat);
+      return;
+    }
+    blendT = Math.min(1, blendT + dt / MODE_BLEND_SECONDS);
+    const e = smoothstep(blendT);
+    camera.position.lerpVectors(blendPos, posePos, e);
+    qScratch.copy(blendQuat).slerp(poseQuat, e);
+    camera.quaternion.copy(qScratch);
+  }
+
+  /** Ground point under a screen position; returns false when the ray misses. */
+  function groundUnder(clientX: number, clientY: number): boolean {
+    ndc.x = (clientX / window.innerWidth) * 2 - 1;
+    ndc.y = -(clientY / window.innerHeight) * 2 + 1;
+    raycaster.setFromCamera(ndc, camera);
+    return raycaster.ray.intersectPlane(groundPlane, groundHit) !== null;
+  }
+
+  /** Start a 0.6 s glide of the overview camera to a new focus and distance. */
+  function glideTo(x: number, z: number, distance: number): void {
+    cxTarget = x;
+    czTarget = z;
+    ovDistTarget = clamp(distance, OVERVIEW_MIN_DIST, OVERVIEW_MAX_DIST);
+    glideFrom.cx = cx;
+    glideFrom.cz = cz;
+    glideFrom.dist = ovDist;
+    glideT = 0;
+  }
+
+  function resetOverview(): void {
+    ovYawTarget = 0;
+    ovPitchTarget = OVERVIEW_HOME_PITCH;
+    glideTo(HOME_X, HOME_Z, OVERVIEW_HOME_DIST);
+  }
+
   function setMode(next: CameraMode): void {
     if (next === mode) return;
+    // Leave from wherever the camera actually is, so the blend has no jump.
+    blendPos.copy(camera.position);
+    blendQuat.copy(camera.quaternion);
+    blendT = 0;
+
     if (next === 'fly') {
       camera.getWorldDirection(dir);
       flyPos.copy(camera.position);
       flyYaw = Math.atan2(dir.x, dir.z);
       flyPitch = Math.asin(clamp(dir.y, -1, 1));
-      camera.up.set(0, 1, 0);
-    } else if (next === 'top') {
-      // Centre the map on the character, not on whatever the old camera aimed
-      // at: entering the map must show the character, not empty ground.
-      cx = cxTarget = target.position.x;
-      cz = czTarget = target.position.z;
-      height = heightTarget = clamp(camera.position.y, TOP_MIN_HEIGHT, TOP_MAX_HEIGHT);
-      camera.up.set(0, 0, -1);
-    } else {
-      camera.up.set(0, 1, 0);
+    } else if (next === 'overview') {
+      // Keep the remembered map pose; only the first visit needs a home shot.
+      if (glideT > 1) {
+        cx = cxTarget;
+        cz = czTarget;
+        ovDist = ovDistTarget;
+      }
     }
+    camera.up.set(0, 1, 0);
     mode = next;
+  }
+
+  function keyOf(event: KeyboardEvent): string {
+    const key = event.key.toLowerCase();
+    return ARROW_KEYS[key] ?? key;
   }
 
   function onKeyDown(event: KeyboardEvent): void {
     const key = event.key.toLowerCase();
-    if (key === 'f') setMode(mode === 'fly' ? 'follow' : 'fly');
-    else if (key === 'm') setMode(mode === 'top' ? 'follow' : 'top');
-    else if (key === 'shift' || MOVE_KEYS.has(key)) keys.add(key);
+    if (key === 'f') {
+      if (mode === 'overview') glideTo(target.position.x, target.position.z, ovDistTarget);
+      else setMode(mode === 'fly' ? 'follow' : 'fly');
+    } else if (key === 'm') setMode(mode === 'overview' ? 'follow' : 'overview');
+    else if (key === 'home' && mode === 'overview') resetOverview();
+    else if (MOVE_KEYS.has(keyOf(event)) || key === 'shift') keys.add(keyOf(event));
   }
 
   function onKeyUp(event: KeyboardEvent): void {
-    keys.delete(event.key.toLowerCase());
+    keys.delete(keyOf(event));
   }
 
   function onPointerDown(event: PointerEvent): void {
     dragging = true;
+    // Right button or Alt+left orbits in the overview camera.
+    orbiting = event.button === 2 || event.altKey;
     lastX = event.clientX;
     lastY = event.clientY;
   }
@@ -138,26 +244,112 @@ export function createCameraRig(
     } else if (mode === 'fly') {
       flyYaw -= dx * FLY_LOOK_SENS;
       flyPitch = clamp(flyPitch - dy * FLY_LOOK_SENS, -FLY_MAX_PITCH, FLY_MAX_PITCH);
+    } else if (orbiting) {
+      ovYawTarget -= dx * OVERVIEW_ORBIT_SENS;
+      ovPitchTarget = clamp(
+        ovPitchTarget - dy * OVERVIEW_ORBIT_SENS,
+        OVERVIEW_MIN_PITCH,
+        OVERVIEW_MAX_PITCH,
+      );
     } else {
-      // Pan in map space: grab the ground and drag it.
-      const scale = height * TOP_PAN_SENS;
-      cxTarget -= dx * scale;
-      czTarget -= dy * scale;
+      // Pan: the ground follows the cursor, in the camera's own ground basis.
+      // Ground metres per pixel scales with the orbit distance, so the drag
+      // feels the same at every zoom.
+      const perPixel = (2 * ovDistTarget * Math.tan((camera.fov * Math.PI) / 360)) /
+        Math.max(1, window.innerHeight);
+      const rx = Math.cos(ovYaw);
+      const rz = -Math.sin(ovYaw);
+      const fx = -Math.sin(ovYaw);
+      const fz = -Math.cos(ovYaw);
+      cxTarget -= (dx * rx + dy * fx) * perPixel;
+      czTarget -= (dx * rz + dy * fz) * perPixel;
     }
   }
 
   function onPointerUp(): void {
     dragging = false;
+    orbiting = false;
+  }
+
+  function onDoubleClick(event: MouseEvent): void {
+    if (mode !== 'overview' || !groundUnder(event.clientX, event.clientY)) return;
+    // Zoom in on the spot; a double-click near Alex centres on him instead.
+    const nearAlex =
+      Math.hypot(groundHit.x - target.position.x, groundHit.z - target.position.z) < 4;
+    glideTo(
+      nearAlex ? target.position.x : groundHit.x,
+      nearAlex ? target.position.z : groundHit.z,
+      Math.min(ovDistTarget, 34),
+    );
   }
 
   function onWheel(event: WheelEvent): void {
     event.preventDefault();
-    const factor = Math.exp(event.deltaY * 0.001);
+    const factor = Math.exp(event.deltaY * 0.0012);
     if (mode === 'follow') {
       distTarget = clamp(distTarget * factor, FOLLOW_MIN_DIST, FOLLOW_MAX_DIST);
-    } else if (mode === 'top') {
-      heightTarget = clamp(heightTarget * factor, TOP_MIN_HEIGHT, TOP_MAX_HEIGHT);
+    } else if (mode === 'overview') {
+      const before = ovDistTarget;
+      ovDistTarget = clamp(ovDistTarget * factor, OVERVIEW_MIN_DIST, OVERVIEW_MAX_DIST);
+      // Zoom toward the cursor: keep the ground point under the pointer under
+      // the pointer by sliding the focus by (1 - k) of the way toward it, which
+      // is exact for a scaled view and close enough at every pitch.
+      if (before !== ovDistTarget && groundUnder(event.clientX, event.clientY)) {
+        const k = ovDistTarget / before;
+        cxTarget += (groundHit.x - cxTarget) * (1 - k);
+        czTarget += (groundHit.z - czTarget) * (1 - k);
+      }
     }
+  }
+
+  function updateOverview(dt: number): void {
+    const k = 1 - Math.exp(-OVERVIEW_DAMP * dt);
+    if (glideT < 1) {
+      glideT = Math.min(1, glideT + dt / OVERVIEW_GLIDE_SECONDS);
+      const e = smoothstep(glideT);
+      cx = glideFrom.cx + (cxTarget - glideFrom.cx) * e;
+      cz = glideFrom.cz + (czTarget - glideFrom.cz) * e;
+      ovDist = glideFrom.dist + (ovDistTarget - glideFrom.dist) * e;
+    } else {
+      // Keys pan at a speed that scales with altitude, so it feels the same
+      // zoomed out over the town as it does at street level.
+      const altitude = ovDist * Math.sin(ovPitch);
+      const pan = OVERVIEW_PAN_SPEED * altitude * dt;
+      const fx = -Math.sin(ovYaw);
+      const fz = -Math.cos(ovYaw);
+      const rx = Math.cos(ovYaw);
+      const rz = -Math.sin(ovYaw);
+      if (keys.has('w')) {
+        cxTarget += fx * pan;
+        czTarget += fz * pan;
+      }
+      if (keys.has('s')) {
+        cxTarget -= fx * pan;
+        czTarget -= fz * pan;
+      }
+      if (keys.has('d')) {
+        cxTarget += rx * pan;
+        czTarget += rz * pan;
+      }
+      if (keys.has('a')) {
+        cxTarget -= rx * pan;
+        czTarget -= rz * pan;
+      }
+      cx += (cxTarget - cx) * k;
+      cz += (czTarget - cz) * k;
+      ovDist += (ovDistTarget - ovDist) * k;
+    }
+    if (keys.has('q')) ovYawTarget += OVERVIEW_ROTATE_SPEED * dt;
+    if (keys.has('e')) ovYawTarget -= OVERVIEW_ROTATE_SPEED * dt;
+    ovYaw += (ovYawTarget - ovYaw) * k;
+    ovPitch += (ovPitchTarget - ovPitch) * k;
+
+    const cosPitch = Math.cos(ovPitch);
+    offset.set(Math.sin(ovYaw) * cosPitch, Math.sin(ovPitch), Math.cos(ovYaw) * cosPitch);
+    focus.set(cx, 0, cz);
+    lookAt.copy(focus).addScaledVector(offset, ovDist);
+    poseAt(lookAt, focus);
+    applyPose(dt);
   }
 
   function update(dt: number): void {
@@ -174,8 +366,9 @@ export function createCameraRig(
         Math.sin(pitch),
         Math.cos(yaw) * Math.cos(pitch),
       );
-      camera.position.copy(eye).addScaledVector(offset, dist);
-      camera.lookAt(eye);
+      lookAt.copy(eye).addScaledVector(offset, dist);
+      poseAt(lookAt, eye);
+      applyPose(dt);
     } else if (mode === 'fly') {
       const speed = FLY_SPEED * dt * (keys.has('shift') ? FLY_BOOST : 1);
       forward.set(
@@ -193,36 +386,38 @@ export function createCameraRig(
       if (keys.has('q')) flyPos.y -= speed;
       if (flyPos.y < 0.4) flyPos.y = 0.4;
 
-      camera.position.copy(flyPos);
       lookAt.copy(flyPos).add(forward);
-      camera.lookAt(lookAt);
+      poseAt(flyPos, lookAt);
+      applyPose(dt);
     } else {
-      const k = 1 - Math.exp(-TOP_DAMP * dt);
-      cx += (cxTarget - cx) * k;
-      cz += (czTarget - cz) * k;
-      height += (heightTarget - height) * k;
-
-      camera.position.set(cx, height, cz);
-      lookAt.set(cx, 0, cz);
-      camera.lookAt(lookAt);
+      updateOverview(dt);
     }
   }
 
   domElement.style.touchAction = 'none';
   domElement.addEventListener('pointerdown', onPointerDown);
+  domElement.addEventListener('dblclick', onDoubleClick);
+  domElement.addEventListener('contextmenu', preventDefault);
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   domElement.addEventListener('wheel', onWheel, { passive: false });
 
+  function preventDefault(event: Event): void {
+    event.preventDefault();
+  }
+
   return {
     get mode() {
       return mode;
     },
+    setMode,
     update,
     dispose() {
       domElement.removeEventListener('pointerdown', onPointerDown);
+      domElement.removeEventListener('dblclick', onDoubleClick);
+      domElement.removeEventListener('contextmenu', preventDefault);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('keydown', onKeyDown);

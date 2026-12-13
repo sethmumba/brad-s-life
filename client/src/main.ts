@@ -20,7 +20,7 @@ import { createBuildingMesh } from './house.ts';
 import { createLaneView } from './lanes.ts';
 import { createTrafficLights, createZebraStripes } from './traffic-lights.ts';
 import { CROSSING_WIDTH } from '../../sim/map.ts';
-import { createHudRoot } from './hud-root.ts';
+import { createHudRoot, hudButton } from './hud-root.ts';
 import { createHud } from './hud.ts';
 import { createLifeLog } from './life-log.ts';
 import { createDialogueBubble } from './dialogue-bubble.ts';
@@ -50,7 +50,9 @@ scene.background = new THREE.Color(skyColor);
 // Fog matches the sky so the ground plane has no visible far edge.
 scene.fog = new THREE.Fog(skyColor, 40, 140);
 
-const groundGeometry = new THREE.PlaneGeometry(400, 400);
+// Wider than the built world (x -84..117, z -62..70) by a big margin, so the
+// overview camera at full-map zoom never shows the plane's edge or a void.
+const groundGeometry = new THREE.PlaneGeometry(1200, 1200);
 const groundMaterial = new THREE.MeshLambertMaterial({ color: 0x5f8a4a });
 const ground = new THREE.Mesh(groundGeometry, groundMaterial);
 ground.rotation.x = -Math.PI / 2;
@@ -174,7 +176,9 @@ const camera = new THREE.PerspectiveCamera(
   60,
   window.innerWidth / window.innerHeight,
   0.1,
-  200,
+  // Far enough for the overview camera at full-map zoom (260 m back) to see the
+  // far edge of the ground plane without clipping it away.
+  1200,
 );
 
 const character = createCharacter();
@@ -368,6 +372,23 @@ const WEATHER_MOOD: Record<
   snow: { sky: 0xc6ced6, tint: 0.7, near: 20, far: 75, sun: 0.55 },
 };
 
+// Fog planes set by the last applyDayNight; applyViewFog stretches them with
+// the camera altitude and puts them back when the camera comes down.
+let fogBaseNear = 40;
+let fogBaseFar = 140;
+
+function applyViewFog(): void {
+  if (!(scene.fog instanceof THREE.Fog)) return;
+  // Fog opens out with altitude: at street level it is exactly the weather's
+  // fog, and in the overview camera it starts beyond the ground under the
+  // camera and ends past the map's far edge, so the town reads instead of
+  // greying over. Weather still sets the starting point, so a foggy day stays
+  // hazy from above.
+  const altitude = camera.position.y;
+  scene.fog.near = fogBaseNear + altitude * 0.75;
+  scene.fog.far = fogBaseFar + altitude * 2;
+}
+
 function applyDayNight(secondsOfDay: number, weather?: WeatherState): void {
   const fraction = secondsOfDay / DAY_SECONDS;
   const sky = colourForFraction(fraction);
@@ -378,8 +399,12 @@ function applyDayNight(secondsOfDay: number, weather?: WeatherState): void {
   (scene.background as THREE.Color).setHex(tinted);
   scene.fog?.color.setHex(tinted);
   if (scene.fog instanceof THREE.Fog) {
+    // Weather sets the base fog. The overview camera raises the far plane with
+    // its altitude (see applyViewFog), so the whole map is visible from above.
     scene.fog.near = mood.near;
     scene.fog.far = mood.far;
+    fogBaseNear = mood.near;
+    fogBaseFar = mood.far;
   }
 
   // Sun elevation: 0 at 6am/6pm, +1 at noon, -1 at midnight.
@@ -433,6 +458,14 @@ const dialogueBubble = createDialogueBubble(hudRoot['bottom-right']);
 const stats = createStatsOverlay(renderer, hudRoot['top-left']);
 const brainInspector = createBrainInspector(stats.debug);
 createHint(hudRoot['bottom-left']);
+
+// Camera-mode button: one toggle, map overview on / back to Alex off.
+const cameraButton = hudButton('Map');
+cameraButton.title = 'Overview camera (M)';
+cameraButton.addEventListener('click', () =>
+  rig.setMode(rig.mode === 'overview' ? 'follow' : 'overview'),
+);
+hudRoot['top-right'].appendChild(cameraButton);
 
 // Cost log (step 6.3) lives inside the debug panel; it reads /api/cost-log once
 // the app password is entered via the top-right lock button.
@@ -672,6 +705,7 @@ renderer.setAnimationLoop((nowMs) => {
   weatherMesh.update(dt, camera, currState?.weather);
 
   rig.update(dt);
+  applyViewFog();
   // Fade the action label when the camera is far (one cheap distance check).
   character.setLabelDistance(camera.position.distanceTo(character.group.position));
   stats.setMode(rig.mode);

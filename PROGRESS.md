@@ -3433,3 +3433,17 @@ the gate and a ticket charge; Alex leaves town without arriving anywhere else,
 and there is no return flight.
 
 **Next:** Step 10.4 — town services.
+
+## Camera (not a step) — overview mode
+
+- Replaced the top-down view with an overview camera (M, or the Map button):
+  orbit around a ground point, scroll zooms toward the cursor with damping,
+  left-drag pans, right/Alt-drag orbits and tilts (clamped 0.3–1.45 rad), Q/E
+  rotate, WASD/arrows pan at a speed scaled by altitude, Home resets to the
+  full map, F glides to Alex without leaving the map, double-click glides in.
+  Mode changes ease over 0.8 s; the follow orbit and the map pose are both
+  remembered. Fog, camera far plane and the ground plane now scale so the whole
+  map is readable from above. All in `client/src/camera.ts` + `main.ts`.
+- Verified headless: 105 calls / 37 fps at full map, 48 calls / 32 fps at
+  street level, zoom-to-cursor drift 0.00 m, round trip back to follow behind
+  Alex.
