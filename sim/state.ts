@@ -105,6 +105,15 @@ export interface DialogueState {
   lines: readonly { who: 'alex' | 'them'; text: string }[];
 }
 
+/** One random life event (step 10.6), for the life log. */
+export interface EventState {
+  /** Monotonic per session, so a feed only appends a line once. */
+  seq: number;
+  /** HH:MM it happened. */
+  at: string;
+  text: string;
+}
+
 /** One Tier-2 person's body, for the renderer (step 8.2). */
 export interface NpcState {
   id: string;
@@ -156,6 +165,8 @@ export interface SimState {
   encounters?: readonly EncounterState[];
   /** The latest conversation, shown as a bubble (Step 8.5). */
   dialogue?: DialogueState;
+  /** The latest random life event (10.6), for the life log. */
+  event?: EventState;
   /** Biscuit the dog and what he is up to (Step 8.7). */
   dog?: DogState;
   /** Crowd numbers per local place, and the bodies drawn near Alex (9.1). */
@@ -199,6 +210,7 @@ export function computeState(
   weather?: WeatherState,
   school?: { phase: SchoolPhase; bus: SchoolBusState },
   planes?: readonly AirportPlaneState[],
+  event?: EventState,
 ): SimState {
   const s = clock.state;
   return {
@@ -238,5 +250,6 @@ export function computeState(
     ...(weather ? { weather } : {}),
     ...(school ? { school } : {}),
     ...(planes ? { planes } : {}),
+    ...(event ? { event } : {}),
   };
 }

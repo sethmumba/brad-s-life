@@ -59,6 +59,8 @@ export interface AgentWorld {
   traffic?: TrafficFeed;
   /** Today's plan when the mind has one (step 6.6); else the default routine. */
   schedule?: Schedule;
+  /** The car is out of action today (step 10.6), so every trip is on foot. */
+  carBroken?: boolean;
   /** Where this agent goes when nothing is urgent (defaults to Alex's house). */
   homeLocationId?: string;
   /** Called when a chosen action cannot be started at all (step 6.7 trigger). */
@@ -342,6 +344,7 @@ export class CharacterAgent {
    * the detour.
    */
   private commuteLocation(request: ActionRequest, world: AgentWorld): string | null {
+    if (world.carBroken) return null; // a breakdown means walking today (10.6)
     if (!world.car?.parked || !world.locations || !world.parking) return null;
     if (request.kind !== 'work' && request.kind !== 'buy') return null;
     if (!request.targetId) return null;
@@ -425,7 +428,8 @@ export class CharacterAgent {
       const parking = world.parking;
       const locations = world.locations;
       const traffic = world.traffic;
-      if (car && parking && locations && traffic) {
+      // A broken car still gets the character there, on foot (step 10.6).
+      if (car && parking && locations && traffic && !world.carBroken) {
         try {
           return new DriveAction(request.targetId, { x: this.bodyX, z: this.bodyZ }, {
             graph: world.graph,

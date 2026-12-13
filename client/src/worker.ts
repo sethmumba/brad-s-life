@@ -19,7 +19,7 @@ import { ProxyLLMClient } from '../../mind/proxy-client.ts';
 import { DayPlanner } from '../../mind/planner.ts';
 import type { PlanOutcome } from '../../mind/planner.ts';
 import { TriggerMind } from '../../mind/decision.ts';
-import { NeedTriggerDetector, planBlockedTrigger } from '../../mind/triggers.ts';
+import { NeedTriggerDetector, eventTrigger, planBlockedTrigger } from '../../mind/triggers.ts';
 import type { Trigger } from '../../mind/triggers.ts';
 import { NightlyReflector, beliefMemories } from '../../mind/reflection.ts';
 import type { ReflectionState } from '../../sim/state.ts';
@@ -39,7 +39,7 @@ import type { EncounterPerson } from '../../sim/encounters.ts';
 import { cannedDialogue, runDialogue } from '../../mind/dialogue.ts';
 import type { DialogueOutcome, DialoguePerson } from '../../mind/dialogue.ts';
 import { RelationshipClient } from './relationship-sync.ts';
-import type { DialogueState, EncounterState, NpcState } from '../../sim/state.ts';
+import type { DialogueState, EncounterState, EventState, NpcState } from '../../sim/state.ts';
 import { Dog, dogBowlPosition } from '../../sim/dog.ts';
 import type { DogContext } from '../../sim/dog.ts';
 import { createCrowdHubs, crowdStates } from '../../sim/crowd.ts';
@@ -52,6 +52,8 @@ import { weatherAt } from '../../sim/weather.ts';
 import type { WeatherKind, WeatherState } from '../../sim/weather.ts';
 import { SchoolBus, schoolPhaseAt } from '../../sim/school.ts';
 import { airportPlanesAt } from '../../sim/airport.ts';
+import { applyEvent, carBrokenAt, eventAt } from '../../sim/events.ts';
+import { securityFrom } from '../../sim/money.ts';
 
 const world0 = createWorld();
 const LIFESIM_START_MINUTES = 7 * 60;
@@ -156,6 +158,11 @@ let lastDialogue: DialogueState | null = null;
 let dialogueSeq = 0;
 let talking = false;
 const dialogueRng = createRng(0xd1a106);
+/** The last random life event (step 10.6), shown once in the life log. */
+let lastEvent: EventState | null = null;
+let eventSeq = 0;
+/** Day-of-year the seeded event already fired on, so it fires once a day. */
+let eventFiredDay = -1;
 /** How long a conversation stays on screen, in real milliseconds. */
 const DIALOGUE_VISIBLE_MS = 12000;
 let lastTime = performance.now();
@@ -295,6 +302,9 @@ function newGame(seed: number): void {
   dayMemoriesDay = -1;
   recalledHour = -1;
   lastSaveHour = -1;
+  lastEvent = null;
+  eventFiredDay = -1;
+  world.carBroken = false;
   planner.reset();
   reflector.reset();
   // A new life meets everyone at their starter score (step 8.3).
@@ -349,6 +359,10 @@ function applySave(save: SimSave): boolean {
   dayMemoriesDay = -1;
   recalledHour = -1;
   lastSaveHour = -1;
+  // A resumed day may still hold its surprise (step 10.6): a day already past
+  // its event hour fires at once, so a reload does not skip the surprise.
+  eventFiredDay = -1;
+  world.carBroken = carBrokenAt(clock.state, lifeSeed);
   return true;
 }
 
@@ -676,6 +690,34 @@ async function speakWith(npcId: string, name: string): Promise<void> {
   }, DIALOGUE_VISIBLE_MS);
 }
 
+/**
+ * Random life events (step 10.6): once a day the seeded calendar may bring a
+ * breakdown, a bill, a sick day, a visitor or a power cut. The event changes the
+ * needs and the wallet at once, lands in the life log, and wakes the mind so the
+ * character decides what to do about it. Without the password the utility AI
+ * simply keeps driving, which is the intended fallback.
+ */
+function checkEvent(): void {
+  const day = clock.state.dayOfYear;
+  if (eventFiredDay === day) return;
+  const event = eventAt(clock.state, lifeSeed);
+  if (!event) return;
+  eventFiredDay = day;
+  const text = applyEvent(event, agent.needs, agent.ledger);
+  agent.needs.money = securityFrom(agent.ledger);
+  eventSeq += 1;
+  lastEvent = { seq: eventSeq, at: clock.formatTime(), text };
+  memorySync.add({
+    at: clock.totalSecondsElapsed * 1000,
+    text: `${text}.`,
+    importance: 5,
+    type: 'event',
+    people: [],
+    places: [],
+  });
+  requestTrigger(eventTrigger(text));
+}
+
 function post(): void {
   // Crowd bodies follow Alex: materialise near him, vanish behind him (9.1).
   const sky = weather();
@@ -723,6 +765,7 @@ function post(): void {
         bus: schoolBus.state,
       },
       airportPlanesAt(clock.state.hour, clock.state.minute, clock.state.weekday),
+      lastEvent ?? undefined,
     ),
   );
 }
@@ -737,6 +780,8 @@ function step(): void {
     // One fixed tick is GAME_SECONDS_PER_TICK * speed game seconds.
     const gameMinutes = (GAME_SECONDS_PER_TICK * clock.speed) / 60;
     world.clock = clock.state;
+    // A breakdown keeps the car in the driveway for the rest of the day (10.6).
+    world.carBroken = carBrokenAt(clock.state, lifeSeed);
     for (let i = 0; i < ticksRun; i += 1) {
       agent.tick(gameMinutes, world);
       // Each named person lives their own day on the same clock (step 8.2).
@@ -846,6 +891,8 @@ function step(): void {
     }
     // Autosave once per game-hour (step 7.6): local always, server when unlocked.
     autosave();
+    // The seeded day's surprise resolves once (step 10.6).
+    checkEvent();
     if (clock.state.hour >= 5 && clock.state.hour < 12) startPlan();
     // Nightly reflection (step 7.5): once, near bedtime, from today's memories.
     startReflection();

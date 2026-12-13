@@ -133,6 +133,11 @@ export function speechTrigger(personId: string): Trigger {
   return { kind: 'speech', key: `speech:${personId}`, label: `${personId} spoke to you` };
 }
 
+/** Something happened to the character (step 10.6): a breakdown, a bill, a visitor. */
+export function eventTrigger(text: string): Trigger {
+  return { kind: 'event', key: `event:${text}`, label: text };
+}
+
 /** One threshold a need may cross. `below` means a low need is bad; `above`, high. */
 export interface NeedTriggerSpec {
   need: NeedKey;

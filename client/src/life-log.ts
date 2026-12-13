@@ -4,7 +4,12 @@
 // last 8 lines so the panel stays a glance, not a wall.
 import type { ActionRecord } from '../../sim/agent.ts';
 import { describeDialogue } from './dialogue-bubble.ts';
-import type { DialogueState, EncounterState, SimState } from '../../sim/state.ts';
+import type {
+  DialogueState,
+  EncounterState,
+  EventState,
+  SimState,
+} from '../../sim/state.ts';
 import { hudPanel } from './hud-root.ts';
 
 const NAME = 'Alex';
@@ -65,6 +70,11 @@ export function describeEncounter(encounter: EncounterState): string {
   return `bumps into ${encounter.name}${where}`;
 }
 
+/** One line of the log for a random life event (step 10.6). */
+export function describeEvent(event: EventState): string {
+  return event.text;
+}
+
 export function createLifeLog(host: HTMLElement): { update(state: SimState): void } {
   const panel = hudPanel();
   panel.id = 'lifelog';
@@ -82,6 +92,7 @@ export function createLifeLog(host: HTMLElement): { update(state: SimState): voi
   let seen = 0;
   let seenEncounter = 0;
   let seenDialogue = 0;
+  let seenEvent = 0;
 
   function update(state: SimState): void {
     const history = state.history;
@@ -90,7 +101,8 @@ export function createLifeLog(host: HTMLElement): { update(state: SimState): voi
     if (history && history.length > seen) {
       for (let i = seen; i < history.length; i += 1) {
         const record = history[i];
-        if (record) panel.appendChild(lineFor(record.at, `${NAME} ${describeRecord(record)}`));
+        if (record)
+          panel.appendChild(lineFor(record.at, `${NAME} ${describeRecord(record)}`));
       }
       seen = history.length;
     }
@@ -98,7 +110,9 @@ export function createLifeLog(host: HTMLElement): { update(state: SimState): voi
       for (const encounter of encounters) {
         if (encounter.seq <= seenEncounter) continue;
         seenEncounter = encounter.seq;
-        panel.appendChild(lineFor(encounter.at, `${NAME} ${describeEncounter(encounter)}`));
+        panel.appendChild(
+          lineFor(encounter.at, `${NAME} ${describeEncounter(encounter)}`),
+        );
       }
     }
     // The conversation itself (step 8.5) rides the same feed as an extra line.
@@ -106,6 +120,12 @@ export function createLifeLog(host: HTMLElement): { update(state: SimState): voi
     if (dialogue && dialogue.seq !== seenDialogue) {
       seenDialogue = dialogue.seq;
       panel.appendChild(lineFor(dialogue.at, `${NAME} ${describeDialogue(dialogue)}`));
+    }
+    // A random life event (step 10.6) is a line of its own, not an action.
+    const event: EventState | undefined = state.event;
+    if (event && event.seq !== seenEvent) {
+      seenEvent = event.seq;
+      panel.appendChild(lineFor(event.at, `${NAME}: ${describeEvent(event)}`));
     }
     // Keep only the newest MAX_LINES; the title is the first child.
     while (panel.childElementCount > MAX_LINES + 1) {
