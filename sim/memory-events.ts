@@ -72,6 +72,14 @@ export function actionMemory(
       return { text: `Bought groceries${at}.`, importance: 3 };
     case 'fly':
       return { text: `Flew out of town${at}.`, importance: 4 };
+    case 'heal':
+      return { text: `Saw the doctor${at}.`, importance: 3 };
+    case 'exercise':
+      return { text: `Worked out${at}.`, importance: 2 };
+    case 'study':
+      return { text: `Studied${at}.`, importance: 2 };
+    case 'pay_bills':
+      return { text: `Paid bills${at}.`, importance: 3 };
     default:
       return null;
   }

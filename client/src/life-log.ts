@@ -42,6 +42,14 @@ export function describeRecord(record: ActionRecord): string {
       return 'buys groceries';
     case 'fly':
       return 'takes a flight';
+    case 'heal':
+      return 'sees the doctor';
+    case 'exercise':
+      return 'works out at the gym';
+    case 'study':
+      return 'studies';
+    case 'pay_bills':
+      return 'pays the bills';
     case 'talk_to':
       return 'talks to someone';
     case 'wait':

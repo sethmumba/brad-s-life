@@ -15,6 +15,7 @@ import type { NeedKey, Needs } from './needs.ts';
 import { ERRAND_BONUS, flightBonus, outingBonus } from './outing.ts';
 import { scheduleBonus } from './schedule.ts';
 import type { Schedule } from './schedule.ts';
+import { serviceTripBonus } from './services.ts';
 import { distanceToObject } from './smart-objects.ts';
 import type { SmartObject, SmartObjectRegistry } from './smart-objects.ts';
 
@@ -30,6 +31,8 @@ export interface UtilityContext {
   shopOpen?: boolean;
   /** Today's routine. Omitted means "no routine", so old callers are unchanged. */
   schedule?: Schedule;
+  /** True when the bank or post office errand is due today (step 10.4). */
+  billsDue?: boolean;
 }
 
 interface Drive {
@@ -54,6 +57,11 @@ const DRIVES: ReadonlyArray<{ kind: ActionKind; drive: Drive }> = [
   { kind: 'work', drive: { need: 'money', weight: 0.6 } },
   // An airport trip is driven by fun (step 10.3); `flightBonus` keeps it rare.
   { kind: 'fly', drive: { need: 'fun', weight: 0.5 } },
+  // Town services (step 10.4). Health drives the clinic and the gym; a bad
+  // week makes the doctor a real need, not just a scheduled errand.
+  { kind: 'heal', drive: { need: 'health', weight: 1.0 } },
+  { kind: 'exercise', drive: { need: 'health', weight: 0.6 } },
+  { kind: 'study', drive: { need: 'fun', weight: 0.5 } },
 ];
 
 /** Each metre of travel costs this much score, so a far object is less attractive. */
@@ -141,7 +149,8 @@ export function scoreDrive(
     if (routine > 0) routine = Math.min(routine, needScore);
     const bonus = routine + outingBonus(ctx.clock, kind, object.location, ctx.needs.fun);
     const flight = flightBonus(ctx.clock, kind, ctx.needs.fun);
-    const score = base + bonus + flight - dist * DISTANCE_PENALTY_PER_METRE;
+    const service = serviceTripBonus(ctx.clock, kind, object.location, ctx.billsDue ?? false);
+    const score = base + bonus + flight + service - dist * DISTANCE_PENALTY_PER_METRE;
     if (score > best.score) best = { request: { kind, targetId: object.id }, score };
   }
   return best;
@@ -170,6 +179,12 @@ export function scoreActions(ctx: UtilityContext): ScoredAction[] {
       const bonus = emptyPantry ? 0 : ERRAND_BONUS;
       scored.push({ request: shop.request, score: shop.score + bonus });
     }
+  }
+  // The bank/post office errand (step 10.4) is scheduled, never need-driven: a
+  // debt cannot be repaid every ten minutes, so paying it is a once-a-day trip.
+  if (ctx.billsDue) {
+    const bills = scoreDrive('pay_bills', { need: 'money', weight: 0.5 }, ctx);
+    if (bills) scored.push({ request: bills.request, score: bills.score });
   }
   return scored;
 }

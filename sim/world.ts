@@ -19,12 +19,13 @@ import { createFarm } from './farm.ts';
 import type { Farm } from './farm.ts';
 import { createSchool } from './school.ts';
 import { createAirport } from './airport.ts';
+import { createServices } from './services.ts';
 import type { Location } from './location.ts';
 import type { HouseBox } from './home.ts';
 import { createTownLocations } from './locations.ts';
 import type { LocationRegistry } from './location.ts';
 import { createDistrict } from './district.ts';
-import type { District } from './district.ts';
+import type { District, DistrictBuilding } from './district.ts';
 import { createLaneNetwork } from './lanes.ts';
 import type { LaneNetwork } from './lanes.ts';
 import { SmartObjectRegistry } from './smart-objects.ts';
@@ -44,6 +45,13 @@ export interface WorldData {
   school: { location: Location; boxes: HouseBox[] };
   /** The regional airport south-east of town, its objects and its boxes (10.3). */
   airport: { location: Location; boxes: HouseBox[] };
+  /** Clinic, bank, gym, library, cinema, post office, police and fire (10.4). */
+  services: {
+    boxes: HouseBox[];
+    buildings: DistrictBuilding[];
+    /** The service locations, in the order the precinct builds them. */
+    locations: Location[];
+  };
   /** Houses, shops, school and clinic that round out the town (step 4.7). */
   district: District;
   /** Every smart object in the world, one flat registry for the brain. */
@@ -68,6 +76,7 @@ export function createWorld(): WorldData {
   const farm = createFarm();
   const school = createSchool(map.graph);
   const airport = createAirport(map.graph);
+  const services = createServices(map.graph);
   const district = createDistrict();
   return {
     map,
@@ -80,6 +89,11 @@ export function createWorld(): WorldData {
     farm,
     school: { location: school.location, boxes: school.boxes },
     airport: { location: airport.location, boxes: airport.boxes },
+    services: {
+      boxes: services.boxes,
+      buildings: services.buildings,
+      locations: services.locations,
+    },
     district,
     registry: mergeObjects(
       home.registry,
@@ -89,7 +103,13 @@ export function createWorld(): WorldData {
       farm.registry,
       school.registry,
       airport.registry,
+      services.registry,
     ),
-    locations: createTownLocations(map.graph, school.location, airport.location),
+    locations: createTownLocations(
+      map.graph,
+      school.location,
+      airport.location,
+      services.locations,
+    ),
   };
 }

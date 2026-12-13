@@ -35,19 +35,25 @@ describe('work earns money', () => {
     // Run until the desk is reached, then measure pay from there (rent on the
     // 1st would otherwise mask the salary in the total).
     let cashAtWorkStart: number | null = null;
+    let cashAfterWork: number | null = null;
     for (let i = 0; i < 200; i += 1) {
       clock.tick();
       w.clock = clock.state;
       agent.tick(MINUTES_PER_TICK, w);
       if (cashAtWorkStart === null && agent.current?.kind === 'work') {
         cashAtWorkStart = agent.ledger.cash;
+      } else if (cashAtWorkStart !== null && agent.current?.kind !== 'work') {
+        // The shift is over; stop before the evening errands spend the pay.
+        cashAfterWork = agent.ledger.cash;
+        break;
       }
     }
 
     expect(agent.history.some((h) => h.kind === 'work')).toBe(true);
     expect(agent.history.some((h) => h.targetId === 'desk_office')).toBe(true);
     expect(cashAtWorkStart).not.toBeNull();
-    expect(agent.ledger.cash).toBeGreaterThan(cashAtWorkStart!); // paid
+    expect(cashAfterWork).not.toBeNull();
+    expect(cashAfterWork!).toBeGreaterThan(cashAtWorkStart!); // paid
   });
 
   it('earns nothing for the same desk work on a Saturday', () => {

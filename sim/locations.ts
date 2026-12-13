@@ -100,12 +100,13 @@ export function createParkLocation(graph: Graph): Location {
 }
 
 /** Every location in the town so far, with entrances snapped to the map. The
- *  school and the airport are built by the caller (their grounds are part of
- *  the world), so they are passed in rather than built twice. */
+ *  school, airport and services are built by the caller (their grounds are part
+ *  of the world), so they are passed in rather than built twice. */
 export function createTownLocations(
   graph: Graph,
   school?: Location,
   airport?: Location,
+  services: readonly Location[] = [],
 ): LocationRegistry {
   const locations = new LocationRegistry();
   locations.add(createHomeLocation(graph));
@@ -115,5 +116,8 @@ export function createTownLocations(
   locations.add(createFarmShopLocation(graph));
   locations.add(school ?? createSchool(graph).location);
   locations.add(airport ?? createAirport(graph).location);
+  // Town services (step 10.4): clinic, bank, gym, library, cinema, post office,
+  // police and fire. Without them the café and clinic would have no location.
+  for (const location of services) locations.add(location);
   return locations;
 }

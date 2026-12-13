@@ -9,7 +9,7 @@ import { CharacterAgent } from './agent.ts';
 import type { AgentWorld } from './agent.ts';
 import type { ClockState } from './clock.ts';
 import type { Graph } from './graph.ts';
-import { ALWAYS_OPEN, LocationRegistry, dailyHours, weekdayHours } from './location.ts';
+import { ALWAYS_OPEN, LocationRegistry } from './location.ts';
 import type { Location } from './location.ts';
 import { NEED_START } from './needs.ts';
 import type { Needs } from './needs.ts';
@@ -260,20 +260,6 @@ function homeLocation(
   };
 }
 
-function cafeLocation(graph: Graph, door: { x: number; z: number }): Location {
-  const node = graph.nearest(door.x, door.z);
-  return {
-    id: CAFE_ID,
-    name: 'Corner Café',
-    type: 'cafe',
-    district: 'centre',
-    openingHours: dailyHours([7 * 60, 22 * 60]),
-    roles: ['cook'],
-    entrances: [{ id: 'front_door', x: door.x, z: door.z, nodeId: node ? node.id : '' }],
-    smartObjectIds: ['counter_cafe'],
-  };
-}
-
 /** The café counter Sam works behind. Only NPC registries include it. */
 function cafeCounter(): SmartObject {
   return {
@@ -289,36 +275,21 @@ function cafeCounter(): SmartObject {
 }
 
 
-/** Clinic desk: the town has no clinic location of its own, so this builds one
- *  beside the district shell. The school's location comes from `school.ts`. */
-function clinicWorkplace(
-  door: { x: number; z: number },
-  graph: Graph,
-): { location: Location; object: SmartObject } {
-  const node = graph.nearest(door.x, door.z);
+/**
+ * Clinic desk: the building and its public objects come from the town services
+ * (step 10.4); only the desk the staff work at is NPC-only.
+ */
+function clinicDesk(door: { x: number; z: number }): SmartObject {
   // One step inside the door, so the worker is not standing in the doorway.
-  const position = { x: door.x, z: door.z + 1.5 };
-  const object: SmartObject = {
+  return {
     id: 'desk_clinic',
     type: 'desk',
     location: CLINIC_ID,
-    position,
+    position: { x: door.x, z: door.z + 1.5 },
     offers: ['work'],
     useTime: 120,
     effects: { stress: 3 },
     capacity: 4,
-  };
-  return {
-    object,
-    location: {
-      id: CLINIC_ID,
-      name: 'Brightwater Clinic',
-      type: 'clinic',
-      openingHours: weekdayHours([7 * 60, 19 * 60]),
-      roles: [],
-      entrances: [{ id: 'front_door', x: door.x, z: door.z, nodeId: node ? node.id : '' }],
-      smartObjectIds: [object.id],
-    },
   };
 }
 
@@ -454,18 +425,11 @@ export function createNpcs(world: WorldData, clock: ClockState): Npc[] {
 
   const locations = new LocationRegistry();
   for (const location of world.locations.all()) locations.add(location);
-  locations.add(cafeLocation(world.graph, buildingDoor(CAFE_ID)));
 
-  // NPC-only workplaces (step 8.6): the clinic has no interior of its own, so
-  // it gets one "work here" desk and a location beside its shell. The school's
-  // location comes in with the world (step 10.2), so only its desk is added,
-  // and only to Nadia's own registry.
-  const clinicDoor = buildingDoor('clinic_town');
-  const { location: clinicLocation, object: clinicDeskObject } = clinicWorkplace(
-    clinicDoor,
-    world.graph,
-  );
-  locations.add(clinicLocation);
+  // NPC-only workplaces (step 8.6): the clinic's and the school's locations
+  // come in with the world (steps 10.2, 10.4), so only their desks are added,
+  // and only to the NPCs' own registries.
+  const clinicDeskObject = clinicDesk(buildingDoor(CLINIC_ID));
   const workplaceObjects = new Map<string, SmartObject>([[CLINIC_ID, clinicDeskObject]]);
   // The teacher's desk sits where she starts: at the school's door.
   const schoolDeskObject = schoolDesk(buildingDoor(SCHOOL_ID));

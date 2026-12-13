@@ -71,7 +71,7 @@ export function rentDue(clock: Pick<ClockState, 'dayOfYear'>): boolean {
   return isFirstOfMonth(clock.dayOfYear);
 }
 
-export type LedgerEventKind = 'salary' | 'groceries' | 'rent' | 'ticket';
+export type LedgerEventKind = 'salary' | 'groceries' | 'rent' | 'ticket' | 'bills';
 
 export interface LedgerEvent {
   kind: LedgerEventKind;
@@ -111,6 +111,19 @@ export function payFor(
     ledger.cash = 0;
   }
   return { kind, amount: -amount, label: kind };
+}
+
+/**
+ * Pay down the debt with whatever cash is spare (the bank/post office errand,
+ * step 10.4). Returns null when there is nothing to pay, so a pointless visit
+ * charges nothing.
+ */
+export function payDebt(ledger: Ledger): LedgerEvent | null {
+  const amount = Math.min(ledger.cash, ledger.debt);
+  if (amount <= 0) return null;
+  ledger.cash -= amount;
+  ledger.debt -= amount;
+  return { kind: 'bills', amount: -amount, label: 'bills' };
 }
 
 /**

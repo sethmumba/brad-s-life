@@ -25,6 +25,7 @@ import {
   createLedger,
   earnSalary,
   moneyStressDelta,
+  payDebt,
   payFor,
   securityFrom,
   TICKET_COST,
@@ -101,6 +102,8 @@ export class CharacterAgent {
   foodStock: number;
   /** Real currency: salary in, groceries and rent out, plus the debt. */
   readonly ledger: Ledger;
+  /** Day-of-year of the last bank/post office trip (step 10.4). */
+  private billsPaidDay = -1;
 
   private bodyX: number;
   private bodyZ: number;
@@ -234,6 +237,13 @@ export class CharacterAgent {
         payFor(this.ledger, 'ticket', TICKET_COST);
         this.needs.money = securityFrom(this.ledger);
       }
+      // Paying bills at the bank or post office settles what the debt can cover
+      // (step 10.4); an empty debt leaves the visit free.
+      if (this.currentAction.kind === 'pay_bills') {
+        payDebt(this.ledger);
+        this.needs.money = securityFrom(this.ledger);
+        this.billsPaidDay = world.clock.dayOfYear;
+      }
       this.currentAction = null;
     }
 
@@ -262,6 +272,8 @@ export class CharacterAgent {
       shopOpen: shop ? isOpen(shop.openingHours, world.clock) : false,
       // Today's routine is a preference the utility AI folds into its scores.
       schedule: world.schedule ?? scheduleFor(world.clock),
+      // The bank errand only exists while there is debt to settle (step 10.4).
+      billsDue: this.ledger.debt > 0 && this.billsPaidDay !== world.clock.dayOfYear,
     };
   }
 

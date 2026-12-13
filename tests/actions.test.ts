@@ -37,6 +37,10 @@ describe('action list', () => {
       'drive_to',
       'buy',
       'fly',
+      'heal',
+      'exercise',
+      'study',
+      'pay_bills',
       'wait',
     ]);
   });

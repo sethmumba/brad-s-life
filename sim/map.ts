@@ -69,6 +69,11 @@ const POLYLINES: Polyline[] = [
   // Side street (z = -40): sidewalks east of the cross street.
   { type: 'sidewalk', points: [[5, -45], [80, -45]] },
   { type: 'sidewalk', points: [[5, -35], [80, -35]] },
+  // Town services (step 10.4): a spur south from the end of the main street,
+  // then east between the two rows of service buildings. A vertex at each door
+  // keeps the walk from snapping to a far corner.
+  { type: 'sidewalk', points: [[80, 5], [80, 10]] },
+  { type: 'sidewalk', points: [[80, 10], [85, 10], [94, 10], [103, 10], [107.5, 10], [112, 10]] },
   // Farm track (step 10.1): a dirt lane west from the cross street to the last
   // farm, with a spur north to each farm gate and one to the farm shop door.
   // It joins the walk graph at the (-5, -45) crossing node, so a walk to the

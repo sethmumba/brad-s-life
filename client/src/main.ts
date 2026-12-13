@@ -124,10 +124,19 @@ scene.add(districtMesh.group);
   __district?: { district: typeof world.district; mesh: typeof districtMesh };
 }).__district = { district: world.district, mesh: districtMesh };
 
+// Town services (step 10.4): the clinic, bank, gym, library, cinema, post
+// office, police and fire station east of town, plus the café and clinic
+// furniture, from sim data like every other building.
+const servicesMesh = createBuildingMesh(world.services.boxes);
+scene.add(servicesMesh.group);
+(globalThis as {
+  __services?: { services: typeof world.services; mesh: typeof servicesMesh };
+}).__services = { services: world.services, mesh: servicesMesh };
+
 // Night life (step 9.6): lit windows at dusk and street lamps along the roads.
 // The windows come from the district's own window boxes, so a new shop lights
-// up without new render code.
-const nightMesh = createNightMesh(world.map, world.district.buildings);
+// up without new render code. The services are passed too, so they light as well.
+const nightMesh = createNightMesh(world.map, [...world.district.buildings, ...world.services.buildings]);
 scene.add(nightMesh.group);
 (globalThis as { __night?: typeof nightMesh }).__night = nightMesh;
 
@@ -246,6 +255,10 @@ const ACTION_LABELS: Record<ActionKind, string> = {
   work: 'working',
   buy: 'shopping',
   fly: 'travelling',
+  heal: 'at the doctor',
+  exercise: 'exercising',
+  study: 'studying',
+  pay_bills: 'paying bills',
   talk_to: 'talking',
   wait: 'waiting',
 };

@@ -3447,3 +3447,78 @@ and there is no return flight.
 - Verified headless: 105 calls / 37 fps at full map, 48 calls / 32 fps at
   street level, zoom-to-cursor drift 0.00 m, round trip back to follow behind
   Alex.
+
+## Step 10.4 — town services
+
+**What changed**
+
+- `sim/services.ts` (new): the town services, as sim data only.
+  - **Nine services**: clinic (healing), bank, gym, café, library, cinema, post
+    office, police and fire station. Each is a `Location` with opening hours,
+    door and smart objects; the seven new ones also get a shell (`HouseBox`es:
+    floor, walls with a door gap, roof, sign band, two street-facing windows)
+    and a `DistrictBuilding` entry so night windows light them.
+  - **Where**: a spur east from the end of the main street (80,5 → 80,10 →
+    x 85..112 at z 10). Bank 81–89, police 90–98, fire 99–107 and library
+    108–116 north of the spur; post office 81–89, gym 90–98 and cinema 99–116
+    south of it. The café and clinic reuse their existing district shells.
+  - **Objects**: `counter_bank` and `counter_post` (`pay_bills`), `desk_police`
+    and `desk_fire` (`wait`, `social`), `table_library` (`study`), `bench_gym`
+    (`exercise`), `seat_cinema` (`relax`), `table_cafe` (`eat`, `drink`,
+    `social`) and `desk_clinic_heal` (`heal`).
+  - **The week**: `SERVICE_TRIPS` gives one errand a day — bank Monday, clinic
+    Tuesday, gym Wednesday, library Thursday, post office Friday, cinema
+    Saturday, café Sunday — each with its own hour window. `serviceTripBonus`
+    adds a score bonus only inside that window, so a week of ordinary living
+    uses six different services by construction, not by luck.
+- `sim/actions.ts`: `heal`, `exercise`, `study` and `pay_bills` join
+  `ACTION_KINDS` (now 16) and each maps to the offer of the same name.
+- `sim/utility.ts`: drives for `heal` (health), `exercise` (health), `study`
+  (fun); `pay_bills` is scheduled instead of need-driven, because a debt cannot
+  be repaid every ten minutes and a money drive made an endless loop. New
+  `UtilityContext.billsDue`.
+- `sim/agent.ts`: `billsPaidDay` tracks the day's bill trip; finishing one calls
+  `payDebt`, which pays down as much debt as the cash covers, never negative.
+- `sim/money.ts`: `payDebt()` and the `bills` ledger kind.
+- `sim/map.ts`: the services spur, with a vertex at each door so the walk snaps
+  to a door and not a far corner.
+- `sim/world.ts`, `sim/locations.ts`: the services registry, boxes, buildings
+  and locations are merged in; `createTownLocations` takes the services list.
+- `sim/npcs.ts`: no longer builds its own private `clinic_town` location (the
+  public one exists now, and adding both was a duplicate id); only the NPC-only
+  `desk_clinic` object is still added, and the unused `cafeLocation` helper is
+  gone.
+- `client/src/main.ts`: the service shells are drawn as a building mesh and
+  passed to `createNightMesh` so their windows light after dark. `life-log.ts`
+  and `memory-events.ts` describe the four new action kinds.
+- `tests/services.test.ts` (new, 11 tests): locations, objects, offers, hours,
+  walkability from the home door to every service door, one shell per building,
+  the weekly errand table, the window gating, `payDebt`, and a 7-day headless
+  run asserting **6 distinct services used** (the step asks for 5).
+
+**Verify**
+
+- `npx tsc --noEmit` → clean.
+- `npx vitest run` → **69 files, 652 tests passed** (+11).
+- `APP_URL=http://localhost:5201 node scripts/check-services.mjs` →
+  `PASS: Alex walked to every service door` (2.0–6.7 m from each of the nine),
+  16 service meshes in the scene; screenshot `shots/services-104.jpg`
+  (not committed) shows the seven new shells and their windows.
+- `npm run lint` → No issues found.
+- `npm run build` → clean (pre-existing Three chunk-size note only).
+- `npm run sim:fast-forward` → `day 1: actions 17 [...] cash 0 debt 285`,
+  `seed 1: same first 1 day(s) on a repeat run: yes`.
+- Week trace (headless, Monday 06:00 start): Monday bank 19:10, Tuesday clinic
+  18:00, Wednesday gym 20:16, Thursday library 20:40, Saturday cinema 20:06,
+  Sunday café 10:23. Friday is the only day with no service errand (the
+  character stayed home), which is why the count is 6 rather than 7.
+
+**Known issues:** the errand windows are time-of-day and weekday only, so the
+week's shape is fixed; a Friday post-office trip is not guaranteed. `heal` and
+`exercise` never run outside their own windows because health is full most of
+the time, so the doctor is a routine visit, not a response to illness. The
+police and fire stations have a desk to wait at and nothing else — no call-outs,
+no staffed hours, no Tier-2 staff. Paying bills at the bank and at the post
+office does the same thing.
+
+**Next:** Step 10.5.
