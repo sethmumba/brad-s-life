@@ -144,6 +144,8 @@ async function profileSim() {
       cash: agent.ledger.cash,
       foodStock: agent.foodStock,
       history: agent.history,
+      historyBase: agent.log.oldestIndex,
+      historyTotal: agent.log.count,
       ...(agent.ledger.rentDay === undefined ? {} : { rentDay: agent.ledger.rentDay }),
     });
     if (i >= WARM) parts.compute += performance.now() - tA;
@@ -174,6 +176,8 @@ async function profileSim() {
       { phase: 'closed', bus: schoolBus.state },
       undefined,
       undefined,
+      agent.log.oldestIndex,
+      agent.log.count,
     );
     structuredClone(state);
     if (i >= WARM) parts.compute += performance.now() - tA;

@@ -98,13 +98,23 @@ export function createLifeLog(host: HTMLElement): { update(state: SimState): voi
     const history = state.history;
     const encounters = state.encounters;
 
-    if (history && history.length > seen) {
-      for (let i = seen; i < history.length; i += 1) {
+    if (history) {
+      // The sim's action log is trimmed as the game runs (step 13.1), so the
+      // panel counts in absolute terms: `historyBase` is the absolute index of
+      // the oldest record still in the log. Without it, a trimmed log would
+      // make the panel reprint old lines every tick.
+      const base = state.historyBase ?? 0;
+      if (base + history.length < seen) seen = base; // the game was replaced
+      // A panel that fell behind the window (it should never happen — it
+      // updates every tick) starts again at the oldest record the log holds,
+      // rather than reprinting a week of old lines.
+      const from = Math.min(history.length, Math.max(seen, base) - base);
+      for (let i = from; i < history.length; i += 1) {
         const record = history[i];
         if (record)
           panel.appendChild(lineFor(record.at, `${NAME} ${describeRecord(record)}`));
       }
-      seen = history.length;
+      seen = base + history.length;
     }
     if (encounters) {
       for (const encounter of encounters) {

@@ -39,6 +39,8 @@ for (let i = 0; i < ticksPerDay; i += 1) {
     cash: agent.ledger.cash,
     foodStock: agent.foodStock,
     history: agent.history,
+    historyBase: agent.log.oldestIndex,
+    historyTotal: agent.log.count,
     ...(agent.ledger.rentDay === undefined ? {} : { rentDay: agent.ledger.rentDay }),
   })) {
     memories.push(`${clock.formatTime()}  [${memory.importance}] ${memory.text}`);

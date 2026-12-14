@@ -149,4 +149,50 @@ describe('save / load (step 7.6)', () => {
     const sb = saveOf(b.agent, b.clock);
     expect(sa.agent.history).toEqual(sb.agent.history);
   });
+
+  it('carries the action log counters, so a trimmed log resumes where it was', () => {
+    const { agent, clock } = freshAgent();
+    runTicks(agent, clock, createWorld(), 60);
+    const save = saveOf(agent, clock);
+    expect(save.agent.historyBase).toBe(0);
+    expect(save.agent.historyTotal).toBe(agent.log.count);
+    // The counters survive the round trip.
+    const copy = normaliseSave(JSON.parse(JSON.stringify(save)));
+    expect(copy.agent.historyBase).toBe(0);
+    expect(copy.agent.historyTotal).toBe(agent.log.count);
+  });
+
+  it('resumes a trimmed log without replaying the records it already saw', () => {
+    const { agent, clock } = freshAgent();
+    runTicks(agent, clock, createWorld(), 120);
+    const save = saveOf(agent, clock);
+    const { agent: restored } = restoreLife(save);
+    expect(restored.log.count).toBe(agent.log.count);
+    expect(restored.log.oldestIndex).toBe(agent.log.oldestIndex);
+    expect(restored.history).toEqual(agent.history);
+  });
+
+  it('accepts a save from before the counters existed', () => {
+    const { agent, clock } = freshAgent();
+    runTicks(agent, clock, createWorld(), 30);
+    const save = saveOf(agent, clock) as unknown as Record<string, unknown>;
+    const agentRaw = save.agent as Record<string, unknown>;
+    delete agentRaw.historyBase;
+    delete agentRaw.historyTotal;
+    const copy = normaliseSave(save);
+    // The log starts at zero and its records are its whole life.
+    expect(copy.agent.historyBase).toBe(0);
+    expect(copy.agent.historyTotal).toBe(copy.agent.history.length);
+  });
+
+  it('rejects counters that do not make sense', () => {
+    const { agent, clock } = freshAgent();
+    const save = saveOf(agent, clock);
+    expect(() =>
+      normaliseSave({ ...save, agent: { ...save.agent, historyBase: -1 } }),
+    ).toThrow(/historyBase/);
+    expect(() =>
+      normaliseSave({ ...save, agent: { ...save.agent, historyTotal: 1.5 } }),
+    ).toThrow(/historyTotal/);
+  });
 });

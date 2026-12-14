@@ -129,6 +129,56 @@ describe('event to memory', () => {
     expect(fresh.map((m) => m.text)).toEqual(['Bought groceries.']);
   });
 
+  it('keeps up with a log that is trimmed as it grows (step 13.1)', () => {
+    const watcher = new MemoryWatcher();
+    // The log holds one record at a time, sliding forward: the watcher sees
+    // each record exactly once, even though the window moves every tick.
+    let seen = 0;
+    for (let i = 0; i < 20; i += 1) {
+      const memories = watcher.observe(
+        base({
+          history: [record(`0${i % 10}`, 'work')],
+          historyBase: seen,
+          historyTotal: seen + 1,
+        }),
+      );
+      seen += 1;
+      expect(memories).toHaveLength(1);
+      expect(memories[0]?.text).toBe('Worked.');
+    }
+  });
+
+  it('does not miss a record that arrives in a trimmed window', () => {
+    const watcher = new MemoryWatcher();
+    // The consumer has read up to index 5; the log now holds 5, 6 and 7.
+    watcher.observe(base({ history: [record('07:00', 'eat')], historyBase: 5, historyTotal: 6 }));
+    const next = watcher.observe(
+      base({
+        history: [record('07:00', 'eat'), record('09:00', 'work'), record('12:00', 'buy')],
+        historyBase: 5,
+        historyTotal: 8,
+      }),
+    );
+    expect(next.map((m) => m.text)).toEqual(['Worked.', 'Bought groceries.']);
+  });
+
+  it('starts again at the oldest record when it falls out of the window', () => {
+    const watcher = new MemoryWatcher();
+    // The watcher reads up to index 1 (it saw one record), then the log moves
+    // on and now holds only 5, 6, 7. The records it missed are gone.
+    watcher.observe(base({ history: [record('07:00', 'eat')], historyBase: 0, historyTotal: 1 }));
+    const next = watcher.observe(
+      base({
+        history: [record('09:00', 'work'), record('12:00', 'buy'), record('15:00', 'eat')],
+        historyBase: 5,
+        historyTotal: 8,
+      }),
+    );
+    // It fell out of the window, so it starts again at the oldest record the
+    // log holds (index 5) rather than waiting for entries that never come.
+    expect(next.map((m) => m.text)).toEqual(['Worked.', 'Bought groceries.', 'Had a meal.']);
+  });
+
   it('a day of play produces a sensible memory list', () => {
     const world = createWorld();
     const clock = new SimClock({ startMinutes: 7 * 60 });
@@ -157,6 +207,8 @@ describe('event to memory', () => {
         cash: agent.ledger.cash,
         foodStock: agent.foodStock,
         history: agent.history,
+        historyBase: agent.log.oldestIndex,
+        historyTotal: agent.log.count,
         ...(agent.ledger.rentDay === undefined ? {} : { rentDay: agent.ledger.rentDay }),
       })) {
         memories.push(memory.text);

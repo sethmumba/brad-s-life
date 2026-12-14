@@ -3,7 +3,7 @@
 // class just holds one workbook per life and reports what still needs saving.
 // No DOM, no Three.js.
 
-import type { ActionRecord } from './agent.ts';
+import type { ActionRecord } from './action-log.ts';
 import {
   applyInteraction,
   describeRelationship,
@@ -67,13 +67,31 @@ export class RelationshipBook {
    * `talk_to` warms that person. Returns the new "seen" index, so the caller
    * never replays an entry. Kept here, not in the worker, so a headless day
    * changes scores exactly like the live app.
+   *
+   * The log is trimmed as it grows (step 13.1), so `from` is an ABSOLUTE index
+   * into the log's whole life and `base` is the absolute index of the oldest
+   * record still held. A `talk_to` that fell out of the window is gone for
+   * good, which is the right trade: a chat older than the window would warm
+   * a relationship long after it made sense.
    */
-  observeHistory(history: readonly ActionRecord[], from: number, at: number): number {
-    for (let i = Math.max(0, from); i < history.length; i += 1) {
+  observeHistory(
+    history: readonly ActionRecord[],
+    from: number,
+    at: number,
+    base = 0,
+  ): number {
+    // The log was replaced or rewound: start again from its oldest record.
+    if (from > base + history.length) from = base;
+    // A consumer that fell further behind than the window (it should never
+    // happen — it runs every tick) starts again at the oldest record the log
+    // still holds: the records it missed are gone for good, and a chat older
+    // than the window would warm a relationship long after it made sense.
+    const start = Math.min(history.length, Math.max(from, base) - base);
+    for (let i = start; i < history.length; i += 1) {
       const record = history[i]!;
       if (record.kind === 'talk_to' && record.targetId) this.interact(record.targetId, 'chat', at);
     }
-    return history.length;
+    return base + history.length;
   }
 
   /** Ids changed since the last drain, then forget them (for the next save). */

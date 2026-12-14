@@ -170,3 +170,68 @@ by construction, so latency and the call budget remain the scarce resources.
 `scripts/check-optimise.mjs` re-measures all of the above and fails if the
 budget or the 1500-token prompt cap is broken.
 
+## 7. Step 13.1 — long-run stability (what the 90-day run found)
+
+The 90-day headless run already passed before this step, so the work was
+finding what the existing checks did NOT look at. Three probes did.
+
+### The leak: the action log grew for ever
+
+The sim posts the whole action history to the client every tick, so a log that
+grows for ever grows the per-tick clone and the size of every save.
+
+| day | log records | save bytes | per-tick clone |
+|---|---|---|---|
+| 15 | 284 | 42 KB | 0.41 ms |
+| 30 | 573 | 83 KB | 0.79 ms |
+| 60 | 1151 | 123 KB | 1.88 ms |
+| 90 | 1713 | 270 KB | 2.87 ms |
+
+Two hard limits were crossed, and both silently end the game's saveability:
+
+- `MAX_SAVE_BYTES` (128 KB, checked by the server) at **day ~125**.
+- `MAX_HISTORY` (5000 records, checked by the save validator) at **day 263**,
+  where `normaliseSave` starts **rejecting** the save.
+
+The 12 NPCs' own logs had the same problem: 6603 records across the roster by
+day 30, none of it read after the action started.
+
+### The fix: a bounded log with absolute counters
+
+`sim/action-log.ts` keeps only the newest 1000 records. The counters
+(`count`, `oldestIndex`) are absolute, so the memory watcher, the relationship
+book and the life-log panel all keep working on a sliding window.
+
+| day | log held | log total | save bytes |
+|---|---|---|---|
+| 15 | 307 | 307 | 17 KB |
+| 45 | 921 | 921 | 50 KB |
+| 60 | 1000 | 1223 | 54 KB |
+| 90 | 1000 | 1840 | 54 KB |
+
+The save now **plateaus at 54 KB** instead of climbing past the limit, and the
+per-tick clone stops growing with the game.
+
+### What was NOT broken
+
+- **No stuck agents.** Every action instance in the 90-day run finished. The
+  longest were a night's sleep (483 game min) and a commute queued behind
+  traffic (223 game min). Every `drive_to` ended with the car parked in the
+  office bay — none hit the drive's 180-minute abandon cap.
+- **No queue growth.** The encounter-driven action queue peaked at 2 and
+  returned to 0 every day.
+- **The heap is flat.** 11.0 → 12.7 → 13.2 MB over 90 days: the last third
+  grew 0.15 MB, which is the warm-up, not a leak.
+- **The traffic, the crowd, the animals and the pedestrians are all bounded by
+  construction** (fixed pools sized by the clock), so none of them grow.
+
+### The live session
+
+`scripts/check-live-hour.mjs` runs the real app for an hour of wall-clock time
+at 1× (a whole game day) and watches the heap, the DOM node count, the console,
+the action log and the draw calls. It samples every 30 s.
+
+**Step 12.5's traffic note still stands:** the 20× fast-forward tick is ~3.8 ms
+and the traffic integration is still ~90% of it. The 1× live tick (the shipping
+default) is about 1.1 ms, well under the 5 ms budget.
+

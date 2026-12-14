@@ -131,6 +131,56 @@ describe('RelationshipBook', () => {
     expect(book.drainChanged()).toEqual([]);
   });
 
+  it('keeps up with a log that is trimmed as it grows (step 13.1)', () => {
+    const book = new RelationshipBook();
+    const history = [
+      { at: '09:00', kind: 'talk_to' as const, targetId: 'npc_mother' },
+      { at: '09:20', kind: 'talk_to' as const, targetId: 'npc_friend' },
+    ];
+    // The consumer has read up to index 5; the log now holds indices 5 and 6.
+    const seen = book.observeHistory(history, 5, 1000, 5);
+    expect(seen).toBe(7);
+    expect(book.get('npc_mother').score).toBe(60 + INTERACTIONS.chat.delta);
+    expect(book.get('npc_friend').score).toBe(45 + INTERACTIONS.chat.delta);
+    // Nothing new: the same window again changes nothing.
+    book.observeHistory(history, seen, 2000, 5);
+    expect(book.get('npc_mother').score).toBe(60 + INTERACTIONS.chat.delta);
+  });
+
+  it('starts again from the oldest record when the log is replaced', () => {
+    const book = new RelationshipBook();
+    book.observeHistory(
+      [{ at: '09:00', kind: 'talk_to', targetId: 'npc_mother' }],
+      0,
+      1000,
+      0,
+    );
+    // A new life: the log restarts at 0, so the old "seen" index is ahead of it.
+    const seen = book.observeHistory(
+      [{ at: '08:00', kind: 'talk_to', targetId: 'npc_friend' }],
+      50,
+      2000,
+      0,
+    );
+    expect(seen).toBe(1);
+    expect(book.get('npc_friend').score).toBe(45 + INTERACTIONS.chat.delta);
+  });
+
+  it('starts again at the oldest record when it falls out of the window', () => {
+    const book = new RelationshipBook();
+    // The consumer has read up to index 1, but the log now holds only 5, 6, 7.
+    // The chat it missed is gone for good, so it starts again at the oldest
+    // record the log holds — and that one it does apply.
+    const seen = book.observeHistory(
+      [{ at: '09:00', kind: 'talk_to', targetId: 'npc_mother' }],
+      1,
+      1000,
+      5,
+    );
+    expect(seen).toBe(6);
+    expect(book.get('npc_mother').score).toBe(60 + INTERACTIONS.chat.delta);
+  });
+
   it('restores stored scores and reset() returns to the starter scores', () => {
     const book = new RelationshipBook();
     book.restore([

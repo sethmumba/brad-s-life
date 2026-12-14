@@ -752,3 +752,39 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   receive (`enableTownShadows`); interiors built later join the sweep when they
   load. A preset change is the only time materials recompile — never per frame.
 - **No new dependency.** Three.js's built-in shadow map and `setPixelRatio`.
+
+**Step 13.1 — the action log is bounded, and its counters are absolute.**
+- **The leak was the action log, and it was three leaks in one.** The log grew
+  for ever (19 records a day), and because the sim posts the whole history to
+  the client every tick, it grew the per-tick `postMessage` clone (0.4 ms at
+  day 15 → 2.9 ms at day 90), the size of every save (42 KB at day 40 → 270 KB
+  at day 263), and — past the limits — the save's validity itself: the server
+  rejects a save over 128 KB (crossed around day 125) and over 5000 history
+  records (crossed at day 263). A long game quietly stopped being saveable.
+- **The log keeps only the newest 1000 records** (`sim/action-log.ts`,
+  `MAX_HISTORY`). 1000 records is about fifty days of context, far more than
+  any consumer needs to catch up on, and it holds a save at about 54 KB.
+- **The counters are ABSOLUTE, and that is the whole trick.** A bounded log
+  breaks any consumer that tracks "how far have I read?" by array index: the
+  window slides, so index 0 is a different record every tick. So the log also
+  carries `count` (how many records have ever been added) and `oldestIndex`
+  (the absolute index of the oldest record it still holds). The memory watcher,
+  the relationship book and the life-log panel all count in absolute terms
+  now, so a trimmed record is never replayed and a new one is never missed.
+- **A consumer that falls further behind than the window starts again at the
+  oldest record it has** — the trimmed records are gone for good. All three
+  consumers use the same rule (the log's own `since()`), so they agree on what
+  "new" means. For the relationship book that is the right trade: a chat older
+  than the window would warm a relationship long after it made sense. The
+  memory watcher and the life-log panel cannot fall behind in practice (both
+  run every tick).
+- **The absolute counters ride along in the save** (`historyBase`,
+  `historyTotal`), so a save and load in the middle of a long game does not
+  replay what the consumer already saw. A save from before the counters
+  existed still loads: absent means zero, and its records are its whole life.
+- **The window is not a ring buffer.** `push` drops the oldest record with
+  `shift()` and appends, which reallocates the array's backing store now and
+  then. At ~19 records a day that is once every three game days, which is
+  nothing next to the per-tick work — and a ring buffer would have made
+  "the newest N records" much harder to read for every consumer.
+- **No new dependency.** Plain TypeScript arrays and integer counters.

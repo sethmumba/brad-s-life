@@ -9,11 +9,12 @@
 import { approachObjectAction, beginAction, walkToPointAction, ActiveAction } from './actions.ts';
 import type {
   ActionContext,
-  ActionKind,
   ActionRequest,
   CarHandle,
   TrafficFeed,
 } from './actions.ts';
+import { ActionLog } from './action-log.ts';
+import type { ActionRecord } from './action-log.ts';
 import type { ClockState } from './clock.ts';
 import { ActionQueue } from './action-queue.ts';
 import { GROCERY_COST, GROCERY_MEALS, START_FOOD_STOCK } from './food.ts';
@@ -73,11 +74,7 @@ const ENTRANCE_ROUTE_DISTANCE = 20;
 const ENTRANCE_NODE_MAX_GAP = 15;
 
 /** One action start, with the game time it happened at (for the life log). */
-export interface ActionRecord {
-  at: string; // HH:MM
-  kind: ActionKind;
-  targetId?: string;
-}
+export type { ActionRecord };
 
 /** Everything a save needs to resume a life mid-action (step 7.6). */
 export interface AgentSaveState {
@@ -92,14 +89,28 @@ export interface AgentSaveState {
   pending: ActionRequest | null;
   /** Requests queued by the mind, in order. */
   queue: ActionRequest[];
-  /** The grow-only action log, so the memory watcher does not replay it. */
+  /** The action log's newest records (step 13.1 keeps this bounded). */
   history: ActionRecord[];
+  /**
+   * Absolute index of `history[0]` in the log's whole life. A consumer that
+   * tracks "how far have I read?" keeps counting from here, so a save and load
+   * in the middle of a long game does not replay the records it already saw.
+   */
+  historyBase: number;
+  /** How many action records the log has ever held. */
+  historyTotal: number;
 }
 
 export class CharacterAgent {
   readonly needs: Needs;
   readonly queue = new ActionQueue();
-  readonly history: ActionRecord[] = [];
+  /**
+   * The action log (step 13.1). It is bounded: only the newest records are
+   * kept, so a long game does not grow the sim's memory or the size of the
+   * state posted to the client every tick. Read it through `history`, which is
+   * the same array the log keeps.
+   */
+  readonly log = new ActionLog();
   /** Meals left in the pantry. Zero means the character must shop to eat. */
   foodStock: number;
   /** Real currency: salary in, groceries and rent out, plus the debt. */
@@ -133,6 +144,14 @@ export class CharacterAgent {
     return this.currentAction;
   }
 
+  /**
+   * The action records still held, oldest first. The array is the log's own,
+   * so it must not be mutated by callers — read it, do not write it.
+   */
+  get history(): readonly ActionRecord[] {
+    return this.log.all();
+  }
+
   get position(): { x: number; z: number } {
     return { x: this.bodyX, z: this.bodyZ };
   }
@@ -160,6 +179,8 @@ export class CharacterAgent {
       pending: this.pending ? { ...this.pending } : null,
       queue: this.queue.items.map((request) => ({ ...request })),
       history: this.history.map((record) => ({ ...record })),
+      historyBase: this.log.oldestIndex,
+      historyTotal: this.log.count,
     };
   }
 
@@ -174,7 +195,15 @@ export class CharacterAgent {
       state.foodStock,
       { ...state.ledger },
     );
-    agent.history.push(...state.history.map((record) => ({ ...record })));
+    // The log's absolute counters come back with the save, so a consumer that
+    // was part-way through the log carries on from where it was. `reset` keeps
+    // the newest records and adjusts the base if the save carried more than
+    // the window holds.
+    agent.log.reset(
+      state.history.map((record) => ({ ...record })),
+      state.historyBase,
+      state.historyTotal,
+    );
     for (const request of state.queue) agent.queue.enqueue({ ...request });
     agent.pending = state.pending ? { ...state.pending } : null;
     agent.currentAction = state.action
@@ -418,7 +447,7 @@ export class CharacterAgent {
     action.start();
     this.currentAction = action;
     const { hour, minute } = world.clock;
-    this.history.push({
+    this.log.push({
       at: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`,
       kind: action.kind,
       ...(action.targetId === undefined ? {} : { targetId: action.targetId }),

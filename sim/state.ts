@@ -5,7 +5,7 @@
 
 import type { Season, SimClock } from './clock.ts';
 import type { ActionKind } from './actions.ts';
-import type { ActionRecord } from './agent.ts';
+import type { ActionRecord } from './action-log.ts';
 import type { Needs } from './needs.ts';
 import type { CarSnapshot } from './traffic.ts';
 import type { PlayerCarView } from './car.ts';
@@ -142,6 +142,13 @@ export interface SimState {
   needs?: Needs;
   /** Action log so far, for the life log (Step 3.7). */
   history?: readonly ActionRecord[];
+  /**
+   * Absolute index of `history[0]` in the log's whole life (step 13.1). The log
+   * is trimmed as the game runs, so the client counts in absolute terms.
+   */
+  historyBase?: number;
+  /** How many action records the log has ever held. */
+  historyTotal?: number;
   /** Meals in the pantry (Step 4.3). */
   foodStock?: number;
   /** Real currency and what is owed (Step 4.5). */
@@ -211,6 +218,8 @@ export function computeState(
   school?: { phase: SchoolPhase; bus: SchoolBusState },
   planes?: readonly AirportPlaneState[],
   event?: EventState,
+  historyBase?: number,
+  historyTotal?: number,
 ): SimState {
   const s = clock.state;
   return {
@@ -232,6 +241,8 @@ export function computeState(
     action,
     ...(needs ? { needs } : {}),
     ...(history ? { history } : {}),
+    ...(historyBase === undefined ? {} : { historyBase }),
+    ...(historyTotal === undefined ? {} : { historyTotal }),
     ...(foodStock === undefined ? {} : { foodStock }),
     ...(ledger ? { cash: ledger.cash, debt: ledger.debt } : {}),
     ...(cars ? { cars } : {}),

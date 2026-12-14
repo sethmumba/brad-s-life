@@ -771,6 +771,8 @@ function post(): void {
       },
       airportPlanesAt(clock.state.hour, clock.state.minute, clock.state.weekday),
       lastEvent ?? undefined,
+      agent.log.oldestIndex,
+      agent.log.count,
     ),
   );
 }
@@ -855,6 +857,7 @@ function step(): void {
       agent.history,
       relationshipsSeen,
       clock.totalSecondsElapsed * 1000,
+      agent.log.oldestIndex,
     );
     // Run-ins with the named people (step 8.4): both standing near, both free.
     // A meeting is queued as a `talk_to`, so the relationship book sees it on
@@ -879,6 +882,8 @@ function step(): void {
         cash: agent.ledger.cash,
         foodStock: agent.foodStock,
         history: agent.history,
+        historyBase: agent.log.oldestIndex,
+        historyTotal: agent.log.count,
         ...(agent.ledger.rentDay === undefined ? {} : { rentDay: agent.ledger.rentDay }),
         ...(place ? { place } : {}),
       })) {

@@ -38,3 +38,20 @@ instead of into the build (`CLAUDE.md` §10). Review before a phase boundary.
 - People polish for Step 14.20: bend the arms and knees (more joints in
   `human-rig.ts`), a face (eyes/mouth) for close-ups, and per-clip animation
   events (a footstep, a hand reaching the mouth at the right frame).
+
+## From the Step 13.1 stability pass
+
+- **The action log's window is 1000 records (~50 game days).** Fine for now,
+  but a `talk_to` that falls out of the window is lost to the relationship
+  book. If relationships ever need a longer memory, raise the window or give
+  the book its own `talk_to` log.
+- **The traffic fast-forward cost is still ~90% of the 20× tick** (3.8 ms a
+  tick at 20×, ~1.1 ms at the 1× shipping speed). Step 12.5 tried capping the
+  integration slices and it deadlocked the junction gates; a traffic model
+  that does not need fixed slices would be the real fix.
+- **The live session was checked at 1× in headless Chrome with software GL.**
+  The fps figures in `FINDINGS.md` are software-rasteriser numbers, so
+  "steady 60 fps at Low on a mid-range laptop" still needs the owner's GPU.
+- **`scripts/check-live-hour.mjs` and `scripts/check-stability.mjs` are not
+  wired into `npm test`** (they take minutes). A CI workflow that runs them on
+  a schedule would catch a regression between releases.

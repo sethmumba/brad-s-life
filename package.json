@@ -14,7 +14,9 @@
     "sim:fast-forward": "node sim/fast-forward.ts",
     "config:check": "node --env-file-if-exists=.env scripts/check-config.mjs",
     "progress:archive": "node scripts/archive-progress.mjs",
-    "profile": "node --env-file-if-exists=.env scripts/profile.mjs"
+    "profile": "node --env-file-if-exists=.env scripts/profile.mjs",
+    "check:stability": "node --expose-gc scripts/check-stability.mjs",
+    "check:live-hour": "node scripts/check-live-hour.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

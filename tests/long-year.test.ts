@@ -46,15 +46,17 @@ function runYear(): YearResult {
     const dayOfYear = clock.state.dayOfYear;
     if (isFestivalDay(dayOfYear)) festivalDaySeen = true;
     if (isSchoolHoliday(dayOfYear)) holidaySchoolDays += 1;
-    const before = agent.history.length;
+    // The action log is trimmed as it grows (step 13.1), so the day's actions
+    // are counted with the log's absolute counter, not its length.
+    const before = agent.log.count;
     for (let t = 0; t < STEPS_PER_DAY; t += 1) {
       clock.tick();
       w.clock = clock.state;
       agent.tick(GAME_SECONDS_PER_STEP / 60, w);
     }
-    marketBuys += agent.history
-      .slice(before)
-      .filter((r) => r.kind === 'buy' && r.targetId?.startsWith('stall_')).length;
+    marketBuys += agent.log
+      .since(before)
+      .records.filter((r) => r.kind === 'buy' && r.targetId?.startsWith('stall_')).length;
     for (const value of Object.values(agent.needs)) {
       if (value < 0 || value > 100) needsInRange = false;
     }

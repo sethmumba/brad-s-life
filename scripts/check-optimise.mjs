@@ -153,6 +153,8 @@ for (let i = 0; i < WARM + TICKS; i += 1) {
     cash: agent.ledger.cash,
     foodStock: agent.foodStock,
     history: agent.history,
+    historyBase: agent.log.oldestIndex,
+    historyTotal: agent.log.count,
     ...(agent.ledger.rentDay === undefined ? {} : { rentDay: agent.ledger.rentDay }),
   });
   if (i >= WARM) parts.state += performance.now() - tA;

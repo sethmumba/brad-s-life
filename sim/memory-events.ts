@@ -14,7 +14,7 @@
 //    hungry with an empty pantry each fire once per crossing.
 
 import type { ActionKind } from './actions.ts';
-import type { ActionRecord } from './agent.ts';
+import type { ActionRecord } from './action-log.ts';
 import type { ClockState } from './clock.ts';
 import { CURRENCY, LOW_CASH, RENT_PER_MONTH } from './money.ts';
 import type { Needs } from './needs.ts';
@@ -39,8 +39,16 @@ export interface MemoryObservation {
   needs: Pick<Needs, 'stress' | 'hunger'>;
   cash: number;
   foodStock: number;
-  /** The agent's grow-only action log. */
+  /** The agent's action log: the newest records, oldest first. */
   history: readonly ActionRecord[];
+  /**
+   * Absolute index of `history[0]` in the log's whole life (step 13.1). The
+   * watcher counts from here, so trimming the log never makes it replay old
+   * records and never makes it miss new ones.
+   */
+  historyBase?: number;
+  /** How many action records the log has ever held. */
+  historyTotal?: number;
   /** `Ledger.rentDay`: set by the store of the last rent, so it is not re-logged. */
   rentDay?: number;
   /** Where the body is standing, when close enough to a location door. */
@@ -88,6 +96,7 @@ export function actionMemory(
 }
 
 export class MemoryWatcher {
+  /** Absolute index of the last action record turned into a memory. */
   private seenHistory = 0;
   private prevStress: number | null = null;
   private prevCash: number | null = null;
@@ -108,14 +117,25 @@ export class MemoryWatcher {
     });
 
     // The game was replaced or rewound: do not replay an old log.
-    if (o.history.length < this.seenHistory) this.seenHistory = 0;
-    for (let i = this.seenHistory; i < o.history.length; i += 1) {
+    if (o.historyTotal !== undefined && o.historyTotal < this.seenHistory) {
+      this.seenHistory = 0;
+    }
+    // The log is trimmed as it grows (step 13.1), so the records still held
+    // start at an absolute index. The watcher counts in absolute terms, so a
+    // trimmed record is never replayed and a new one is never missed.
+    const base = o.historyBase ?? 0;
+    // A watcher that fell further behind than the window (it should never
+    // happen — it runs every tick) starts again at the oldest record the log
+    // still holds: the records it missed are gone for good, and turning them
+    // into memories a week late would be wrong.
+    const from = Math.min(o.history.length, Math.max(this.seenHistory, base) - base);
+    for (let i = from; i < o.history.length; i += 1) {
       const record = o.history[i];
       if (!record) continue;
       const memory = actionMemory(record.kind, o.place?.name);
       if (memory) out.push(make(memory.text, memory.importance));
     }
-    this.seenHistory = o.history.length;
+    this.seenHistory = base + o.history.length;
 
     // Rent: the ledger stamps the day it charged, so one charge = one memory.
     const rentDay = o.rentDay ?? null;

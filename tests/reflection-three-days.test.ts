@@ -56,6 +56,8 @@ describe('nightly reflection over three simulated days', () => {
           cash: agent.ledger.cash,
           foodStock: agent.foodStock,
           history: agent.history,
+          historyBase: agent.log.oldestIndex,
+          historyTotal: agent.log.count,
           ...(agent.ledger.rentDay === undefined ? {} : { rentDay: agent.ledger.rentDay }),
         })) {
           dayLines.push(memory.text);

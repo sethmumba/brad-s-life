@@ -82,4 +82,39 @@ describe('SimState carries needs and history', () => {
     expect(state.needs?.hunger).toBe(NEED_START.hunger);
     expect(state.history).toEqual(history);
   });
+
+  it('carries the action log counters, so a trimmed log can be read', () => {
+    const history: ActionRecord[] = [{ at: '08:12', kind: 'eat', targetId: 'fridge_home' }];
+    const state = computeState(
+      new SimClock({ startMinutes: 0 }),
+      1,
+      body,
+      null,
+      { ...NEED_START },
+      history,
+      undefined, // foodStock
+      undefined, // ledger
+      undefined, // cars
+      undefined, // playerCar
+      undefined, // plan
+      undefined, // mind
+      undefined, // brain
+      undefined, // reflection
+      undefined, // npcs
+      undefined, // encounters
+      undefined, // dialogue
+      undefined, // dog
+      undefined, // crowd
+      undefined, // pedestrians
+      undefined, // animals
+      undefined, // weather
+      undefined, // school
+      undefined, // planes
+      undefined, // event
+      120, // historyBase
+      121, // historyTotal
+    );
+    expect(state.historyBase).toBe(120);
+    expect(state.historyTotal).toBe(121);
+  });
 });

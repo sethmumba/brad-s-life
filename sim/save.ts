@@ -26,6 +26,8 @@ export const MAX_FOOD_STOCK = 9999;
 /** A save never carries a longer action log or queue than this. */
 const MAX_HISTORY = 5000;
 const MAX_QUEUE = 500;
+/** The action log's absolute counters are whole numbers that do not go backwards. */
+const MAX_HISTORY_COUNT = 100_000_000;
 
 export interface SimSave {
   version: number;
@@ -52,6 +54,19 @@ function numberField(value: unknown, name: string): number {
 
 function clampNeed(value: number): number {
   return Math.min(100, Math.max(0, value));
+}
+
+/**
+ * One of the action log's absolute counters. Absent means the save predates
+ * the counters (step 13.1) and the default applies.
+ */
+function historyCounter(value: unknown, name: string, fallback: number): number {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw new TypeError(`save ${name} must be a whole number`);
+  }
+  if (value > MAX_HISTORY_COUNT) throw new TypeError(`save ${name} is out of range`);
+  return value;
 }
 
 function requestList(value: unknown, name: string): ActionRequest[] {
@@ -129,6 +144,19 @@ export function normaliseSave(input: unknown): SimSave {
     }
   }
 
+  // The action log's absolute counters (step 13.1). A save from before the
+  // counters existed has no base, so it starts at zero and its log is its own
+  // whole life.
+  const historyBase = historyCounter(agentRaw.historyBase, 'historyBase', 0);
+  const historyTotal = historyCounter(
+    agentRaw.historyTotal,
+    'historyTotal',
+    historyBase + history.length,
+  );
+  if (historyTotal < historyBase + history.length) {
+    throw new TypeError('save historyTotal is behind the records it carries');
+  }
+
   // The in-progress action is checked shallowly here; `ActiveAction.restore`
   // reads only the fields it validates, so a bad nested walk cannot crash the
   // sim (worst case the walk ends and the next action starts).
@@ -156,6 +184,8 @@ export function normaliseSave(input: unknown): SimSave {
     pending: agentRaw.pending ? requestList([agentRaw.pending], 'pending')[0]! : null,
     queue: requestList(agentRaw.queue ?? [], 'queue'),
     history: history as AgentSaveState['history'],
+    historyBase,
+    historyTotal,
   };
 
   const carBay =

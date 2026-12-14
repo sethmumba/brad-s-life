@@ -70,7 +70,9 @@ function runDays(seed: number, days: number, resume?: ReturnType<typeof restoreL
   const lines: string[] = [];
   const start = clock.state.dayOfYear;
   for (let d = 0; d < days; d += 1) {
-    const before = agent.history.length;
+    // The action log is trimmed as it grows (step 13.1), so the day's actions
+    // are counted with the log's absolute counter, not its length.
+    const before = agent.log.count;
     for (let t = 0; t < SECONDS_PER_DAY / GAME_SECONDS_PER_STEP; t += 1) {
       clock.tick();
       w.clock = clock.state;
@@ -82,14 +84,17 @@ function runDays(seed: number, days: number, resume?: ReturnType<typeof restoreL
         cash: agent.ledger.cash,
         foodStock: agent.foodStock,
         history: agent.history,
+        historyBase: agent.log.oldestIndex,
+        historyTotal: agent.log.count,
         ...(agent.ledger.rentDay === undefined ? {} : { rentDay: agent.ledger.rentDay }),
       });
     }
     // Only the actions of THIS day, so a resumed life's first day is comparable
     // to the matching day of a continuous run.
-    const kinds = agent.history.slice(before).map((r) => `${r.at}:${r.kind}`).join(',');
+    const dayActions = agent.log.since(before).records;
+    const kinds = dayActions.map((r) => `${r.at}:${r.kind}`).join(',');
     lines.push(
-      `day ${start + d}: actions ${agent.history.length - before} [${kinds}] ` +
+      `day ${start + d}: actions ${dayActions.length} [${kinds}] ` +
         `cash ${agent.ledger.cash.toFixed(0)} debt ${agent.ledger.debt.toFixed(0)} ` +
         `hunger ${agent.needs.hunger.toFixed(0)} energy ${agent.needs.energy.toFixed(0)}`,
     );

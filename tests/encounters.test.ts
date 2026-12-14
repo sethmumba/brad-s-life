@@ -126,7 +126,12 @@ function runDaysWithMeetings(days = 5) {
     agentWorld.clock = clock.state;
     agent.tick(GAME_MINUTES_PER_TICK, agentWorld);
     for (const npc of npcs) npc.tick(GAME_MINUTES_PER_TICK, clock.state);
-    seen = book.observeHistory(agent.history, seen, clock.totalSecondsElapsed * 1000);
+    seen = book.observeHistory(
+      agent.history,
+      seen,
+      clock.totalSecondsElapsed * 1000,
+      agent.log.oldestIndex,
+    );
 
     const pos = agent.position;
     const people = npcs.map((npc) => {
