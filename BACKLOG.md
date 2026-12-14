@@ -22,6 +22,14 @@ instead of into the build (`CLAUDE.md` §10). Review before a phase boundary.
   provider that documents JSON mode.
 - Show the current plan blocks in the HUD (today they are only in SimState for
   the brain inspector, step 6.9).
+- **Traffic fast-forward cost (from Step 12.1 profile).** `Traffic.tick`
+  integrates in fixed 0.05-real-second slices, so at 20× one tick takes
+  ~6.5 ms and drives the whole sim tick to ~9.7 ms — over the 5 ms budget.
+  Live 1× is ~1.1 ms, so this is a fast-forward cost only. Step 12.5: cap the
+  slices per tick and use one coarse step for the far tail at high speeds.
+- **Material count (from Step 12.1 profile).** The scene uses 36 materials,
+  over the "under 15" target. Step 12.3's instancing/atlas pass must merge
+  them; `FINDINGS.md` lists the per-view draw calls to keep under ~300.
 - Chores as smart-object actions (cleaning, laundry, dishes) for the home and
   office interiors (deferred from Step 11.2 point 5 — the step says not to add
   them yet).

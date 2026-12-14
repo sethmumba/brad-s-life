@@ -184,3 +184,51 @@ returns.
 
 **Next:** Phase 11 done. Step 12.1 — profile (draw calls, triangles, sim tick
 time, memory, LLM spend).
+
+## Step 12.1 — Profile
+
+**Done**
+
+- `scripts/profile.mjs` (`npm run profile`) — one reproducible baseline pass, no
+  app changes. Three sections:
+  - **Sim:** builds the real world, agent, NPCs, traffic, pedestrians, animals,
+    dog, school bus and memory watcher, runs 3 game days at 20× after a 300-tick
+    warm-up, and times each part of a tick plus `computeState` + the postMessage
+    clone. Reports avg/p50/p95/max, game-days/s, per-part share and heap.
+  - **Render:** headless Chrome drives the app, counts materials/textures/meshes/
+    programs by traversing the scene, then renders eight fixed views (follow,
+    overview, residential, town centre, farm, airport, indoors home, indoors
+    office) and reports `renderer.info` per view plus render throughput.
+  - **Spend:** reads the local SQLite `cost_log` (or Turso via env), so the LLM
+    spend section survives after real calls are made.
+  Ends with `PROFILE OK` / `PROFILE INVALID` self-check.
+- `FINDINGS.md` — the baseline report: tables, the per-speed traffic measurement,
+  the 10-day flat-heap run, and what each number means for the next steps.
+
+**Findings (short)**
+
+- Live (1×) tick ≈ **1.1 ms**; at 20× it is **9.5–9.7 ms** and **88% of it is
+  `Traffic.tick`** (6.5 ms at 20×, 1.6 ms at 5×, 0.45 ms at 1×). The fixed
+  0.05-real-second slice means fast-forward scales linearly with speed.
+- Render is inside budget everywhere: **61–138 draw calls**, **11–14.5k tris**,
+  **7 shader programs**, 0 textures.
+- **36 materials**, over the "under 15" target.
+- Heap flat after warm-up (10.3 MB over 10 sim days); page heap 16–18 MB.
+- Cost log empty; the provider preset is free, so spend is latency-bound.
+
+**Verify**
+
+- `npx tsc --noEmit` clean. `npm run lint` → No issues found (profile.mjs fixed
+  for `no-useless-assignment`). `npm test` → **78 files, 729 tests passed**.
+- `npm run build` clean (same >500 kB Three note).
+- `npm run profile` (dev server on :5173) → `PROFILE OK`, two runs within ±5%.
+- `node scripts/check-inspect.mjs` → all PASS, 84 calls, no console errors.
+
+**Known issues:** traffic at 20× is over the 5 ms tick budget (backlogged for
+12.5); 36 materials (12.3); real-hardware fps cannot be measured headlessly, so
+the fps figure is software-GL throughput only (owner/12.4). The sim part of the
+profile rebuilds a parallel tick loop rather than importing the worker (a worker
+needs a DOM worker scope), so it must be kept in step with `worker.ts` if the
+tick order changes; it names the same calls in the same order today.
+
+**Next:** Step 12.2 — chunk streaming and LOD.
