@@ -99,9 +99,10 @@ async function main() {
   for (let i = 0; i < 3; i += 1) {
     colours.push(
       await evaluate(`(() => {
-        const g = globalThis.__signals.group.children;
-        const lamps = g.find((c) => c.isInstancedMesh && c.instanceColor);
-        if (!lamps) return null;
+        // Step 12.3: poles are instanced+tinted too, so find the lamps by name.
+        const g = globalThis.__signals.group;
+        const lamps = g.getObjectByName('signal-lamps');
+        if (!lamps || !lamps.instanceColor) return null;
         const a = lamps.instanceColor.array;
         const out = [];
         for (let i = 0; i < lamps.count; i += 1) {

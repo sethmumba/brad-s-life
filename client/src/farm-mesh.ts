@@ -7,11 +7,18 @@
 // Step 12.2: each field is bucketed by its 100 m chunk and streamed, so the
 // farms only draw while the camera is north of town. A field has no cheaper
 // proxy: its one slab already is the far view.
+// Step 12.3: one atlas geometry per crop stage and a per-instance tint, so the
+// season change is an instance-colour write instead of a material swap.
 import * as THREE from 'three';
 import type { Season } from '../../sim/clock.ts';
 import type { CropStage, FarmField } from '../../sim/farm.ts';
 import type { TownMap } from '../../sim/map.ts';
-import { materialFor } from './palette.ts';
+import {
+  atlasCellForColour,
+  atlasGeometry,
+  setInstanceColour,
+  townMaterial,
+} from './palette.ts';
 import type { ChunkStream } from './chunk-stream.ts';
 import { chunkKey } from './chunk-stream.ts';
 
@@ -19,6 +26,7 @@ import { chunkKey } from './chunk-stream.ts';
 // above that to be seen at all.
 const FIELD_Y = 0.13;
 const TRACK_Y = 0.015;
+const TRACK_COLOUR = 0x7a6242;
 
 /** How a crop looks at each stage: bare soil, shoots, grown, ready to cut. */
 const STAGE_COLOUR: Record<CropStage, number> = {
@@ -62,25 +70,38 @@ export function createFarmMesh(
       byChunk.set(key, chunkGroup);
       group.add(chunkGroup);
     }
-    const mesh = new THREE.InstancedMesh(geometry, materialFor(STAGE_COLOUR.bare), 1);
+    const bare = STAGE_COLOUR.bare;
+    const mesh = new THREE.InstancedMesh(
+      atlasGeometry(geometry, atlasCellForColour(bare)),
+      townMaterial,
+      1,
+    );
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     position.set(cx, FIELD_Y, cz);
     scale.set(field.maxX - field.minX, 0.04, field.maxZ - field.minZ);
     matrix.compose(position, quaternion, scale);
     mesh.setMatrixAt(0, matrix);
     mesh.instanceMatrix.needsUpdate = true;
+    setInstanceColour(mesh, 0, bare);
+    // Tagged so the headless check can read the crop stage tint (step 12.3).
+    mesh.userData.field = field.id;
     meshes.push({ field, mesh });
     chunkGroup.add(mesh);
   }
 
   // Dirt track along the farm lane (step 10.1), a brown strip from map data.
   for (const track of map.tracks) {
-    const mesh = new THREE.InstancedMesh(geometry, materialFor(0x7a6242), 1);
+    const mesh = new THREE.InstancedMesh(
+      atlasGeometry(geometry, atlasCellForColour(TRACK_COLOUR)),
+      townMaterial,
+      1,
+    );
     position.set(track.cx, TRACK_Y, track.cz);
     scale.set(track.w, 0.04, track.h);
     matrix.compose(position, quaternion, scale);
     mesh.setMatrixAt(0, matrix);
     mesh.instanceMatrix.needsUpdate = true;
+    setInstanceColour(mesh, 0, TRACK_COLOUR);
     group.add(mesh);
   }
 
@@ -90,7 +111,7 @@ export function createFarmMesh(
 
   function setSeason(season: Season): void {
     for (const { field, mesh } of meshes) {
-      mesh.material = materialFor(STAGE_COLOUR[stageOf(field, season)]);
+      setInstanceColour(mesh, 0, STAGE_COLOUR[stageOf(field, season)]);
     }
   }
 

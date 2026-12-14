@@ -49,6 +49,7 @@ import { NPC_DEFINITIONS } from '../../sim/npcs.ts';
 import { getAppPassword, onAppPassword } from './app-password.ts';
 import { createTown } from './town.ts';
 import { createChunkStream } from './chunk-stream.ts';
+import { atlasGeometry, atlasCellForColour, setInstanceColour, tintedMesh } from './palette.ts';
 import type { ActionKind } from '../../sim/actions.ts';
 import type { SimState } from '../../sim/state.ts';
 import type { WeatherState } from '../../sim/weather.ts';
@@ -72,12 +73,13 @@ scene.fog = new THREE.Fog(skyColor, 40, 140);
 
 // Wider than the built world (x -84..117, z -62..70) by a big margin, so the
 // overview camera at full-map zoom never shows the plane's edge or a void.
-const groundGeometry = new THREE.PlaneGeometry(1200, 1200);
-// The ground colour follows the season (step 10.7), so the flat plane never
-// reads as one green forever. The material is created once and recoloured, not
-// recreated, so the frame loop never allocates or churns shaders.
-const groundMaterial = new THREE.MeshLambertMaterial({ color: SEASON_LOOK.spring.ground });
-const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+// The ground is a one-instance mesh on the town's shared material, tinted per
+// instance, so it costs no material of its own (step 12.3). Its UVs tile the
+// grass atlas cell, and the season colour is an instance-colour write.
+const GROUND_CELL = atlasCellForColour(0x5f8a4a);
+// Repeat the grass cell so it tiles across the plane instead of stretching.
+const groundGeometry = atlasGeometry(new THREE.PlaneGeometry(1200, 1200), GROUND_CELL, 48);
+const ground = tintedMesh(groundGeometry, GROUND_CELL, SEASON_LOOK.spring.ground);
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
 
@@ -1086,7 +1088,7 @@ renderer.setAnimationLoop((nowMs) => {
       fieldSeason = currState.season;
       farmFields.setSeason(currState.season);
       outdoorsMesh.setSeason(currState.season);
-      groundMaterial.color.setHex(SEASON_LOOK[currState.season].ground);
+      setInstanceColour(ground, 0, SEASON_LOOK[currState.season].ground);
     }
     // Festival lights only on their evening (step 10.7). Day-of-year is the
     // same derivation the HUD uses, so the two never disagree.
@@ -1124,8 +1126,9 @@ renderer.setAnimationLoop((nowMs) => {
   }
 
   rig.update(dt);
-  applyViewFog();
-  // Chunk streaming + LOD (step 12.2): one distance test per 100 m square picks
+  // Name pills are planes, so they turn to the camera each frame (step 12.3).
+  npcMeshes.faceCamera(camera);
+  applyViewFog();  // Chunk streaming + LOD (step 12.2): one distance test per 100 m square picks
   // near detail, far proxy or nothing, so draw calls fall wherever the camera
   // stands. Called before the render so this frame draws the new sets.
   chunkStream.update(camera.position.x, camera.position.z, camera.position.y);

@@ -121,12 +121,25 @@ try {
   const first = await evaluate(send, READ);
   console.log('first ', JSON.stringify(first));
 
-  // Does a season change re-colour the fields?
+  // Does a season change re-colour the fields? Step 12.3: fields are instanced
+  // slabs tinted per instance on the shared atlas material, so read the
+  // instance colour (RGB, hex-normalised) rather than a per-material colour.
   const colours = await evaluate(
     send,
     `(() => {
       const farm = window.__farm;
-      const read = () => farm.fields.group.children.map((m) => m.material.color.getHexString());
+      const read = () => {
+        const out = [];
+        farm.fields.group.traverse((o) => {
+          // Only the field slabs are tagged; tracks and chunks are skipped.
+          if (!o.isInstancedMesh || !o.userData.field || !o.instanceColor) return;
+          const a = o.instanceColor.array;
+          out.push(Math.round(a[0] * 255).toString(16).padStart(2, '0')
+            + Math.round(a[1] * 255).toString(16).padStart(2, '0')
+            + Math.round(a[2] * 255).toString(16).padStart(2, '0'));
+        });
+        return out;
+      };
       const out = {};
       for (const season of ['spring', 'summer', 'autumn', 'winter']) {
         farm.fields.setSeason(season);

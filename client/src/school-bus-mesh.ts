@@ -2,14 +2,24 @@
 // along the side street from SimState.school.bus. A bus is a long yellow box with
 // a window band and dark wheels — three meshes, not one per instance, because
 // there is only ever one bus. Three.js lives only in /client.
+// Step 12.3: every part shares the town's atlas material and is tinted per part.
 import * as THREE from 'three';
 import type { SchoolBusState } from '../../sim/school.ts';
-import { materialFor } from './palette.ts';
+import {
+  atlasCellForColour,
+  atlasGeometry,
+  setInstanceColour,
+  tintedMesh,
+  townMaterial,
+} from './palette.ts';
 
 const LENGTH = 9;
 const WIDTH = 2.4;
 const HEIGHT = 2.6;
 const WHEEL_RADIUS = 0.5;
+const BODY_COLOUR = 0xd9b44a;
+const GLASS_COLOUR = 0x9fc6d8;
+const WHEEL_COLOUR = 0x3a3f47;
 
 export interface SchoolBusMesh {
   group: THREE.Group;
@@ -21,25 +31,32 @@ export interface SchoolBusMesh {
 
 export function createSchoolBusMesh(): SchoolBusMesh {
   const group = new THREE.Group();
-  const body = new THREE.Mesh(
+  const body = tintedMesh(
     new THREE.BoxGeometry(WIDTH, HEIGHT, LENGTH),
-    materialFor(0xd9b44a),
+    atlasCellForColour(BODY_COLOUR),
+    BODY_COLOUR,
   );
   body.position.y = HEIGHT / 2 + WHEEL_RADIUS;
   group.add(body);
 
   // Window band, a thin box on each side so the bus reads at a distance.
-  const glass = materialFor(0x9fc6d8);
   for (const side of [-1, 1]) {
-    const band = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.8, LENGTH * 0.78), glass);
+    const band = tintedMesh(
+      new THREE.BoxGeometry(0.06, 0.8, LENGTH * 0.78),
+      atlasCellForColour(GLASS_COLOUR),
+      GLASS_COLOUR,
+    );
     band.position.set((side * WIDTH) / 2, 1.85, 0);
     group.add(band);
   }
 
   // Four wheels in one instanced mesh, so the whole bus is four draw calls.
   const wheels = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.3, 8),
-    materialFor(0x3a3f47),
+    atlasGeometry(
+      new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.3, 8),
+      atlasCellForColour(WHEEL_COLOUR),
+    ),
+    townMaterial,
     4,
   );
   const wheelMatrix = new THREE.Matrix4();
@@ -55,6 +72,7 @@ export function createSchoolBusMesh(): SchoolBusMesh {
       wheelPos.set(x, WHEEL_RADIUS, z);
       wheelMatrix.compose(wheelPos, wheelQuat, unit);
       wheels.setMatrixAt(w, wheelMatrix);
+      setInstanceColour(wheels, w, WHEEL_COLOUR);
       w += 1;
     }
   }

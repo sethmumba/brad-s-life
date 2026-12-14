@@ -3,6 +3,7 @@
 // are skins over sim data — positions, names and the roster come from the
 // worker's SimState, so adding a person needs no change here. The batch shares
 // the crowd's shader and VAT, so all the named people cost one draw call.
+// Step 12.3: every name pill shares one atlas texture and one billboard material.
 // Three.js lives only in /client.
 import * as THREE from 'three';
 import type { NpcState } from '../../sim/state.ts';
@@ -10,18 +11,14 @@ import { createHumanBatch } from './human-mesh.ts';
 import type { HumanBatch, HumanClip } from './human-mesh.ts';
 import { HUMAN_HEIGHT, lookFor } from './human-rig.ts';
 import { planPeople } from './people-lod.ts';
+import { createNameLabels } from './name-labels.ts';
 
 const MAX = 16;
-/** Metres the name pill floats above the head. */
-const LABEL_HEIGHT_M = 0.66;
-const LABEL_CANVAS_W = 384;
-const LABEL_CANVAS_H = 64;
-const LABEL_FONT = '600 24px ui-monospace, Consolas, monospace';
 /** How close the cursor must be, in screen heights, to hover a person. */
 const HOVER_RADIUS = 0.06;
 
 interface Tracked {
-  label: THREE.Sprite;
+  label: THREE.Mesh;
   /** Latest target from the sim. */
   tx: number;
   tz: number;
@@ -44,50 +41,6 @@ interface Tracked {
   placed: boolean;
   /** Distance LOD (step 12.2): false while the camera is far, so not drawn. */
   drawn: boolean;
-}
-
-/** A fixed-size canvas pill with one name; repainted never (names never change). */
-function nameLabel(name: string): THREE.Sprite {
-  const hasDom = typeof document !== 'undefined';
-  const canvas = hasDom ? document.createElement('canvas') : null;
-  if (canvas) {
-    canvas.width = LABEL_CANVAS_W;
-    canvas.height = LABEL_CANVAS_H;
-  }
-  const ctx = canvas?.getContext('2d') ?? null;
-  const texture = new THREE.CanvasTexture(canvas ?? undefined);
-  texture.minFilter = THREE.LinearFilter;
-  const sprite = new THREE.Sprite(
-    new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false }),
-  );
-  sprite.visible = false;
-  if (!ctx || !canvas) return sprite;
-
-  ctx.font = LABEL_FONT;
-  const width = Math.min(
-    LABEL_CANVAS_W,
-    Math.ceil(ctx.measureText(name).width) + 24,
-  );
-  const r = LABEL_CANVAS_H / 2 - 2;
-  ctx.fillStyle = 'rgba(8, 16, 24, 0.8)';
-  ctx.beginPath();
-  ctx.moveTo(2 + r, 2);
-  ctx.lineTo(width - 2 - r, 2);
-  ctx.arcTo(width - 2, 2, width - 2, 2 + r, r);
-  ctx.lineTo(width - 2, LABEL_CANVAS_H - 2 - r);
-  ctx.arcTo(width - 2, LABEL_CANVAS_H - 2, width - 2 - r, LABEL_CANVAS_H - 2, r);
-  ctx.lineTo(2 + r, LABEL_CANVAS_H - 2);
-  ctx.arcTo(2, LABEL_CANVAS_H - 2, 2, LABEL_CANVAS_H - 2 - r, r);
-  ctx.lineTo(2, 2 + r);
-  ctx.arcTo(2, 2, 2 + r, 2, r);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#eaf4ff';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(name, 12, LABEL_CANVAS_H / 2 + 1);
-  texture.needsUpdate = true;
-  sprite.scale.set((LABEL_HEIGHT_M * width) / LABEL_CANVAS_H, LABEL_HEIGHT_M, 1);
-  return sprite;
 }
 
 /** The clip a named person's action reads as, when they are not walking. */
@@ -123,14 +76,17 @@ export interface NpcMesh {
   ids(): readonly string[];
   /** Is this body drawn right now? False when distance LOD dropped it. */
   isDrawn(id: string): boolean;
+  /** Keep the billboard labels facing the camera (called once per frame). */
+  faceCamera(camera: THREE.Camera): void;
 }
 
 export function createNpcMeshes(): NpcMesh {
   const group = new THREE.Group();
   const batch: HumanBatch = createHumanBatch(MAX);
   group.add(batch.mesh);
+  const labels = createNameLabels();
   const byId = new Map<string, Tracked>();
-  const slotIds: (string | null)[] = new Array(MAX).fill(null);
+  const slotIds: string[] = new Array(MAX).fill('');
   // Reused by update(), so the 6 Hz update allocates nothing.
   const distances: number[] = [];
   const wasDrawn: boolean[] = [];
@@ -145,13 +101,13 @@ export function createNpcMeshes(): NpcMesh {
 
   function add(npc: NpcState, slot: number): Tracked {
     batch.setLook(slot, lookFor(npc.id));
-    const label = nameLabel(npc.name);
+    const pill = labels.label(npc.name);
     // Tag for the headless check and the inspector, which find the pill by id.
-    label.userData.npcId = npc.id;
-    label.position.set(npc.x, HUMAN_HEIGHT + 0.35, npc.z);
-    group.add(label);
+    pill.mesh.userData.npcId = npc.id;
+    pill.mesh.position.set(npc.x, HUMAN_HEIGHT + 0.35, npc.z);
+    group.add(pill.mesh);
     const tracked: Tracked = {
-      label,
+      label: pill.mesh,
       tx: npc.x,
       tz: npc.z,
       theading: npc.heading,
@@ -242,7 +198,7 @@ export function createNpcMeshes(): NpcMesh {
     }
     // Bodies past `count` are not drawn, and their labels hide with them.
     for (let j = Math.min(slot, MAX); j < MAX; j += 1) {
-      slotIds[j] = null;
+      slotIds[j] = '';
       slotOwner[j] = null;
     }
     count = slot;
@@ -295,6 +251,13 @@ export function createNpcMeshes(): NpcMesh {
     if (count > 0) batch.upload();
   }
 
+  function faceCamera(camera: THREE.Camera): void {
+    // A billboard is a plane, so it turns to the camera or it is seen edge-on.
+    for (const tracked of byId.values()) {
+      if (tracked.label.visible) tracked.label.quaternion.copy(camera.quaternion);
+    }
+  }
+
   function setHovered(npcId: string | null): void {
     hoveredId = npcId;
     for (const [id, tracked] of byId) tracked.label.visible = id === npcId;
@@ -324,9 +287,10 @@ export function createNpcMeshes(): NpcMesh {
     group,
     update,
     smooth,
+    faceCamera,
     setHovered,
     pickAt,
-    ids: () => slotIds.slice(0, count).filter((id): id is string => id !== null),
+    ids: () => slotIds.slice(0, count).filter((id) => id !== ''),
     isDrawn: (id) => byId.get(id)?.drawn ?? false,
   };
 }

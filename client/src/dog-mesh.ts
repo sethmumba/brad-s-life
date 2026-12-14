@@ -2,8 +2,11 @@
 // instanced boxes (body + head) plus a tail. Visuals are skins over sim data —
 // the pose comes from SimState.dog each tick, smoothed to 60 fps like the NPCs.
 // Three.js lives only in /client.
+// Step 12.3: the three boxes share the town's atlas material and are tinted per
+// mesh, so the dog adds no material.
 import * as THREE from 'three';
 import type { DogState } from '../../sim/dog.ts';
+import { atlasCellForColour, tintedMesh } from './palette.ts';
 
 const BODY_COLOUR = 0x9a6b3c;
 const DARK_COLOUR = 0x5a3f24;
@@ -17,19 +20,18 @@ export interface DogMesh {
 
 export function createDogMesh(): DogMesh {
   const group = new THREE.Group();
-  // One material each, shared: two draw calls for the whole animal.
-  const fur = new THREE.MeshLambertMaterial({ color: BODY_COLOUR });
-  const dark = new THREE.MeshLambertMaterial({ color: DARK_COLOUR });
   const box = new THREE.BoxGeometry(1, 1, 1);
+  const furCell = atlasCellForColour(BODY_COLOUR);
+  const darkCell = atlasCellForColour(DARK_COLOUR);
 
   const holder = new THREE.Group();
-  const body = new THREE.Mesh(box, fur);
+  const body = tintedMesh(box, furCell, BODY_COLOUR);
   body.scale.set(0.5 * SCALE, 0.34 * SCALE, 0.95 * SCALE);
   body.position.y = 0.36 * SCALE;
-  const head = new THREE.Mesh(box, fur);
+  const head = tintedMesh(box, furCell, BODY_COLOUR);
   head.scale.set(0.32 * SCALE, 0.3 * SCALE, 0.32 * SCALE);
   head.position.set(0, 0.5 * SCALE, 0.52 * SCALE);
-  const legs = new THREE.Mesh(box, dark);
+  const legs = tintedMesh(box, darkCell, DARK_COLOUR);
   legs.scale.set(0.44 * SCALE, 0.2 * SCALE, 0.8 * SCALE);
   legs.position.y = 0.09 * SCALE;
   holder.add(body, head, legs);

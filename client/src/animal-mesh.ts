@@ -1,13 +1,15 @@
 // Tier-4 animals on screen (instruction.md step 9.4): birds, ducks, cats and
 // deer, each species one InstancedMesh, so the whole wildlife of the town costs
-// four draw calls. Positions come from SimState.animals (6 Hz); bodies are eased
-// toward their targets each frame like the pedestrians. Species differ by
-// geometry and colour only — the sim knows nothing about how they look.
-// Three.js lives only in /client.
+// ten draw calls and one material. Positions come from SimState.animals (6 Hz);
+// bodies are eased toward their targets each frame like the pedestrians.
+// Species differ by geometry and tint only — the sim knows nothing about how
+// they look. Step 12.3: the town's one atlas material is shared and each
+// species is a per-instance tint. Three.js lives only in /client.
 import * as THREE from 'three';
 import type { AnimalSpecies, AnimalState } from '../../sim/animals.ts';
+import { atlasCellForColour, atlasGeometry, setInstanceColour, townMaterial } from './palette.ts';
 
-/** Per-species body colour; one shared material per species, not per animal. */
+/** Per-species body colour; one material shared by all, a tint per instance. */
 const SPECIES_COLOUR: Record<AnimalSpecies, number> = {
   bird: 0x3a3f4a,
   duck: 0xb9a06a,
@@ -112,13 +114,18 @@ export function createAnimalMesh(): AnimalMesh {
       2,
       6,
     );
-    const material = new THREE.MeshLambertMaterial({
-      color: SPECIES_COLOUR[species],
-    });
-    const mesh = new THREE.InstancedMesh(geometry, material, MAX_PER_SPECIES[species]);
+    const colour = SPECIES_COLOUR[species];
+    const mesh = new THREE.InstancedMesh(
+      atlasGeometry(geometry, atlasCellForColour(colour)),
+      townMaterial,
+      MAX_PER_SPECIES[species],
+    );
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.frustumCulled = false;
     mesh.count = 0;
+    for (let i = 0; i < MAX_PER_SPECIES[species]; i += 1) {
+      setInstanceColour(mesh, i, colour);
+    }
     meshes.set(species, mesh);
     group.add(mesh);
   }

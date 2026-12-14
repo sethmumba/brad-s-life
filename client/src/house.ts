@@ -1,15 +1,23 @@
 // Renders a building from its headless box data (sim/home.ts, sim/office.ts,
-// sim/district.ts). Instanced per colour so a whole building is a handful of
-// draw calls. Geometry and materials are shared across every building, so the
-// whole town uses one small palette rather than a material per box
+// sim/district.ts). Instanced per atlas cell so a whole building is a handful of
+// draw calls. Every box shares one atlas material and is tinted per instance,
+// so the whole town costs one material rather than one per colour
 // (CLAUDE.md §5). Three.js lives only in /client.
 //
 // Step 12.2 adds chunk streaming: boxes are bucketed by the 100 m square they
 // sit in, and each square also gets one flat far proxy slab. Distant squares
 // swap to the proxy (one draw call) and far ones stop drawing at all.
+// Step 12.3 adds the atlas: the per-colour buckets became per-cell buckets with
+// per-instance tints, and the far proxy is a single tinted instance.
 import * as THREE from 'three';
 import type { HouseBox } from '../../sim/home.ts';
-import { materialFor } from './palette.ts';
+import {
+  atlasCellForColour,
+  atlasGeometry,
+  setInstanceColour,
+  tintedMesh,
+  townMaterial,
+} from './palette.ts';
 import type { ChunkStream } from './chunk-stream.ts';
 import { chunkKey } from './chunk-stream.ts';
 
@@ -33,7 +41,7 @@ export function createBuildingMesh(
 ): BuildingMesh {
   const group = new THREE.Group();
 
-  // Bucket by chunk, then by colour: one InstancedMesh per (chunk, colour)
+  // Bucket by chunk, then by atlas cell: one InstancedMesh per (chunk, cell)
   // keeps draw calls low and lets a chunk be hidden on its own.
   const byChunk = new Map<string, HouseBox[]>();
   for (const b of boxes) {
@@ -45,20 +53,26 @@ export function createBuildingMesh(
 
   for (const [key, list] of byChunk) {
     const chunkGroup = new THREE.Group();
-    const byColour = new Map<number, HouseBox[]>();
+    const byCell = new Map<number, HouseBox[]>();
     for (const b of list) {
-      const colour = byColour.get(b.colour);
-      if (colour) colour.push(b);
-      else byColour.set(b.colour, [b]);
+      const cell = atlasCellForColour(b.colour);
+      const bucket = byCell.get(cell);
+      if (bucket) bucket.push(b);
+      else byCell.set(cell, [b]);
     }
-    for (const [colour, colourBoxes] of byColour) {
-      const mesh = new THREE.InstancedMesh(unitBox, materialFor(colour), colourBoxes.length);
-      for (let i = 0; i < colourBoxes.length; i += 1) {
-        const b = colourBoxes[i]!;
+    for (const [cell, cellBoxes] of byCell) {
+      const mesh = new THREE.InstancedMesh(
+        atlasGeometry(unitBox, cell),
+        townMaterial,
+        cellBoxes.length,
+      );
+      for (let i = 0; i < cellBoxes.length; i += 1) {
+        const b = cellBoxes[i]!;
         scratchPosition.set(b.x, b.y, b.z);
         scratchScale.set(b.w, b.h, b.d);
         scratchMatrix.compose(scratchPosition, scratchQuat, scratchScale);
         mesh.setMatrixAt(i, scratchMatrix);
+        setInstanceColour(mesh, i, b.colour);
       }
       mesh.instanceMatrix.needsUpdate = true;
       chunkGroup.add(mesh);
@@ -90,10 +104,11 @@ function farProxy(boxes: readonly HouseBox[]): THREE.Group | null {
     minZ = Math.min(minZ, b.z - b.d / 2);
     maxZ = Math.max(maxZ, b.z + b.d / 2);
   }
-  const mesh = new THREE.InstancedMesh(
+  const proxyBox = source[0]!;
+  const mesh = tintedMesh(
     unitBox,
-    materialFor(source[0]!.colour),
-    1,
+    atlasCellForColour(proxyBox.colour),
+    proxyBox.colour,
   );
   scratchPosition.set((minX + maxX) / 2, FAR_PROXY_HEIGHT / 2, (minZ + maxZ) / 2);
   scratchScale.set(maxX - minX, FAR_PROXY_HEIGHT, maxZ - minZ);

@@ -117,15 +117,16 @@ try {
   console.log('instances', info.instances, 'calls', info.calls, 'tris', info.tris);
 
   // Hover: exercise the label path directly. Bodies are drawn by the shared VAT
-  // batch (step 11.3), so the labels are the only per-NPC sprites left.
+  // batch (step 11.3), so the labels are the only per-NPC meshes left. Step
+  // 12.3 turned the labels from sprites into atlas billboards.
   const hover = await evaluate(
     send,
     `(() => {
       const mesh = window.__npcs;
       const ids = window.__state.npcs ? window.__state.npcs.map((n) => n.id) : [];
       const labelOf = (id) => {
-        const sprite = mesh.group.children.find((c) => c.isSprite && c.userData.npcId === id);
-        return sprite ? sprite.visible : null;
+        const label = mesh.group.children.find((c) => c.isMesh && c.userData.npcId === id);
+        return label ? label.visible : null;
       };
       mesh.setHovered(ids[0]);
       const first = labelOf(ids[0]);

@@ -692,3 +692,43 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   when they come back, so a slot's skin/shirt look is re-set from the body that
   now owns it, and the inspector will not pick an NPC the LOD dropped.
 - **No new dependency.** Plain TypeScript + the existing Three.js instancing.
+
+**Step 12.3 — one atlas, per-instance tints, five materials.**
+- **One data texture replaces 36 materials.** Every repeated mesh (buildings,
+  roofs, roads, cars, planes, the bus, the dog, animals, farm fields, hills,
+  trees, and every NPC's name pill) now draws with the town's one
+  `MeshLambertMaterial` whose `map` is a 4x4 grey-pattern atlas, and the sim
+  colour is written per instance with `setColorAt`. Instance colour multiplies
+  the grey pattern, so the tint alone chooses the palette colour
+  (`client/src/palette.ts`). This is what gets the scene under the "under 15
+  materials, one atlas" target without a material per colour.
+- **The atlas is procedural (canvas), not a downloaded texture.** The patterns
+  are drawn once at load from a seeded RNG, so there is no new asset, no
+  licence, and no dependency. The seed is fixed, so every run draws the same
+  atlas. The atlas is skipped headless: unit tests import client modules in
+  Node, where there is no `document`, and the material still works without the
+  map.
+- **Cell membership is a pure function of the palette entry, not the box.** A
+  sim colour snaps to the nearest `TOWN_PALETTE` entry, and each palette entry
+  has one cell, so a cream wall always uses the panel cell and a tile roof the
+  shingle cell. Add a look = one palette entry (or a new cell) + a tint, never a
+  new material.
+- **The five materials are:** the atlas Lambert (lit town), the unlit glow
+  (traffic lamps, festival bulbs, debug arrows), the night glow (additive
+  windows and lamp heads, one shared opacity), the human VAT `ShaderMaterial`,
+  and the name-label billboard (one texture atlas for every person's name). The
+  hero's own action-label sprite still owns a `SpriteMaterial`; it is one
+  material and not a repeated object, so it stays.
+- **Geometry, not just material, is shared.** `atlasGeometry` caches a UV-
+  remapped copy per (geometry, cell, repeat) in a `WeakMap`, so the hundreds of
+  building/roof chunks reuse sixteen small geometries rather than one per chunk.
+  The remap clamps UVs half a texel inside the cell so a bilinear tap never
+  bleeds a neighbouring pattern onto a wall.
+- **The far proxies became tinted single instances** (`tintedMesh`) instead of
+  their own instanced meshes with a cached material, so a proxy shares the same
+  material and cell system as everything else.
+- **The debug overlays share one vertex-coloured line material.** The lane view
+  and the walk-graph view each used one `LineBasicMaterial` per kind; both now
+  write per-vertex colour and draw with one shared material.
+- **No new dependency.** Plain TypeScript + the existing Three.js instancing and
+  `CanvasTexture`.

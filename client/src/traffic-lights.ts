@@ -2,16 +2,26 @@
 // One instanced head per approach, coloured from the same signal function the
 // cars obey, so what you see is what they see. Three.js 0.187: instance colours
 // per head, one draw call for every light in town.
+// Step 12.3: heads share the town's glow material, poles and stripes share its
+// lit atlas material, all tinted per instance — no materials of their own.
 import * as THREE from 'three';
 import type { LaneJunction } from '../../sim/lanes.ts';
 import { junctionSignals } from '../../sim/signals.ts';
-import type { Signal } from '../../sim/signals.ts';
+import {
+  atlasCellForColour,
+  atlasGeometry,
+  glowMaterial,
+  setInstanceColour,
+  townMaterial,
+} from './palette.ts';
 
 const POLE_HEIGHT = 3;
 const HEAD_RADIUS = 0.22;
+const POLE_COLOUR = 0x39404a;
+const STRIPE_COLOUR = 0xf2f0e6;
 
-const GREEN = new THREE.Color(0x3ddc6a);
-const RED = new THREE.Color(0xff4b3d);
+const GREEN = 0x3ddc6a;
+const RED = 0xff4b3d;
 
 export interface TrafficLightView {
   group: THREE.Group;
@@ -44,8 +54,11 @@ export function createZebraStripes(
     }
   }
   const geometry = new THREE.BoxGeometry(STRIPE_WIDTH, 0.02, 1);
-  const material = new THREE.MeshLambertMaterial({ color: 0xf2f0e6 });
-  const mesh = new THREE.InstancedMesh(geometry, material, stripes.length);
+  const mesh = new THREE.InstancedMesh(
+    atlasGeometry(geometry, atlasCellForColour(STRIPE_COLOUR)),
+    townMaterial,
+    stripes.length,
+  );
   mesh.frustumCulled = false;
   const pos = new THREE.Vector3();
   const quat = new THREE.Quaternion();
@@ -58,6 +71,7 @@ export function createZebraStripes(
     scale.set(1, 1, s.length);
     matrix.compose(pos, quat, scale);
     mesh.setMatrixAt(i, matrix);
+    setInstanceColour(mesh, i, STRIPE_COLOUR);
   });
   mesh.instanceMatrix.needsUpdate = true;
   return mesh;
@@ -72,17 +86,23 @@ export function createTrafficLights(junctions: readonly LaneJunction[]): Traffic
   const count = approaches.length;
 
   const poleGeometry = new THREE.CylinderGeometry(0.06, 0.08, POLE_HEIGHT, 5);
-  const poleMaterial = new THREE.MeshLambertMaterial({ color: 0x39404a });
-  const poles = new THREE.InstancedMesh(poleGeometry, poleMaterial, count);
+  const poles = new THREE.InstancedMesh(
+    atlasGeometry(poleGeometry, atlasCellForColour(POLE_COLOUR)),
+    townMaterial,
+    count,
+  );
   poles.frustumCulled = false;
 
   // The lamp itself: a small sphere on top of the pole, one instance-coloured
   // head per approach so green/red flips without touching materials.
   const lampGeometry = new THREE.SphereGeometry(HEAD_RADIUS, 6, 4);
-  const lampMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const lamps = new THREE.InstancedMesh(lampGeometry, lampMaterial, count);
+  const lamps = new THREE.InstancedMesh(lampGeometry, glowMaterial, count);
+  lamps.name = 'signal-lamps';
   lamps.frustumCulled = false;
-  for (let i = 0; i < count; i += 1) lamps.setColorAt(i, GREEN);
+  for (let i = 0; i < count; i += 1) {
+    setInstanceColour(lamps, i, GREEN);
+    setInstanceColour(poles, i, POLE_COLOUR);
+  }
 
   const scratchPos = new THREE.Vector3();
   const scratchQuat = new THREE.Quaternion();
@@ -116,17 +136,12 @@ export function createTrafficLights(junctions: readonly LaneJunction[]): Traffic
     let i = 0;
     for (const signalRecord of signals) {
       for (const signal of Object.values(signalRecord)) {
-        lamps.setColorAt(i, colourFor(signal));
+        setInstanceColour(lamps, i, signal === 'green' ? GREEN : RED);
         i += 1;
       }
     }
-    if (lamps.instanceColor) lamps.instanceColor.needsUpdate = true;
   }
 
   group.add(poles, lamps);
   return { group, update };
-}
-
-function colourFor(signal: Signal): THREE.Color {
-  return signal === 'green' ? GREEN : RED;
 }

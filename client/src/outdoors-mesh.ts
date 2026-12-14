@@ -6,17 +6,26 @@
 // Step 12.2: hills, forest and river are bucketed by their 100 m chunk and
 // streamed with a far proxy (one canopy-coloured slab per chunk), so the forest
 // costs nothing until the camera is near the hills.
+// Step 12.3: hills, trunks, canopies and water share the town's one material
+// and are tinted per instance; the season re-tint is an instance-colour write.
 import * as THREE from 'three';
 import type { Outdoors, Tree } from '../../sim/outdoors.ts';
 import type { Season } from '../../sim/clock.ts';
 import { SEASON_LOOK } from '../../sim/calendar.ts';
-import { materialFor } from './palette.ts';
+import {
+  atlasCellForColour,
+  atlasGeometry,
+  setInstanceColour,
+  tintedMesh,
+  townMaterial,
+} from './palette.ts';
 import type { ChunkStream } from './chunk-stream.ts';
 import { chunkKey } from './chunk-stream.ts';
 
 const RIVER_Y = 0.05;
 /** Rough canopy-top height of a far tree block, metres. */
 const FAR_CANOPY_Y = 3;
+const TRUNK_COLOUR = 0x7c5738;
 
 export interface OutdoorsMesh {
   group: THREE.Group;
@@ -45,19 +54,30 @@ export function createOutdoorsMesh(outdoors: Outdoors, chunks?: ChunkStream): Ou
     else hillsByChunk.set(key, [hill]);
   }
 
-  // One shared cone geometry, scaled per hill, shared by every hill chunk.
-  const hillGeometry = new THREE.ConeGeometry(1, 1, 7, 1);
-  const hillMaterial = materialFor(0x445c33);
+  // One shared cone geometry per hill chunk, tinted per instance.
+  const hillGeometry = atlasGeometry(new THREE.ConeGeometry(1, 1, 7, 1), atlasCellForColour(0x445c33));
 
   const chunkKeys = new Set([...treesByChunk.keys(), ...hillsByChunk.keys()]);
   const canopies: THREE.InstancedMesh[] = [];
   for (const key of chunkKeys) {
     const chunkGroup = new THREE.Group();
-    for (const hill of hillsByChunk.get(key) ?? []) {
-      const mesh = new THREE.Mesh(hillGeometry, hillMaterial);
-      mesh.position.set(hill.x, hill.height / 2, hill.z);
-      mesh.scale.set(hill.radius, hill.height, hill.radius);
-      chunkGroup.add(mesh);
+    const hills = hillsByChunk.get(key) ?? [];
+    if (hills.length > 0) {
+      const hillMesh = new THREE.InstancedMesh(hillGeometry, townMaterial, hills.length);
+      const matrix = new THREE.Matrix4();
+      const position = new THREE.Vector3();
+      const scale = new THREE.Vector3();
+      const quaternion = new THREE.Quaternion();
+      for (let i = 0; i < hills.length; i += 1) {
+        const hill = hills[i]!;
+        position.set(hill.x, hill.height / 2, hill.z);
+        scale.set(hill.radius, hill.height, hill.radius);
+        matrix.compose(position, quaternion, scale);
+        hillMesh.setMatrixAt(i, matrix);
+        setInstanceColour(hillMesh, i, 0x445c33);
+      }
+      hillMesh.instanceMatrix.needsUpdate = true;
+      chunkGroup.add(hillMesh);
     }
     const trees = treesByChunk.get(key) ?? [];
     if (trees.length > 0) {
@@ -66,10 +86,17 @@ export function createOutdoorsMesh(outdoors: Outdoors, chunks?: ChunkStream): Ou
         new THREE.ConeGeometry(1, 2.4, 5, 1),
         2.5,
         SEASON_LOOK.spring.canopy,
+        atlasCellForColour(SEASON_LOOK.spring.canopy),
       );
       canopies.push(canopy);
       chunkGroup.add(
-        instancedTrees(trees, new THREE.BoxGeometry(0.35, 2.2, 0.35), 1.1, 0x7c5738),
+        instancedTrees(
+          trees,
+          new THREE.BoxGeometry(0.35, 2.2, 0.35),
+          1.1,
+          TRUNK_COLOUR,
+          atlasCellForColour(TRUNK_COLOUR),
+        ),
         canopy,
       );
     }
@@ -80,8 +107,8 @@ export function createOutdoorsMesh(outdoors: Outdoors, chunks?: ChunkStream): Ou
   // River: flat slabs at water level, drawn above the ground plane. One slab
   // list, one draw call; the river is a single narrow strip and stays cheap.
   const water = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(1, 0.12, 1),
-    materialFor(0x5170b0),
+    atlasGeometry(new THREE.BoxGeometry(1, 0.12, 1), atlasCellForColour(0x5170b0)),
+    townMaterial,
     outdoors.river.length,
   );
   const matrix = new THREE.Matrix4();
@@ -89,21 +116,17 @@ export function createOutdoorsMesh(outdoors: Outdoors, chunks?: ChunkStream): Ou
     matrix.makeScale(r.w, 1, r.h);
     matrix.setPosition(r.cx, RIVER_Y, r.cz);
     water.setMatrixAt(i, matrix);
+    setInstanceColour(water, i, 0x5170b0);
   });
   water.instanceMatrix.needsUpdate = true;
   group.add(water);
 
-  // The palette caches materials, so each canopy chunk gets its own copy: the
-  // season tint must not recolour every other cone in the town.
-  const canopyMaterials = canopies.map((canopy) => {
-    const material = (canopy.material as THREE.MeshLambertMaterial).clone();
-    canopy.material = material;
-    return material;
-  });
-
+  // The season tints each canopy chunk's instances, not a material, so every
+  // chunk shares the town's one material.
   function setSeason(season: Season): void {
-    for (const material of canopyMaterials) {
-      material.color.setHex(SEASON_LOOK[season].canopy);
+    const colour = SEASON_LOOK[season].canopy;
+    for (const canopy of canopies) {
+      for (let i = 0; i < canopy.count; i += 1) setInstanceColour(canopy, i, colour);
     }
   }
 
@@ -122,10 +145,11 @@ function farForest(trees: readonly Tree[]): THREE.Group {
     minZ = Math.min(minZ, tree.z);
     maxZ = Math.max(maxZ, tree.z);
   }
-  const mesh = new THREE.InstancedMesh(
+  const canopyColour = SEASON_LOOK.spring.canopy;
+  const mesh = tintedMesh(
     new THREE.BoxGeometry(1, 1, 1),
-    materialFor(SEASON_LOOK.spring.canopy),
-    1,
+    atlasCellForColour(canopyColour),
+    canopyColour,
   );
   const position = new THREE.Vector3((minX + maxX) / 2, FAR_CANOPY_Y, (minZ + maxZ) / 2);
   const scale = new THREE.Vector3(Math.max(maxX - minX, 2), 2, Math.max(maxZ - minZ, 2));
@@ -141,8 +165,13 @@ function instancedTrees(
   geometry: THREE.BufferGeometry,
   lift: number,
   colour: number,
+  cell: number,
 ): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(geometry, materialFor(colour), trees.length);
+  const mesh = new THREE.InstancedMesh(
+    atlasGeometry(geometry, cell),
+    townMaterial,
+    trees.length,
+  );
   const matrix = new THREE.Matrix4();
   const position = new THREE.Vector3();
   const quaternion = new THREE.Quaternion();
@@ -153,6 +182,7 @@ function instancedTrees(
     scale.set(tree.scale, tree.scale, tree.scale);
     matrix.compose(position, quaternion, scale);
     mesh.setMatrixAt(i, matrix);
+    setInstanceColour(mesh, i, colour);
   }
   mesh.instanceMatrix.needsUpdate = true;
   return mesh;

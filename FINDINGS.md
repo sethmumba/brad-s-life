@@ -73,23 +73,29 @@ the 5 ms budget. The 20× number is a fast-forward cost, not a live-play cost.
 
 ## 3. Render (headless Chrome, software GL)
 
-Scene: 169 meshes, **36 materials**, 0 textures, **7 shader programs**.
+Baseline at Step 12.1: 169 meshes, **36 materials**, 0 textures, 7 shader
+programs.
 
-| fixed view | draw calls | triangles |
-|---|---|---|
-| follow (spawn) | 73 | 12,414 |
-| overview (town) | 73 | 12,414 |
-| residential street | 73 | 11,472 |
-| town centre | 102 | 13,170 |
-| farm north | **138** | 14,430 |
-| airport | **138** | 14,376 |
-| indoors at home | 61 | 11,052 |
-| indoors at office | 60 | 11,748 |
+Step 12.3 (instancing audit + atlas) brought that to **156 meshes, 5 materials,
+2 textures, 7 programs** — the two textures are the town atlas and the human
+VAT; the five materials are the atlas Lambert, the unlit glow, the night glow,
+the human VAT shader and the name-label billboard. Draw calls also fell (Sprites
+became instanced billboards).
 
-All under the ~300 draw-call and ~300k triangle budget, so visuals are not the
-problem. **36 materials is over the "under 15" target** (`CLAUDE.md` §5,
-`world.md` §13): that is Step 12.3's job (instancing audit + atlas), not this
-one.
+| fixed view | draw calls 12.1 | draw calls 12.3 | triangles 12.3 |
+|---|---|---|---|
+| follow (spawn) | 73 | 53 | 10,860 |
+| overview (town) | 73 | 53 | 10,860 |
+| residential street | 73 | 59 | 10,908 |
+| town centre | 102 | 75 | 11,256 |
+| farm north | 138 | 61 | 10,992 |
+| airport | 138 | 69 | 10,752 |
+| indoors at home | 61 | 52 | 10,764 |
+| indoors at office | 60 | 50 | 11,628 |
+
+All under the ~300 draw-call and ~300k triangle budget. The **under-15 materials
+and one-atlas targets (`CLAUDE.md` §5, `world.md` §13) are now met** (5
+materials, one 512² atlas), verified by `scripts/check-atlas.mjs`.
 
 Follow-camera throughput in software GL: **12–14 fps** (15–17 indoors across two
 runs). That is the software rasteriser, not real hardware — every prior step
@@ -104,11 +110,8 @@ Local cost log (`lifesim.sqlite`): **0 rows**. The provider plan is free
 resource is latency and the per-game-hour call budget. No data to report until
 the real key is exercised through the proxy.
 
-## 5. What this step changes
-
-Nothing. This is a baseline report only. The concrete follow-ups it hands to
-later Phase 12 steps are recorded in `BACKLOG.md`:
+## 5. What the baseline hands to later steps
 
 - traffic fast-forward cost (Step 12.5, sim optimisation),
-- 36 materials (Step 12.3, instancing + atlas),
+- 36 materials — **done in Step 12.3** (visuals now use 5 materials on one atlas),
 - real-hardware fps (owner, Step 12.4).

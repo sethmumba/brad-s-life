@@ -1,11 +1,20 @@
 // Night life on screen (instruction.md step 9.6): warm lit windows at dusk and
 // street lamps along every road. Both are instanced, so a whole town of lights
 // costs two draw calls. Data comes from /sim/night.ts; this file only draws it.
+// Step 12.3: the glow shares the town's night material and is tinted per
+// instance, so it adds no material of its own.
 import * as THREE from 'three';
 import type { DistrictBuilding } from '../../sim/district.ts';
 import { WINDOW_COLOUR } from '../../sim/district.ts';
 import type { TownMap } from '../../sim/map.ts';
 import { nightLevel, streetLights, windowLit } from '../../sim/night.ts';
+import {
+  atlasCellForColour,
+  atlasGeometry,
+  nightGlowMaterial,
+  setInstanceColour,
+  townMaterial,
+} from './palette.ts';
 
 const LAMP_COLOUR = 0xffd28a;
 const WINDOW_COLOUR_LIT = 0xffd9a0;
@@ -53,34 +62,34 @@ export function createNightMesh(map: TownMap, buildings: readonly DistrictBuildi
     return found;
   });
 
-  const windowGeometry = new THREE.BoxGeometry(1, 1, 1);
-  const windowMaterial = new THREE.MeshBasicMaterial({
-    color: WINDOW_COLOUR_LIT,
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const windowMesh = new THREE.InstancedMesh(windowGeometry, windowMaterial, Math.max(1, windows.length));
+  const windowMesh = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    nightGlowMaterial,
+    Math.max(1, windows.length),
+  );
   windowMesh.frustumCulled = false;
   windowMesh.count = windows.length;
+  for (let i = 0; i < windows.length; i += 1) setInstanceColour(windowMesh, i, WINDOW_COLOUR_LIT);
   group.add(windowMesh);
 
-  // Lamps: one thin capsule per post and one small sphere for the warm head.
+  // Lamps: one thin post per light and one small warm head.
   const lamps = streetLights(map);
-  const postMaterial = new THREE.MeshLambertMaterial({ color: 0x2f3338 });
   const postMesh = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(0.07, 0.09, 1, 4),
-    postMaterial,
+    atlasGeometry(new THREE.CylinderGeometry(0.07, 0.09, 1, 4), atlasCellForColour(0x2f3338)),
+    townMaterial,
     lamps.length,
   );
   const headMesh = new THREE.InstancedMesh(
     new THREE.SphereGeometry(LAMP_RADIUS, 5, 4),
-    new THREE.MeshBasicMaterial({ color: LAMP_COLOUR, transparent: true, opacity: 0 }),
+    nightGlowMaterial,
     lamps.length,
   );
   postMesh.frustumCulled = false;
   headMesh.frustumCulled = false;
+  for (let i = 0; i < lamps.length; i += 1) {
+    setInstanceColour(postMesh, i, 0x2f3338);
+    setInstanceColour(headMesh, i, LAMP_COLOUR);
+  }
   group.add(postMesh, headMesh);
 
   // Scratch objects, allocated once: the frame loop must not allocate (§5).
@@ -111,8 +120,8 @@ export function createNightMesh(map: TownMap, buildings: readonly DistrictBuildi
     if (key === lastKey) return;
     lastKey = key;
     const level = nightLevel({ hour, minute });
-    const headMaterial = headMesh.material as THREE.MeshBasicMaterial;
-    headMaterial.opacity = level;
+    // One shared glow material: opacity is the whole layer's brightness.
+    nightGlowMaterial.opacity = level;
     postMesh.visible = level > 0.02;
     headMesh.visible = level > 0.02;
 
@@ -130,7 +139,6 @@ export function createNightMesh(map: TownMap, buildings: readonly DistrictBuildi
       drawn += 1;
     }
     windowMesh.count = drawn;
-    windowMaterial.opacity = level * 0.9;
     windowMesh.instanceMatrix.needsUpdate = true;
     windowsDrawn = drawn;
   }

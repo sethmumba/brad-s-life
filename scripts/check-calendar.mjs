@@ -131,7 +131,15 @@ try {
     stops: window.__market.market.registry.all().map((o) => o.id),
   })`);
   const stallsDrawn = await evaluate(
-    'window.__market.mesh.group.children.reduce((n, c) => n + (c.count ?? 0), 0)',
+    `(() => {
+      // Stalls are instanced on the shared atlas material with a per-instance
+      // tint, so count instances in the market mesh rather than colours.
+      let n = 0;
+      const g = window.__market.mesh.group;
+      if (!g) return 0;
+      g.traverse((o) => { if (o.isInstancedMesh) n += o.count ?? 0; });
+      return n;
+    })()`,
   );
   console.log(
     `Saturday ${market.weekday === 5 ? 'ok' : 'FAIL'} — stalls ${market.stops.join(',')} — ${stallsDrawn} boxes drawn`,
@@ -146,21 +154,24 @@ try {
   await evaluate(`window.__worker.postMessage({ clockSeconds: ${festival} })`);
   await sleep(1100);
   const lights = await evaluate(`(() => {
-    let visible = false;
-    window.__scene.traverse((o) => {
-      if (o.isInstancedMesh && o.visible && o.count > 0 &&
-          o.material?.color?.getHex?.() === 0xffd28a) visible = true;
-    });
-    return visible;
+    // Step 12.3: bulbs are instances tinted on the shared glow material, so the
+    // layer is found by its name; instance colours are linear, not sRGB hex.
+    const mesh = window.__festival.group.getObjectByName('festival-lights');
+    return Boolean(mesh && mesh.visible && mesh.count > 0);
   })()`);
   const look = await evaluate(`(() => {
-    const ground = window.__scene.children.find(
-      (c) => c.isMesh && c.geometry.type === 'PlaneGeometry',
-    );
+    // The ground is a one-instance mesh on the shared atlas material, tinted
+    // per instance (step 12.3), so read its instance colour.
+    let ground = null;
+    window.__scene.traverse((o) => {
+      if (!ground && o.isInstancedMesh && o.count === 1 && o.instanceColor &&
+          o.geometry.type === 'PlaneGeometry') ground = o;
+    });
+    const a = ground?.instanceColor?.array;
     return {
       hour: window.__state.hour,
       season: window.__state.season,
-      ground: ground ? ground.material.color.getHex() : null,
+      ground: a ? (Math.round(a[0] * 255) << 16) | (Math.round(a[1] * 255) << 8) | Math.round(a[2] * 255) : null,
     };
   })()`);
   console.log(

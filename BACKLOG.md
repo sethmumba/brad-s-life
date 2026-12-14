@@ -29,6 +29,7 @@ instead of into the build (`CLAUDE.md` §10). Review before a phase boundary.
 - **Material count (from Step 12.1 profile).** The scene uses 36 materials,
   over the "under 15" target. Step 12.3's instancing/atlas pass must merge
   them; `FINDINGS.md` lists the per-view draw calls to keep under ~300.
+  *(Done in Step 12.3: 5 materials, one atlas.)*
 - Chores as smart-object actions (cleaning, laundry, dishes) for the home and
   office interiors (deferred from Step 11.2 point 5 — the step says not to add
   them yet).

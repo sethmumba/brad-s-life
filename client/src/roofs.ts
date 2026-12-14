@@ -1,14 +1,20 @@
-// Roofs as one instanced mesh per colour, with a per-building hide list
-// (instruction.md step 11.2). All roofs share a unit box and the town palette,
-// so the whole skyline costs a handful of draw calls; a hidden roof shrinks its
-// own instance to nothing instead of rebuilding the mesh or fading a material,
-// and the draw calls it shares with other roofs simply draw fewer instances.
+// Roofs as one instanced mesh per atlas cell, with a per-building hide list
+// (instruction.md step 11.2, atlas in step 12.3). All roofs share a unit box,
+// the town's one atlas material, and a per-instance tint, so the whole skyline
+// costs a handful of draw calls. A hidden roof shrinks its own instance to
+// nothing instead of rebuilding the mesh or fading a material, and the draw
+// calls it shares with other roofs simply draw fewer instances.
 //
 // Shortcut: hides a roof by scaling its instance, not by swapping instances;
 // fine while roofs are static flats. Rebuild if roofs ever animate.
 import * as THREE from 'three';
-import type { HouseBox, RoofGroup } from '../../sim/home.ts';
-import { materialFor } from './palette.ts';
+import type { RoofGroup } from '../../sim/home.ts';
+import {
+  atlasCellForColour,
+  atlasGeometry,
+  setInstanceColour,
+  townMaterial,
+} from './palette.ts';
 
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
 
@@ -45,6 +51,7 @@ interface TrackedRoof {
   w: number;
   h: number;
   d: number;
+  colour: number;
   mesh: THREE.InstancedMesh;
   index: number;
 }
@@ -52,14 +59,15 @@ interface TrackedRoof {
 export function createRoofMesh(groups: readonly RoofGroup[]): RoofMesh {
   const group = new THREE.Group();
 
-  // Bucket by colour, exactly like createBuildingMesh: one InstancedMesh per
-  // colour. Track each roof's instance so hide/show touches one matrix.
-  const byColour = new Map<number, HouseBox[]>();
+  // Bucket by atlas cell, exactly like createBuildingMesh: one InstancedMesh
+  // per cell. Track each roof's instance so hide/show touches one matrix.
+  const byCell = new Map<number, RoofGroup['boxes'][number][]>();
   for (const roofGroup of groups) {
     for (const box of roofGroup.boxes) {
-      const list = byColour.get(box.colour);
+      const cell = atlasCellForColour(box.colour);
+      const list = byCell.get(cell);
       if (list) list.push(box);
-      else byColour.set(box.colour, [box]);
+      else byCell.set(cell, [box]);
     }
   }
 
@@ -69,15 +77,30 @@ export function createRoofMesh(groups: readonly RoofGroup[]): RoofMesh {
   const scratchMatrix = new THREE.Matrix4();
   const tracked: TrackedRoof[] = [];
 
-  for (const [colour, list] of byColour) {
-    const mesh = new THREE.InstancedMesh(unitBox, materialFor(colour), list.length);
+  for (const [cell, list] of byCell) {
+    const mesh = new THREE.InstancedMesh(
+      atlasGeometry(unitBox, cell),
+      townMaterial,
+      list.length,
+    );
     for (let i = 0; i < list.length; i += 1) {
       const b = list[i]!;
       scratchPosition.set(b.x, b.y, b.z);
       scratchScale.set(b.w, b.h, b.d);
       scratchMatrix.compose(scratchPosition, scratchQuat, scratchScale);
       mesh.setMatrixAt(i, scratchMatrix);
-      tracked.push({ x: b.x, y: b.y, z: b.z, w: b.w, h: b.h, d: b.d, mesh, index: i });
+      setInstanceColour(mesh, i, b.colour);
+      tracked.push({
+        x: b.x,
+        y: b.y,
+        z: b.z,
+        w: b.w,
+        h: b.h,
+        d: b.d,
+        colour: b.colour,
+        mesh,
+        index: i,
+      });
     }
     mesh.instanceMatrix.needsUpdate = true;
     group.add(mesh);

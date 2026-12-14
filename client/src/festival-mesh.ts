@@ -1,12 +1,15 @@
 // The winter festival on screen (instruction.md step 10.7): strings of lights
 // across the park, shown only on the festival evening. One InstancedMesh with
-// an unlit material, so it is a single draw call and adds no real light to the
-// scene. Where and when come from /sim/calendar.ts; Three.js stays in /client.
+// the town's glow material, so it is a single draw call and adds no real light
+// to the scene. Where and when come from /sim/calendar.ts; Three.js stays in
+// /client.
 import * as THREE from 'three';
 import { FESTIVAL_DAY } from '../../sim/calendar.ts';
+import { glowMaterial, setInstanceColour } from './palette.ts';
 
 const LIGHT_Y = 3;
 const STAGE = { x: 22, z: 19 };
+const BULB_COLOUR = 0xffd28a;
 
 export interface FestivalMesh {
   group: THREE.Group;
@@ -36,15 +39,17 @@ export function createFestivalMesh(park: {
 
   const mesh = new THREE.InstancedMesh(
     new THREE.BoxGeometry(0.22, 0.22, 0.22),
-    new THREE.MeshBasicMaterial({ color: 0xffd28a }),
+    glowMaterial,
     bulbs.length,
   );
   const matrix = new THREE.Matrix4();
   bulbs.forEach((bulb, i) => {
     matrix.makeTranslation(bulb.x, LIGHT_Y, bulb.z);
     mesh.setMatrixAt(i, matrix);
+    setInstanceColour(mesh, i, BULB_COLOUR);
   });
   mesh.instanceMatrix.needsUpdate = true;
+  mesh.name = 'festival-lights';
   mesh.visible = false;
   group.add(mesh);
 

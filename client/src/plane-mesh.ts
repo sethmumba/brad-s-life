@@ -2,13 +2,19 @@
 // plane in SimState.planes, moved along the runway from the sim's timetable.
 // There are never many aircraft on the ground, so two groups are created once
 // and hidden when there are fewer flights due. Three.js lives only in /client.
+// Step 12.3: the parts share the town's one atlas material and are tinted per
+// mesh, so an aircraft adds no material.
 import * as THREE from 'three';
 import type { AirportPlaneState } from '../../sim/airport.ts';
-import { materialFor } from './palette.ts';
+import { atlasCellForColour, tintedMesh } from './palette.ts';
 
 const FUSELAGE_LENGTH = 14;
 const FUSELAGE_RADIUS = 1.5;
 const WING_SPAN = 13;
+
+const BODY_COLOUR = 0xe6dcc4;
+const WING_COLOUR = 0xa9b0b8;
+const STRIPE_COLOUR = 0x5170b0;
 
 export interface PlaneMesh {
   group: THREE.Group;
@@ -22,39 +28,44 @@ export interface PlaneMesh {
 function createPlane(): THREE.Group {
   const plane = new THREE.Group();
 
-  const body = new THREE.Mesh(
+  const body = tintedMesh(
     new THREE.CylinderGeometry(FUSELAGE_RADIUS, FUSELAGE_RADIUS * 0.6, FUSELAGE_LENGTH, 8),
-    materialFor(0xe6dcc4),
+    atlasCellForColour(BODY_COLOUR),
+    BODY_COLOUR,
   );
   // Cylinder lies along Y by default; lay it along the runway (X).
   body.rotation.z = Math.PI / 2;
   body.position.y = FUSELAGE_RADIUS + 0.6;
   plane.add(body);
 
-  const nose = new THREE.Mesh(
+  const nose = tintedMesh(
     new THREE.SphereGeometry(FUSELAGE_RADIUS, 8, 6),
-    materialFor(0xe6dcc4),
+    atlasCellForColour(BODY_COLOUR),
+    BODY_COLOUR,
   );
   nose.position.set(FUSELAGE_LENGTH / 2, FUSELAGE_RADIUS + 0.6, 0);
   plane.add(nose);
 
-  const wing = new THREE.Mesh(
+  const wing = tintedMesh(
     new THREE.BoxGeometry(2.4, 0.3, WING_SPAN),
-    materialFor(0xa9b0b8),
+    atlasCellForColour(WING_COLOUR),
+    WING_COLOUR,
   );
   wing.position.y = FUSELAGE_RADIUS + 0.5;
   plane.add(wing);
 
-  const tail = new THREE.Mesh(
+  const tail = tintedMesh(
     new THREE.BoxGeometry(0.3, 2.2, 4),
-    materialFor(0x5170b0),
+    atlasCellForColour(STRIPE_COLOUR),
+    STRIPE_COLOUR,
   );
   tail.position.set(-FUSELAGE_LENGTH / 2 + 1, FUSELAGE_RADIUS + 1.9, 0);
   plane.add(tail);
 
-  const stripe = new THREE.Mesh(
+  const stripe = tintedMesh(
     new THREE.BoxGeometry(FUSELAGE_LENGTH * 0.8, 0.28, FUSELAGE_RADIUS * 2 + 0.06),
-    materialFor(0x5170b0),
+    atlasCellForColour(STRIPE_COLOUR),
+    STRIPE_COLOUR,
   );
   stripe.position.y = FUSELAGE_RADIUS + 0.8;
   plane.add(stripe);

@@ -1,12 +1,21 @@
 // Renders the tiny test map: roads (dark grey), sidewalks and crossings (light
 // grey) as instanced boxes, plus an optional debug overlay of the graph.
 // Three.js lives only in /client; the map data itself stays in /sim/map.ts.
+// Step 12.3: every surface is one instanced mesh per atlas cell, tinted per
+// instance, so the whole map shares the town's one material.
 import * as THREE from 'three';
 import type { Graph } from '../../sim/graph.ts';
 import type { EdgeType } from '../../sim/graph.ts';
 import type { TownMap } from '../../sim/map.ts';
 import { CROSSING_WIDTH, SIDEWALK_WIDTH } from '../../sim/map.ts';
-import { materialFor } from './palette.ts';
+import {
+  atlasCellForColour,
+  atlasGeometry,
+  glowMaterial,
+  lineMaterial,
+  setInstanceColour,
+  townMaterial,
+} from './palette.ts';
 
 const ROAD_Y = 0.01;
 const WALK_Y = 0.02;
@@ -115,7 +124,11 @@ function instancedSegments(
   colour: number,
   y: number,
 ): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(unitBox, materialFor(colour), segments.length);
+  const mesh = new THREE.InstancedMesh(
+    atlasGeometry(unitBox, atlasCellForColour(colour)),
+    townMaterial,
+    segments.length,
+  );
   for (let i = 0; i < segments.length; i += 1) {
     const s = segments[i]!;
     const dx = s.bx - s.ax;
@@ -126,15 +139,28 @@ function instancedSegments(
     scratchScale.set(s.width, 1, length);
     scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
     mesh.setMatrixAt(i, scratchMatrix);
+    setInstanceColour(mesh, i, colour);
   }
   mesh.instanceMatrix.needsUpdate = true;
   return mesh;
 }
 
+// All edges share one gold so the overlay reads as a single network; the type
+// is still read so a future per-type colour is one table entry.
+const KIND_COLOURS: Record<EdgeType, number> = {
+  sidewalk: 0xffc24a,
+  road: 0xffc24a,
+  crossing: 0xffc24a,
+  park_path: 0xffc24a,
+  farm_track: 0xffc24a,
+};
+
 function buildGraphOverlay(graph: Graph): THREE.Group {
   const overlay = new THREE.Group();
   const edges = graph.edges();
   const linePositions = new Float32Array(edges.length * 2 * 3);
+  const lineColours = new Float32Array(edges.length * 2 * 3);
+  const colour = new THREE.Color();
   for (let i = 0; i < edges.length; i += 1) {
     const a = graph.getNode(edges[i]!.from);
     const b = graph.getNode(edges[i]!.to);
@@ -145,32 +171,29 @@ function buildGraphOverlay(graph: Graph): THREE.Group {
     linePositions[o + 3] = b.x;
     linePositions[o + 4] = GRAPH_Y;
     linePositions[o + 5] = b.z;
+    colour.setHex(KIND_COLOURS[edges[i]!.type]);
+    for (const c of [o, o + 3]) {
+      lineColours[c] = colour.r;
+      lineColours[c + 1] = colour.g;
+      lineColours[c + 2] = colour.b;
+    }
   }
   const lineGeom = new THREE.BufferGeometry();
   lineGeom.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
-  overlay.add(
-    new THREE.LineSegments(
-      lineGeom,
-      new THREE.LineBasicMaterial({ color: 0xffc24a }),
-    ),
-  );
+  lineGeom.setAttribute('color', new THREE.BufferAttribute(lineColours, 3));
+  overlay.add(new THREE.LineSegments(lineGeom, lineMaterial));
 
   const nodeIds = graph.nodes();
-  const nodePositions = new Float32Array(nodeIds.length * 3);
+  const nodeGeom = atlasGeometry(new THREE.BoxGeometry(0.35, 0.35, 0.35), 0);
+  const nodes = new THREE.InstancedMesh(nodeGeom, glowMaterial, nodeIds.length);
+  const matrix = new THREE.Matrix4();
   for (let i = 0; i < nodeIds.length; i += 1) {
     const n = nodeIds[i]!;
-    const o = i * 3;
-    nodePositions[o] = n.x;
-    nodePositions[o + 1] = GRAPH_Y;
-    nodePositions[o + 2] = n.z;
+    matrix.makeTranslation(n.x, GRAPH_Y, n.z);
+    nodes.setMatrixAt(i, matrix);
+    setInstanceColour(nodes, i, 0x59e0ff);
   }
-  const nodeGeom = new THREE.BufferGeometry();
-  nodeGeom.setAttribute('position', new THREE.BufferAttribute(nodePositions, 3));
-  overlay.add(
-    new THREE.Points(
-      nodeGeom,
-      new THREE.PointsMaterial({ color: 0x59e0ff, size: 0.8, sizeAttenuation: true }),
-    ),
-  );
+  nodes.instanceMatrix.needsUpdate = true;
+  overlay.add(nodes);
   return overlay;
 }
