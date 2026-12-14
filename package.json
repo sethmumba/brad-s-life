@@ -12,7 +12,8 @@
     "format": "prettier --write .",
     "sim:headless": "node sim/headless.ts",
     "sim:fast-forward": "node sim/fast-forward.ts",
-    "config:check": "node --env-file-if-exists=.env scripts/check-config.mjs"
+    "config:check": "node --env-file-if-exists=.env scripts/check-config.mjs",
+    "progress:archive": "node scripts/archive-progress.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

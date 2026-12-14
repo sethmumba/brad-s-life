@@ -124,7 +124,7 @@ For every step:
 1. State the step number and goal in one sentence.
 2. Do only that step. No extra features, no jumping ahead.
 3. Run the step's "Done when" checks (build, tests, run the app). Fix failures before continuing.
-4. Update `PROGRESS.md` (step number, what changed, how to run it, known issues).
+4. Update `PROGRESS.md` (step number, what changed, how to run it, known issues). After updating PROGRESS.md, run `npm run progress:archive`. PROGRESS.md is append-only: add new entries at the END, never rewrite or truncate it; only the archive script may move old entries, and never read docs/progress-archive.md unless the owner asks.
 5. Commit locally on the `dev` branch with message `step X.Y: short description`. Do not push (see §14).
 6. Run: `node scripts/notify.mjs "Step X.Y done: <2-3 sentence summary, what works, what's next>"`
    - If email is not configured, notify.mjs prints the message and writes it to `notifications.log`. That is fine. Do not stop because of it.

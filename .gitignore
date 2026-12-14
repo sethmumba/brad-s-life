@@ -26,6 +26,9 @@ notifications.log
 # local step screenshots
 shots/
 
+# progress archive backups
+docs/.progress-backup/
+
 # editor / OS
 .DS_Store
 Thumbs.db
