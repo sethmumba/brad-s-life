@@ -207,3 +207,67 @@ instance colour count down.
  (Done.)
 
 (2026-12-14) Tooling: scripts/archive-progress.mjs + `npm run progress:archive` split PROGRESS.md 3915 -> 207 lines, moving 72 entries to docs/progress-archive.md (append-only, verified, backed up).
+
+## Step 11.4 — Click-to-inspect and UI polish
+
+**Done**
+
+- `client/src/pick.ts` — pure, headless picking maths: `nearestScreen`
+  (closest body to the cursor, ties broken by camera depth), `rayFootprintEnter`
+  (slab test against a building footprint extruded to its roof height, returns
+  metres along the ray), and `worldToMini` / `miniToWorld` / `miniScale` for the
+  minimap projection.
+- `client/src/world-index.ts` — one flat index of every clickable building
+  (home, office, shop, the 9 district shells, the 7 services, 4 farms, the
+  airport terminal) built from the same sim data the town draws, plus a
+  smart-object/location id → place name map. No new gameplay data.
+- `client/src/inspector.ts` — the card: clicking Alex, a named person, a car,
+  Alex's car, an animal, Biscuit or a building opens a small panel that names it
+  and shows what it is doing right now, re-read from SimState each tick. `×` or
+  `Esc` closes it; a target that despawns closes the card itself. `inspectText`
+  is pure and unit-tested.
+- `client/src/minimap.ts` — 180 px canvas: roads, building rectangles and door
+  pins painted once into an offscreen canvas, then blitted so a frame only moves
+  dots. Alex is a cyan dot with a ring that pulses while time runs and goes solid
+  when paused; named people are white dots; a faint ring shows the crowd's
+  materialise radius. Clicking the map walks Alex to the nearest path node.
+- `client/src/action-labels.ts` — the verb table lifted out of `main.ts`, now
+  shared by the label above Alex and the inspector card.
+- `main.ts` — a click first tries to inspect (bodies by screen proximity, then a
+  building by ray, compared against the ground hit so a wall in front wins and
+  one behind the pavement does not); only an empty-ground click still queues a
+  walk (step 2.5 unchanged). The building Alex is standing in never intercepts,
+  so his floor stays clickable in the cutaway. Minimap and card live in the HUD
+  corners; the hint card lists the new controls.
+
+**Verify**
+
+- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
+  `npm test` → **77 files, 721 tests passed** (new `tests/inspect.test.ts` 13,
+  `tests/minimap.test.ts` 2).
+- `npm run build` clean (same >500 kB Three note).
+- `node scripts/check-inspect.mjs` (headless Chrome, dev on :5173) → PASS:
+  minimap canvas exists and is painted; card starts hidden; index lists 25
+  buildings; clicking Alex opens "Alex Morgan · walking"; clicking a named
+  person opens their card by name and job ("Diane Morgan", "Sam Okafor"); a
+  roof click in overview opens the school's card ("Brightwater Primary School ·
+  school"); a ground click still queues a walk (`null → "-80,5"`); `Esc` closes
+  the card; **no console errors**.
+- Draw cost: minimap and card are DOM/canvas, so the WebGL frame is unchanged —
+  follow view **67–84 calls / 11.5–18.6k tris**, overview **134 calls / 13.5k
+  tris**. Headless software-GL fps 21–37, as before; the 180 px canvas repaints
+  at 6 Hz, not per frame.
+- Screenshot: `shots/step114-inspect.jpg` (overview, school card open, minimap
+  with Alex's dot and the crowd ring).
+
+**Known issues:** the inspector picks bodies by screen proximity to a single
+torso point, not a true ray, so a very thin animal needs the cursor close; two
+bodies overlapping at the same pixel resolve by depth, which can differ from
+what the silhouette shows. Buildings are clickable only from their block test,
+so a roof overhang past the footprint is not clickable. The minimap is
+north-up and fixed-scale (no rotation, no zoom) and does not draw cars, animals
+or pedestrians — only named people. The map's building rects come from
+footprints, so two buildings that share a footprint (a shell plus a shed) draw
+as one box.
+
+**Next:** Step 11.5 — sound (optional).

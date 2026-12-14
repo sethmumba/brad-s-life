@@ -630,3 +630,11 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   when the interior unloads. Making them real Tier-2 NPCs is a different step.
 - **No new dependency.** Everything is the existing Three.js build; the check is
   the existing CDP pattern.
+- **Click-to-inspect is screen-space for bodies, ray-vs-block for buildings
+  (step 11.4).** The VAT humans have no instance matrix for `Raycaster`, so
+  bodies are picked by projecting one torso point and taking the nearest within
+  a screen radius (the same rule as the NPC name hover). Buildings have real
+  footprints in sim data, so a slab test against each footprint extruded to
+  roof height is exact and cheap — and it is compared against the ground hit, so
+  a wall in front of the pavement wins and one behind it does not. No new
+  dependency.

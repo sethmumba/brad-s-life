@@ -3,8 +3,10 @@
 import { hudButton, hudPanel } from './hud-root.ts';
 
 const LINES = [
-  'CLICK   queue a walk to the nearest path node',
+  'CLICK   inspect what you point at · empty ground walks there',
+  'ESC     close the inspector card',
   'HOVER   point at a named person to see their name',
+  'MINIMAP click the map to walk · cyan dot is Alex',
   'FOLLOW  drag orbit · scroll zoom · F free-fly · M map',
   'FLY     WASD move, Q/E down/up, Shift fast, drag look',
   'MAP     left-drag pan · right/Alt-drag orbit · scroll zoom to cursor',

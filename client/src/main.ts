@@ -16,7 +16,7 @@ import { createPlaneMesh } from './plane-mesh.ts';
 import { createOutdoorsMesh } from './outdoors-mesh.ts';
 import { createFestivalMesh } from './festival-mesh.ts';
 import { cropStage } from '../../sim/farm.ts';
-import { createCharacter } from './character.ts';
+import { createCharacter, CHARACTER_Y } from './character.ts';
 import type { CharacterPose } from './character.ts';
 import { createHumanBatch, syncHumansWithScene } from './human-mesh.ts';
 import type { HumanBatch } from './human-mesh.ts';
@@ -37,6 +37,14 @@ import { createNeedsPanel } from './needs-panel.ts';
 import { createStatsOverlay } from './stats.ts';
 import { createCostLogPanel } from './cost-log-panel.ts';
 import { createBrainInspector } from './brain-inspector.ts';
+import { ACTION_LABELS } from './action-labels.ts';
+import { createInspector } from './inspector.ts';
+import { createMinimap } from './minimap.ts';
+import { createWorldIndex, describePerson } from './world-index.ts';
+import type { WorldIndex } from './world-index.ts';
+import { nearestScreen, rayFootprintEnter } from './pick.ts';
+import type { ScreenCandidate } from './pick.ts';
+import { NPC_DEFINITIONS } from '../../sim/npcs.ts';
 import { getAppPassword, onAppPassword } from './app-password.ts';
 import { createTown } from './town.ts';
 import type { ActionKind } from '../../sim/actions.ts';
@@ -369,6 +377,14 @@ scene.add(weatherMesh.group);
 // Same reason: lets the headless check read the walking character's transform.
 (globalThis as { __character?: THREE.Group }).__character = character.group;
 
+// Everything a click can name, built once from the sim data the town is drawn
+// from (step 11.4). A card never invents state: it reads what the index and the
+// worker's SimState already hold.
+const worldIndex = createWorldIndex(world);
+(globalThis as {
+  __worldIndex?: WorldIndex;
+}).__worldIndex = worldIndex;
+
 const rig = createCameraRig(camera, character.group, renderer.domElement);
 // Debug handles for the headless check (same pattern as __cam): read whether
 // the camera was told it is indoors, and drive the rig directly.
@@ -381,25 +397,7 @@ const rig = createCameraRig(camera, character.group, renderer.domElement);
 // ---- Action pose + label ----
 // Visuals are skins over sim data: the sim posts the action kind and target id,
 // the client only decides how to draw it. Cheap stand-in poses for Step 3.6.
-const ACTION_LABELS: Record<ActionKind, string> = {
-  go_to: 'walking',
-  drive_to: 'driving',
-  eat: 'eating',
-  sleep: 'sleeping',
-  shower: 'showering',
-  use_toilet: 'toilet',
-  relax: 'relaxing',
-  work: 'working',
-  buy: 'shopping',
-  fly: 'travelling',
-  heal: 'at the doctor',
-  exercise: 'exercising',
-  study: 'studying',
-  pay_bills: 'paying bills',
-  hike: 'hiking',
-  talk_to: 'talking',
-  wait: 'waiting',
-};
+// The verb table is shared with the click-to-inspect card (step 11.4).
 const ACTION_POSES: Partial<Record<ActionKind, CharacterPose>> = {
   sleep: 'lie',
   relax: 'sit',
@@ -436,14 +434,20 @@ function applyAction(state: SimState): void {
 }
 // ---------------------------
 
-// ---- Click to move ----
+// ---- Click to inspect / click to move (steps 2.5, 11.4) ----
 // A click (pointer down + up with little movement, so camera drags do not move
-// the character) raycasts the ground plane, snaps to the nearest graph node and
-// asks the worker to walk there.
+// the character) first asks what the cursor is on: a named person, Alex, a car,
+// the dog, an animal, or a building block. Anything else raycasts the ground
+// plane, snaps to the nearest graph node and asks the worker to walk there.
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const hitPoint = new THREE.Vector3();
+const projected = new THREE.Vector3();
+// How close, in screen heights, the cursor must be to a body to pick it.
+const BODY_PICK_RADIUS = 0.05;
+// Reused so a click allocates nothing.
+const candidates: ScreenCandidate[] = [];
 
 let downX = 0;
 let downY = 0;
@@ -453,8 +457,157 @@ renderer.domElement.addEventListener('pointerdown', (event) => {
   downY = event.clientY;
 });
 
+/** Project a world point to canvas pixels; false when behind the camera. */
+function toScreen(x: number, y: number, z: number): ScreenCandidate | null {
+  const depth = Math.hypot(x - camera.position.x, y - camera.position.y, z - camera.position.z);
+  projected.set(x, y, z).project(camera);
+  // A point behind the camera projects to an outside NDC, so both axes must be
+  // inside the frustum, not just z.
+  if (projected.z < -1 || projected.z > 1) return null;
+  if (projected.x < -1 || projected.x > 1 || projected.y < -1 || projected.y > 1) return null;
+  return {
+    id: '',
+    px: ((projected.x + 1) / 2) * window.innerWidth,
+    py: ((1 - projected.y) / 2) * window.innerHeight,
+    depth,
+  };
+}
+
+/**
+ * Nearest building block the click ray enters before it meets the ground. `t`
+ * is metres along the ray, the same unit as `groundDistance`, so a wall in
+ * front of the pavement wins and one behind it does not.
+ */
+function buildingAtRay(groundDistance: number, insideId: string | null): string | null {
+  const origin = raycaster.ray.origin;
+  const dir = raycaster.ray.direction;
+  let bestId: string | null = null;
+  let bestDistance = Infinity;
+  for (const building of worldIndex.buildings) {
+    // The building Alex is standing in is drawn cutaway; a click on its floor is
+    // meant for the floor, so it never intercepts.
+    if (building.id === insideId) continue;
+    const t = rayFootprintEnter(
+      origin.x,
+      origin.y,
+      origin.z,
+      dir.x,
+      dir.y,
+      dir.z,
+      building.rect,
+      building.height,
+    );
+    if (t === null || t >= groundDistance || t >= bestDistance) continue;
+    bestDistance = t;
+    bestId = building.id;
+  }
+  return bestId;
+}
+
+function inspectClick(clientX: number, clientY: number): boolean {
+  const state = currState;
+  if (!state) return false;
+  const radius = window.innerHeight * BODY_PICK_RADIUS;
+  candidates.length = 0;
+
+  // Alex first: he is the one body that never hides in the crowd.
+  const alex = toScreen(state.character.x, CHARACTER_Y * 0.55, state.character.z);
+  if (alex) {
+    alex.id = 'alex';
+    candidates.push(alex);
+  }
+  for (const npc of state.npcs ?? []) {
+    const p = toScreen(npc.x, CHARACTER_Y * 0.55, npc.z);
+    if (p) {
+      p.id = `npc:${npc.id}`;
+      candidates.push(p);
+    }
+  }
+  for (const car of state.cars ?? []) {
+    const p = toScreen(car.x, 0.8, car.z);
+    if (p) {
+      p.id = `car:${car.id}`;
+      candidates.push(p);
+    }
+  }
+  if (state.playerCar) {
+    const p = toScreen(state.playerCar.x, 0.9, state.playerCar.z);
+    if (p) {
+      p.id = 'playerCar';
+      candidates.push(p);
+    }
+  }
+  for (const animal of state.animals ?? []) {
+    const p = toScreen(animal.x, animal.y + 0.4, animal.z);
+    if (p) {
+      p.id = `animal:${animal.id}`;
+      candidates.push(p);
+    }
+  }
+  if (state.dog) {
+    const p = toScreen(state.dog.x, 0.5, state.dog.z);
+    if (p) {
+      p.id = 'dog';
+      candidates.push(p);
+    }
+  }
+
+  const hit = nearestScreen(candidates, clientX, clientY, radius);
+  if (hit) {
+    showInspect(hit.id);
+    return true;
+  }
+
+  // No body under the cursor: a wall or roof might be. Compare the building
+  // against the ground hit, so clicking the pavement in front of a shop still
+  // walks there instead of opening the shop's card.
+  ndc.x = (clientX / window.innerWidth) * 2 - 1;
+  ndc.y = -(clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(ndc, camera);
+  if (!raycaster.ray.intersectPlane(groundPlane, hitPoint)) return false;
+  const groundDistance = raycaster.ray.origin.distanceTo(hitPoint);
+  const inside = worldIndex.buildingAt(state.character.x, state.character.z);
+  const buildingId = buildingAtRay(groundDistance, inside?.id ?? null);
+  if (buildingId) {
+    showInspect(`building:${buildingId}`);
+    return true;
+  }
+  return false;
+}
+
+/** Map a "kind:id" string from the pick list to the inspector's target. */
+function showInspect(id: string): void {
+  const [kind, ...rest] = id.split(':');
+  const value = rest.join(':');
+  switch (kind) {
+    case 'alex':
+      inspector.show({ kind: 'alex' });
+      break;
+    case 'npc':
+      inspector.show({ kind: 'npc', id: value });
+      break;
+    case 'car':
+      inspector.show({ kind: 'car', id: Number(value) });
+      break;
+    case 'playerCar':
+      inspector.show({ kind: 'playerCar' });
+      break;
+    case 'animal':
+      inspector.show({ kind: 'animal', id: Number(value) });
+      break;
+    case 'dog':
+      inspector.show({ kind: 'dog' });
+      break;
+    case 'building':
+      inspector.show({ kind: 'building', id: value });
+      break;
+  }
+  if (currState) inspector.update(currState);
+}
+
 renderer.domElement.addEventListener('pointerup', (event) => {
   if (Math.hypot(event.clientX - downX, event.clientY - downY) > 5) return;
+  if (inspectClick(event.clientX, event.clientY)) return;
   ndc.x = (event.clientX / window.innerWidth) * 2 - 1;
   ndc.y = -(event.clientY / window.innerHeight) * 2 + 1;
   raycaster.setFromCamera(ndc, camera);
@@ -611,6 +764,34 @@ const stats = createStatsOverlay(renderer, hudRoot['top-left']);
 const brainInspector = createBrainInspector(stats.debug);
 createHint(hudRoot['bottom-left']);
 
+// Click-to-inspect card (step 11.4): a named person, a car, an animal, Alex or a
+// building. It reads the same SimState the rest of the HUD reads, so an open
+// card tracks what the clicked thing is doing.
+const npcById = new Map(NPC_DEFINITIONS.map((npc) => [npc.id, npc]));
+const inspector = createInspector(
+  hudRoot['top-left'],
+  worldIndex,
+  (id) => {
+    const npc = npcById.get(id);
+    return npc ? { name: npc.name, job: describePerson(npc) } : undefined;
+  },
+);
+(globalThis as { __inspector?: typeof inspector }).__inspector = inspector;
+
+// Minimap (step 11.4): roads, buildings and doors once, then Alex and the named
+// people as moving dots. A click on the map walks Alex to the nearest node.
+const minimap = createMinimap(
+  hudRoot['top-right'],
+  world,
+  worldIndex,
+  (x, z) => {
+    const node = map.graph.nearest(x, z);
+    if (!node) return;
+    worker.postMessage({ walkTo: node.id });
+  },
+);
+(globalThis as { __minimap?: typeof minimap }).__minimap = minimap;
+
 // Camera-mode button: one toggle, map overview on / back to Alex off.
 const cameraButton = hudButton('Map');
 cameraButton.title = 'Overview camera (M)';
@@ -650,6 +831,8 @@ worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   lifeLog.update(event.data);
   dialogueBubble.update(event.data);
   brainInspector.update(event.data);
+  inspector.update(event.data);
+  minimap.update(event.data);
   if (event.data.npcs) npcMeshes.update(event.data.npcs);
   if (event.data.dog) dogMesh.update(event.data.dog);
   crowdMesh.update(event.data.crowd?.people ?? []);
