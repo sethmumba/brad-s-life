@@ -557,7 +557,7 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   	alk_to only counts once the sim actually started it, so a rejected or
   never-run LLM decision can never change a score. This also makes a headless
   day score exactly like the live app.
-- **No new dependency** — the client, handler and both stores reuse the existing
+- **No new dependency** - the client, handler and both stores reuse the existing
   Store/etch shape.
 
 ## Step 10.3
@@ -654,3 +654,15 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **Beds, not positional sources.** Three looping filtered-noise beds with
   distance- and hour-shaped gains, rather than many 3D panners: one master gain,
   one lowpass/highpass/bandpass. A scatter of chirp oscillators adds bird texture.
+
+**Step 12.1 â€” profiling is a script, not a runner.**
+- **`scripts/profile.mjs` rebuilds the worker's tick loop** instead of importing
+  `worker.ts`, because a Web Worker entry reads `self`/`postMessage` and cannot
+  run in Node. The script names the same sim calls in the same order; if the
+  worker's tick order changes, keep the script in step (noted in PROGRESS).
+- **Render cost is measured in headless Chrome with software GL.** It is the only
+  GPU available to an automated check here, so the fps line is throughput, not
+  real hardware; real-hardware fps is left to the owner (Step 12.4).
+- **No new dependency.** `node:sqlite` (already used by the store), a CDP
+  websocket from the built-in `WebSocket`, and `performance.now` cover every
+  number.
