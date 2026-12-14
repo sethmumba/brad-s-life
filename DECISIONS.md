@@ -666,3 +666,29 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 - **No new dependency.** `node:sqlite` (already used by the store), a CDP
   websocket from the built-in `WebSocket`, and `performance.now` cover every
   number.
+
+**Step 12.2 — 100 m chunks with a flat far proxy and distance LOD.**
+- **Chunk size comes from `world.md` §2 (~100 m squares)**, and chunk membership
+  is a pure function of a box's own sim position (`chunkKey`), so nothing about
+  the sim changes and the same seed always streams the same squares. The chunker
+  (`client/src/chunk-stream.ts`) is client-side only; `/sim` and `/mind` stay
+  untouched.
+- **Far detail is one flat slab per chunk**, not a lower-poly copy of the real
+  buildings: a single instanced box coloured from that chunk's wall boxes. It is
+  the cheapest possible stand-in, the fog hides the switch, and it keeps the
+  "fallback" rule simple (if a proxy is wrong, delete it and the chunk falls back
+  to its real detail inside the far band).
+- **Roads and sidewalks are not chunked.** They are one instanced mesh each for
+  the whole map, flat, and already cheap; chunking them would add groups and
+  frustum tests for no draw-call saving.
+- **Streaming ranges stretch with camera altitude (capped at 260 m).** Without
+  it the 175 m overview camera would be past the unload distance and the whole
+  map would disappear; the cap stops a free-fly camera from stretching to
+  infinity.
+- **Named people get distance LOD; crowds and pedestrians do not.** The sim
+  already materialises those near Alex (steps 9.1, 9.2), so only named NPCs are
+  drawn across the whole map. Their bodies are dropped from the human batch by
+  camera distance with a 4 m hysteresis band. Bodies are packed into batch slots
+  when they come back, so a slot's skin/shirt look is re-set from the body that
+  now owns it, and the inspector will not pick an NPC the LOD dropped.
+- **No new dependency.** Plain TypeScript + the existing Three.js instancing.

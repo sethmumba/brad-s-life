@@ -321,6 +321,13 @@ async function profileBrowser() {
     const render = async (setup) => {
       await evaluate(send, 'window.__renderer.setAnimationLoop(null)');
       if (setup) await evaluate(send, setup);
+      // The frame loop is stopped here, so drive the chunk streamer (step 12.2)
+      // for this view by hand; otherwise the LOD sets stay where the app left
+      // them and every view would report the same draw calls.
+      await evaluate(
+        send,
+        `window.__chunks?.update(window.__cam.position.x, window.__cam.position.z, window.__cam.position.y)`,
+      );
       await sleep(300);
       await evaluate(send, 'window.__renderer.render(window.__scene, window.__cam)');
       await sleep(200);
@@ -335,6 +342,10 @@ async function profileBrowser() {
     const fps = async (setup) => {
       await evaluate(send, 'window.__renderer.setAnimationLoop(null)');
       if (setup) await evaluate(send, setup);
+      await evaluate(
+        send,
+        `window.__chunks?.update(window.__cam.position.x, window.__cam.position.z, window.__cam.position.y)`,
+      );
       await sleep(200);
       return evaluate(
         send,

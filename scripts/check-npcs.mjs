@@ -105,8 +105,7 @@ try {
       const npcs = window.__state.npcs || [];
       return {
         npcs,
-        children: window.__npcs.group.children.length,
-        pickables: window.__npcs.pickables().length,
+        instances: window.__npcs.ids().length,
         calls: r.info.render.calls,
         tris: r.info.render.triangles,
       };
@@ -115,27 +114,25 @@ try {
   console.log('bodies', JSON.stringify(info.npcs.map((n) => ({
     id: n.id, name: n.name, x: Math.round(n.x), z: Math.round(n.z), action: n.action,
   })), null, 0));
-  console.log('instances', info.children, 'pickables', info.pickables,
-    'calls', info.calls, 'tris', info.tris);
+  console.log('instances', info.instances, 'calls', info.calls, 'tris', info.tris);
 
-  // Hover: exercise the label path directly (raycasting needs a real pointer,
-  // which headless Chrome can send, but this proves the sprite/label wiring).
+  // Hover: exercise the label path directly. Bodies are drawn by the shared VAT
+  // batch (step 11.3), so the labels are the only per-NPC sprites left.
   const hover = await evaluate(
     send,
     `(() => {
       const mesh = window.__npcs;
+      const ids = window.__state.npcs ? window.__state.npcs.map((n) => n.id) : [];
       const labelOf = (id) => {
-        const holder = mesh.group.children.find((c) => c.children[0]?.userData.npcId === id);
-        return holder ? holder.children[1].visible : null;
+        const sprite = mesh.group.children.find((c) => c.isSprite && c.userData.npcId === id);
+        return sprite ? sprite.visible : null;
       };
-      const ids = (window.__state.npcs || []).map((n) => n.id);
       mesh.setHovered(ids[0]);
       const first = labelOf(ids[0]);
       mesh.setHovered(ids[1]);
       const firstAfter = labelOf(ids[0]);
       const second = labelOf(ids[1]);
-      const geometry = mesh.pickables()[0]?.geometry?.type;
-      return { ids, first, firstAfter, second, geometry };
+      return { ids, first, firstAfter, second };
     })()`,
   );
   console.log('hover labels', JSON.stringify(hover));

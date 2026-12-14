@@ -3,11 +3,17 @@
 // drawn from map data. A handful of instanced meshes, so the whole north end of
 // the map costs a few draw calls. Data comes from /sim/farm.ts; this file only
 // draws it. Three.js lives only in /client.
+//
+// Step 12.2: each field is bucketed by its 100 m chunk and streamed, so the
+// farms only draw while the camera is north of town. A field has no cheaper
+// proxy: its one slab already is the far view.
 import * as THREE from 'three';
 import type { Season } from '../../sim/clock.ts';
 import type { CropStage, FarmField } from '../../sim/farm.ts';
 import type { TownMap } from '../../sim/map.ts';
 import { materialFor } from './palette.ts';
+import type { ChunkStream } from './chunk-stream.ts';
+import { chunkKey } from './chunk-stream.ts';
 
 // The farmsteads' own ground slabs top out at 0.1, so a field has to float just
 // above that to be seen at all.
@@ -32,6 +38,7 @@ export function createFarmMesh(
   fields: readonly FarmField[],
   map: TownMap,
   stageOf: (field: FarmField, season: Season) => CropStage,
+  chunks?: ChunkStream,
 ): FarmMesh {
   const group = new THREE.Group();
 
@@ -42,17 +49,28 @@ export function createFarmMesh(
   const quaternion = new THREE.Quaternion();
   const scale = new THREE.Vector3();
 
-  // One instanced slab per field; the season swaps the material.
+  // One instanced slab per field, held inside its chunk's group so the whole
+  // block of fields can unload at once.
+  const byChunk = new Map<string, THREE.Group>();
   for (const field of fields) {
+    const cx = (field.minX + field.maxX) / 2;
+    const cz = (field.minZ + field.maxZ) / 2;
+    const key = chunkKey(cx, cz);
+    let chunkGroup = byChunk.get(key);
+    if (!chunkGroup) {
+      chunkGroup = new THREE.Group();
+      byChunk.set(key, chunkGroup);
+      group.add(chunkGroup);
+    }
     const mesh = new THREE.InstancedMesh(geometry, materialFor(STAGE_COLOUR.bare), 1);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    position.set((field.minX + field.maxX) / 2, FIELD_Y, (field.minZ + field.maxZ) / 2);
+    position.set(cx, FIELD_Y, cz);
     scale.set(field.maxX - field.minX, 0.04, field.maxZ - field.minZ);
     matrix.compose(position, quaternion, scale);
     mesh.setMatrixAt(0, matrix);
     mesh.instanceMatrix.needsUpdate = true;
     meshes.push({ field, mesh });
-    group.add(mesh);
+    chunkGroup.add(mesh);
   }
 
   // Dirt track along the farm lane (step 10.1), a brown strip from map data.
@@ -64,6 +82,10 @@ export function createFarmMesh(
     mesh.setMatrixAt(0, matrix);
     mesh.instanceMatrix.needsUpdate = true;
     group.add(mesh);
+  }
+
+  if (chunks) {
+    for (const [key, chunkGroup] of byChunk) chunks.add(key, chunkGroup);
   }
 
   function setSeason(season: Season): void {

@@ -9,6 +9,7 @@ import type { NpcState } from '../../sim/state.ts';
 import { createHumanBatch } from './human-mesh.ts';
 import type { HumanBatch, HumanClip } from './human-mesh.ts';
 import { HUMAN_HEIGHT, lookFor } from './human-rig.ts';
+import { planPeople } from './people-lod.ts';
 
 const MAX = 16;
 /** Metres the name pill floats above the head. */
@@ -41,6 +42,8 @@ interface Tracked {
   wasMoving: boolean;
   /** Set once the body has been seen, so the first paint does not slide. */
   placed: boolean;
+  /** Distance LOD (step 12.2): false while the camera is far, so not drawn. */
+  drawn: boolean;
 }
 
 /** A fixed-size canvas pill with one name; repainted never (names never change). */
@@ -107,8 +110,9 @@ function clipForAction(action: NpcState['action']): HumanClip {
 
 export interface NpcMesh {
   group: THREE.Group;
-  /** Retarget every NPC body from the latest state (6 Hz). */
-  update(npcs: readonly NpcState[]): void;
+  /** Retarget every NPC body from the latest state (6 Hz). Bodies far from
+   *  the camera are dropped (step 12.2 distance LOD). */
+  update(npcs: readonly NpcState[], cameraX?: number, cameraZ?: number): void;
   /** Ease the bodies toward their targets every frame, so 6 Hz reads smooth. */
   smooth(dtSeconds: number): void;
   /** Show the name of whichever NPC is hovered; null hides all labels. */
@@ -117,6 +121,8 @@ export interface NpcMesh {
   pickAt(ndcX: number, ndcY: number, camera: THREE.Camera): string | null;
   /** Ids currently drawn, in batch-slot order, for checks and the HUD. */
   ids(): readonly string[];
+  /** Is this body drawn right now? False when distance LOD dropped it. */
+  isDrawn(id: string): boolean;
 }
 
 export function createNpcMeshes(): NpcMesh {
@@ -125,7 +131,14 @@ export function createNpcMeshes(): NpcMesh {
   group.add(batch.mesh);
   const byId = new Map<string, Tracked>();
   const slotIds: (string | null)[] = new Array(MAX).fill(null);
+  // Reused by update(), so the 6 Hz update allocates nothing.
+  const distances: number[] = [];
+  const wasDrawn: boolean[] = [];
+  // The body whose look each batch slot was painted for. LOD packs bodies into
+  // different slots as they come and go, so a slot's colours must follow it.
+  const slotOwner: (string | null)[] = new Array(MAX).fill(null);
   let count = 0;
+  let hoveredId: string | null = null;
 
   // Scratch for the screen-space hover test.
   const projected = new THREE.Vector3();
@@ -133,6 +146,8 @@ export function createNpcMeshes(): NpcMesh {
   function add(npc: NpcState, slot: number): Tracked {
     batch.setLook(slot, lookFor(npc.id));
     const label = nameLabel(npc.name);
+    // Tag for the headless check and the inspector, which find the pill by id.
+    label.userData.npcId = npc.id;
     label.position.set(npc.x, HUMAN_HEIGHT + 0.35, npc.z);
     group.add(label);
     const tracked: Tracked = {
@@ -152,35 +167,85 @@ export function createNpcMeshes(): NpcMesh {
       blend: 1,
       wasMoving: npc.moving,
       placed: false,
+      drawn: true,
     };
     byId.set(npc.id, tracked);
     return tracked;
   }
 
-  function update(npcs: readonly NpcState[]): void {
-    count = Math.min(npcs.length, MAX);
-    let slot = 0;
+  /** Copy the sim's latest state onto a tracked body (first sighting snaps). */
+  function applyState(tracked: Tracked, npc: NpcState): void {
+    tracked.tx = npc.x;
+    tracked.tz = npc.z;
+    tracked.theading = npc.heading;
+    tracked.moving = npc.moving;
+    tracked.action = npc.action;
+    if (!tracked.placed) {
+      // First sighting: sit on the body, no slide from the origin.
+      tracked.placed = true;
+      tracked.x = npc.x;
+      tracked.z = npc.z;
+      tracked.heading = npc.heading;
+    }
+  }
+
+  function update(npcs: readonly NpcState[], cameraX = 0, cameraZ = 0): void {
+    // Step 12.2: a named person's sim runs everywhere, so without LOD all of
+    // them would be drawn from the overview. Bodies far from the camera keep
+    // simulating but are not uploaded to the batch.
+    distances.length = 0;
+    wasDrawn.length = 0;
     for (const npc of npcs) {
-      if (slot >= count) break;
-      const tracked = byId.get(npc.id) ?? add(npc, slot);
-      tracked.tx = npc.x;
-      tracked.tz = npc.z;
-      tracked.theading = npc.heading;
-      tracked.moving = npc.moving;
-      tracked.action = npc.action;
-      if (!tracked.placed) {
-        // First sighting: sit on the body, no slide from the origin.
-        tracked.placed = true;
-        tracked.x = npc.x;
-        tracked.z = npc.z;
-        tracked.heading = npc.heading;
+      const tracked = byId.get(npc.id);
+      distances.push(Math.hypot((tracked?.x ?? npc.x) - cameraX, (tracked?.z ?? npc.z) - cameraZ));
+      wasDrawn.push(tracked?.drawn ?? true);
+    }
+    const plan = planPeople(distances, wasDrawn);
+    let slot = 0;
+    for (let i = 0; i < npcs.length; i += 1) {
+      const npc = npcs[i]!;
+      const tracked = byId.get(npc.id);
+      if (!tracked) {
+        // First sighting at a drawn slot: sit the body where the sim put it.
+        const created = add(npc, slot);
+        created.drawn = true;
+        slotIds[slot] = npc.id;
+        slotOwner[slot] = npc.id;
+        batch.setInstance(slot, created.x, created.z, created.heading, 1);
+        slot += 1;
+        continue;
       }
+      applyState(tracked, npc);
+      const drawn = plan[i] === 'detail';
+      if (drawn !== tracked.drawn) {
+        tracked.drawn = drawn;
+        if (drawn) {
+          // Re-entering the drawn band: sit on the sim's spot instead of
+          // gliding across the map from wherever it was last drawn.
+          tracked.x = tracked.tx;
+          tracked.z = tracked.tz;
+          tracked.heading = tracked.theading;
+        } else {
+          tracked.label.visible = false;
+        }
+      }
+      if (!drawn) continue;
       slotIds[slot] = npc.id;
+      if (slotOwner[slot] !== npc.id) {
+        slotOwner[slot] = npc.id;
+        batch.setLook(slot, lookFor(npc.id));
+      }
       batch.setInstance(slot, tracked.x, tracked.z, tracked.heading, 1);
+      batch.setAnim(slot, tracked.clip, tracked.phase, tracked.prevClip, tracked.phase, tracked.blend);
+      if (hoveredId === npc.id) tracked.label.visible = true;
       slot += 1;
     }
     // Bodies past `count` are not drawn, and their labels hide with them.
-    for (let i = count; i < MAX; i += 1) slotIds[i] = null;
+    for (let j = Math.min(slot, MAX); j < MAX; j += 1) {
+      slotIds[j] = null;
+      slotOwner[j] = null;
+    }
+    count = slot;
     batch.mesh.visible = count > 0;
     batch.setCount(count);
     if (count > 0) batch.upload();
@@ -231,6 +296,7 @@ export function createNpcMeshes(): NpcMesh {
   }
 
   function setHovered(npcId: string | null): void {
+    hoveredId = npcId;
     for (const [id, tracked] of byId) tracked.label.visible = id === npcId;
   }
 
@@ -261,5 +327,6 @@ export function createNpcMeshes(): NpcMesh {
     setHovered,
     pickAt,
     ids: () => slotIds.slice(0, count).filter((id): id is string => id !== null),
+    isDrawn: (id) => byId.get(id)?.drawn ?? false,
   };
 }

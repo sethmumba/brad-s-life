@@ -15,7 +15,6 @@ instead of into the build (`CLAUDE.md` §10). Review before a phase boundary.
 
 - Web Worker boundary between `/sim` and `/client` (Step 1.7).
 - SQLite schema for memories, relationships, save games (Steps 7.1, 8.3).
-- Chunk streaming + LOD (Step 12.2).
 
 - Prompt for plans in a cheaper, more reliable shape: the provider often returns
   empty content for a rich JSON-schema prompt. Revisit in Phase 12 with a

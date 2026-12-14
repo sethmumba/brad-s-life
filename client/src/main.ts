@@ -48,6 +48,7 @@ import type { ScreenCandidate } from './pick.ts';
 import { NPC_DEFINITIONS } from '../../sim/npcs.ts';
 import { getAppPassword, onAppPassword } from './app-password.ts';
 import { createTown } from './town.ts';
+import { createChunkStream } from './chunk-stream.ts';
 import type { ActionKind } from '../../sim/actions.ts';
 import type { SimState } from '../../sim/state.ts';
 import type { WeatherState } from '../../sim/weather.ts';
@@ -90,6 +91,14 @@ const town = createTown(map);
 scene.add(town.group);
 (globalThis as { __town?: typeof town }).__town = town;
 
+// Chunk streaming + LOD (step 12.2): buildings, trees, hills and farm fields
+// register with this streamer by their 100 m square. Every frame it draws the
+// near squares, swaps distant ones for a flat proxy, and unloads the rest, so
+// only what the camera can read is drawn. Roads and sidewalks are one instanced
+// mesh each and stay always on: they are flat and already cheap.
+const chunkStream = createChunkStream();
+(globalThis as { __chunks?: typeof chunkStream }).__chunks = chunkStream;
+
 // Roads as plain rectangles for the ambient mix (step 11.5): a road is centred
 // (cx, cz) with size (w, h), so the mixer's Rect is that box.
 const roadRects = map.roads.map((road) => ({
@@ -124,9 +133,9 @@ scene.add(createZebraStripes(crossings));
 
 // The character's house and workplace, rendered from the same headless box data
 // the sim uses to register their furniture as smart objects.
-const homeMesh = createBuildingMesh(world.home.boxes);
+const homeMesh = createBuildingMesh(world.home.boxes, chunkStream);
 scene.add(homeMesh.group);
-const officeMesh = createBuildingMesh(world.office.boxes);
+const officeMesh = createBuildingMesh(world.office.boxes, chunkStream);
 scene.add(officeMesh.group);
 (globalThis as { __home?: { home: typeof world.home; mesh: typeof homeMesh } }).__home =
   { home: world.home, mesh: homeMesh };
@@ -135,20 +144,20 @@ scene.add(officeMesh.group);
 
 // The supermarket, rendered from the same box data the sim registers its
 // shelves and till from.
-const shopMesh = createBuildingMesh(world.shop.boxes);
+const shopMesh = createBuildingMesh(world.shop.boxes, chunkStream);
 scene.add(shopMesh.group);
 (globalThis as { __shop?: { shop: typeof world.shop; mesh: typeof shopMesh } }).__shop =
   { shop: world.shop, mesh: shopMesh };
 
 // The park, rendered from the same box data the sim registers its benches from.
-const parkMesh = createBuildingMesh(world.park.boxes);
+const parkMesh = createBuildingMesh(world.park.boxes, chunkStream);
 scene.add(parkMesh.group);
 (globalThis as { __park?: { park: typeof world.park; mesh: typeof parkMesh } }).__park =
   { park: world.park, mesh: parkMesh };
 
 // The Saturday market (step 10.7): stalls in the park, drawn from sim data like
 // every other building. They only exist as objects while the square is open.
-const marketMesh = createBuildingMesh(world.market.boxes);
+const marketMesh = createBuildingMesh(world.market.boxes, chunkStream);
 scene.add(marketMesh.group);
 (globalThis as { __market?: { market: typeof world.market; mesh: typeof marketMesh } }).__market =
   { market: world.market, mesh: marketMesh };
@@ -160,7 +169,7 @@ scene.add(festivalMesh.group);
 // The rest of the town (houses, shops, school, clinic), drawn from the same box
 // data as everything else so a new building is one data entry, not new render
 // code. One instanced mesh per colour covers the whole district.
-const districtMesh = createBuildingMesh(world.district.boxes);
+const districtMesh = createBuildingMesh(world.district.boxes, chunkStream);
 scene.add(districtMesh.group);
 (globalThis as {
   __district?: { district: typeof world.district; mesh: typeof districtMesh };
@@ -169,7 +178,7 @@ scene.add(districtMesh.group);
 // Town services (step 10.4): the clinic, bank, gym, library, cinema, post
 // office, police and fire station east of town, plus the café and clinic
 // furniture, from sim data like every other building.
-const servicesMesh = createBuildingMesh(world.services.boxes);
+const servicesMesh = createBuildingMesh(world.services.boxes, chunkStream);
 scene.add(servicesMesh.group);
 (globalThis as {
   __services?: { services: typeof world.services; mesh: typeof servicesMesh };
@@ -185,10 +194,13 @@ scene.add(nightMesh.group);
 // Farmland (step 10.1): the four farms' shells, the crop fields (one slab each,
 // re-coloured by season) and the dirt track, all from sim data. The paddocks'
 // livestock ride along in SimState.animals with the wildlife.
-const farmMesh = createBuildingMesh(world.farm.boxes);
+const farmMesh = createBuildingMesh(world.farm.boxes, chunkStream);
 scene.add(farmMesh.group);
-const farmFields = createFarmMesh(world.farm.fields, world.map, (field, season) =>
-  cropStage(field.crop, season),
+const farmFields = createFarmMesh(
+  world.farm.fields,
+  world.map,
+  (field, season) => cropStage(field.crop, season),
+  chunkStream,
 );
 scene.add(farmFields.group);
 (globalThis as {
@@ -197,7 +209,7 @@ scene.add(farmFields.group);
 
 // School grounds (step 10.2): the yard, pitch and shelter east of the shell the
 // district already draws, plus the bus on its bell timetable.
-const schoolMesh = createBuildingMesh(world.school.boxes);
+const schoolMesh = createBuildingMesh(world.school.boxes, chunkStream);
 scene.add(schoolMesh.group);
 const schoolBusMesh = createSchoolBusMesh();
 scene.add(schoolBusMesh.group);
@@ -207,7 +219,7 @@ scene.add(schoolBusMesh.group);
 
 // The airport (step 10.3): the terminal, runway, tower and hangar from sim
 // data, plus the aircraft the timetable puts on the runway.
-const airportMesh = createBuildingMesh(world.airport.boxes);
+const airportMesh = createBuildingMesh(world.airport.boxes, chunkStream);
 scene.add(airportMesh.group);
 const planeMesh = createPlaneMesh();
 scene.add(planeMesh.group);
@@ -313,9 +325,9 @@ const indoorBoundsScratch = {
 
 // The hills and woods north-east of town (step 10.5): cones for the slopes, the
 // instanced forest, the river and its footbridge, from sim data like the rest.
-const outdoorsMesh = createOutdoorsMesh(world.outdoors);
+const outdoorsMesh = createOutdoorsMesh(world.outdoors, chunkStream);
 scene.add(outdoorsMesh.group);
-const outdoorsSigns = createBuildingMesh(world.outdoors.boxes);
+const outdoorsSigns = createBuildingMesh(world.outdoors.boxes, chunkStream);
 scene.add(outdoorsSigns.group);
 (globalThis as {
   __outdoors?: { outdoors: typeof world.outdoors; mesh: typeof outdoorsMesh };
@@ -527,6 +539,9 @@ function inspectClick(clientX: number, clientY: number): boolean {
     candidates.push(alex);
   }
   for (const npc of state.npcs ?? []) {
+    // A body the distance LOD dropped is not on screen, so it cannot be clicked
+    // through a building it happens to stand behind (step 12.2).
+    if (!npcMeshes.isDrawn(npc.id)) continue;
     const p = toScreen(npc.x, CHARACTER_Y * 0.55, npc.z);
     if (p) {
       p.id = `npc:${npc.id}`;
@@ -877,7 +892,7 @@ worker.addEventListener('message', (event: MessageEvent<SimState>) => {
   brainInspector.update(event.data);
   inspector.update(event.data);
   minimap.update(event.data);
-  if (event.data.npcs) npcMeshes.update(event.data.npcs);
+  if (event.data.npcs) npcMeshes.update(event.data.npcs, camera.position.x, camera.position.z);
   if (event.data.dog) dogMesh.update(event.data.dog);
   crowdMesh.update(event.data.crowd?.people ?? []);
   pedestrianMesh.update(event.data.pedestrians ?? []);
@@ -1110,6 +1125,10 @@ renderer.setAnimationLoop((nowMs) => {
 
   rig.update(dt);
   applyViewFog();
+  // Chunk streaming + LOD (step 12.2): one distance test per 100 m square picks
+  // near detail, far proxy or nothing, so draw calls fall wherever the camera
+  // stands. Called before the render so this frame draws the new sets.
+  chunkStream.update(camera.position.x, camera.position.z, camera.position.y);
   // Roofs, interiors and the indoor camera (step 11.2): one point test on the
   // character and camera decides which roof hides and which room is loaded.
   cutaway.update(pos.x, pos.z, camera.position, dt);
