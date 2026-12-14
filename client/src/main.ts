@@ -49,7 +49,22 @@ import { NPC_DEFINITIONS } from '../../sim/npcs.ts';
 import { getAppPassword, onAppPassword } from './app-password.ts';
 import { createTown } from './town.ts';
 import { createChunkStream } from './chunk-stream.ts';
-import { atlasGeometry, atlasCellForColour, setInstanceColour, tintedMesh } from './palette.ts';
+import {
+  atlasGeometry,
+  atlasCellForColour,
+  enableTownShadows,
+  setInstanceColour,
+  tintedMesh,
+} from './palette.ts';
+import {
+  DEFAULT_QUALITY,
+  nextQuality,
+  parseQuality,
+  QUALITY_PRESETS,
+  SHADOW_RANGE,
+  SUN_DIST,
+} from './quality.ts';
+import type { QualityLevel } from './quality.ts';
 import type { ActionKind } from '../../sim/actions.ts';
 import type { SimState } from '../../sim/state.ts';
 import type { WeatherState } from '../../sim/weather.ts';
@@ -63,6 +78,8 @@ if (!app) throw new Error('#app not found');
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.enabled = false;
 app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -341,7 +358,25 @@ const hemi = new THREE.HemisphereLight(0xbfd9ee, 0x46603a, 0.9);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff2d0, 2.2);
 sun.position.set(30, 50, 20);
+// Shadows only near the camera (step 12.4): a small orthographic frustum
+// follows Alex, so the map stays cheap no matter where the sun is. The
+// preset picks the map size and whether the pass runs at all.
+sun.castShadow = true;
+sun.shadow.camera.left = -SHADOW_RANGE;
+sun.shadow.camera.right = SHADOW_RANGE;
+sun.shadow.camera.top = SHADOW_RANGE;
+sun.shadow.camera.bottom = -SHADOW_RANGE;
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = SUN_DIST * 3;
 scene.add(sun);
+// The shadow focus: moving this target and the sun together keeps the frustum
+// over Alex while the sun angle (set in applyDayNight) still reads.
+const sunTarget = new THREE.Object3D();
+scene.add(sunTarget);
+sun.target = sunTarget;
+// Debug handles for the headless check (same pattern as __cam).
+(globalThis as { __sun?: THREE.DirectionalLight }).__sun = sun;
+(globalThis as { __sunTarget?: THREE.Object3D }).__sunTarget = sunTarget;
 
 const camera = new THREE.PerspectiveCamera(
   60,
@@ -717,8 +752,8 @@ function applyViewFog(): void {
   // greying over. Weather still sets the starting point, so a foggy day stays
   // hazy from above.
   const altitude = camera.position.y;
-  scene.fog.near = fogBaseNear + altitude * 0.75;
-  scene.fog.far = fogBaseFar + altitude * 2;
+  scene.fog.near = (fogBaseNear + altitude * 0.75) * qualityPreset().fogScale;
+  scene.fog.far = (fogBaseFar + altitude * 2) * qualityPreset().fogScale;
 }
 
 function applyDayNight(secondsOfDay: number, weather?: WeatherState): void {
@@ -733,22 +768,26 @@ function applyDayNight(secondsOfDay: number, weather?: WeatherState): void {
   if (scene.fog instanceof THREE.Fog) {
     // Weather sets the base fog. The overview camera raises the far plane with
     // its altitude (see applyViewFog), so the whole map is visible from above.
-    scene.fog.near = mood.near;
-    scene.fog.far = mood.far;
-    fogBaseNear = mood.near;
-    fogBaseFar = mood.far;
+    // The preset scales it so Low hides the draw edge a little earlier.
+    const fogScale = qualityPreset().fogScale;
+    scene.fog.near = mood.near * fogScale;
+    scene.fog.far = mood.far * fogScale;
+    fogBaseNear = mood.near * fogScale;
+    fogBaseFar = mood.far * fogScale;
   }
 
   // Sun elevation: 0 at 6am/6pm, +1 at noon, -1 at midnight.
   const elevation = Math.sin(((secondsOfDay / 3600 - 6) / 12) * Math.PI);
   const yaw = elevation > 0 ? 0.5 * Math.PI : 1.5 * Math.PI;
-  const dist = 60;
+  const dist = SUN_DIST;
+  // The sun orbits its shadow focus, not the world origin, so the near shadow
+  // frustum always sits over Alex wherever he walks (step 12.4).
   sun.position.set(
-    Math.cos(elevation) * Math.sin(yaw) * dist,
-    Math.sin(elevation) * dist,
-    Math.cos(elevation) * Math.cos(yaw) * dist,
+    sunTarget.position.x + Math.cos(elevation) * Math.sin(yaw) * dist,
+    sunTarget.position.y + Math.sin(elevation) * dist,
+    sunTarget.position.z + Math.cos(elevation) * Math.cos(yaw) * dist,
   );
-  sun.lookAt(0, 0, 0);
+  sun.lookAt(sunTarget.position);
 
   // Brighter in day, dim at night. Never fully off so things stay readable.
   // Cloud cuts the sun: the heavier the weather, the flatter the light.
@@ -824,6 +863,84 @@ window.addEventListener('keydown', () => ambient.start(), { once: true });
 (globalThis as { __ambient?: typeof ambient }).__ambient = ambient;
 // The reused mix object, so a headless check can read the live gains.
 (globalThis as { __ambientMix?: typeof ambientMixOut }).__ambientMix = ambientMixOut;
+
+// ---- Quality presets (step 12.4) ----
+// Low / Medium / High change the three settings that actually cost frame time:
+// render resolution, the shadow pass and the fog draw distance. The choice is
+// stored and restored; Low is the default because it must hold 60 fps on a
+// mid-range laptop. Shadows are a small frustum that follows Alex, so the pass
+// never scales with the size of the map.
+let quality: QualityLevel = DEFAULT_QUALITY;
+function qualityPreset() {
+  return QUALITY_PRESETS[quality];
+}
+
+// Every lit town mesh casts and receives within that small frustum. The human
+// batch uses the VAT shader and is skipped: its depth pass would lose the
+// animation, so a static silhouette shadow would look wrong.
+enableTownShadows(scene);
+
+const qualityButton = hudButton(`GFX ${quality}`);
+qualityButton.title = 'Graphics quality: Low / Medium / High (P)';
+hudRoot['top-right'].appendChild(qualityButton);
+
+function applyQuality(level: QualityLevel): void {
+  quality = level;
+  const preset = QUALITY_PRESETS[level];
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.pixelRatio));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  sun.castShadow = preset.shadows;
+  if (preset.shadows && sun.shadow.mapSize.x !== preset.shadowMapSize) {
+    sun.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
+    // A resized map must be reallocated, or the old resolution stays in use.
+    sun.shadow.map?.dispose();
+    sun.shadow.map = null;
+  }
+  if (renderer.shadowMap.enabled !== preset.shadows) {
+    renderer.shadowMap.enabled = preset.shadows;
+    // Shadow sampling is compiled into the material, so a toggle needs a
+    // recompile. This runs only on a preset change, never per frame.
+    scene.traverse((object) => {
+      const material = (object as THREE.Mesh).material;
+      if (material && !Array.isArray(material)) material.needsUpdate = true;
+    });
+  }
+  qualityButton.textContent = `GFX ${level}`;
+  applyViewFog();
+  try {
+    localStorage.setItem('lifesim.quality', level);
+  } catch {
+    // Private mode: the choice just does not survive a reload.
+  }
+}
+
+function cycleQuality(): void {
+  applyQuality(nextQuality(quality));
+}
+qualityButton.addEventListener('click', cycleQuality);
+window.addEventListener('keydown', (event) => {
+  if (event.key.toLowerCase() !== 'p') return;
+  cycleQuality();
+});
+try {
+  // Restore only after the scene exists: applyQuality touches the sun and fog.
+  applyQuality(parseQuality(localStorage.getItem('lifesim.quality')));
+} catch {
+  applyQuality(DEFAULT_QUALITY);
+}
+(globalThis as {
+  __quality?: () => QualityLevel;
+  __qualityPreset?: () => (typeof QUALITY_PRESETS)[QualityLevel];
+  __setQuality?: (level: QualityLevel) => void;
+  __cycleQuality?: () => void;
+}).__quality = () => quality;
+(globalThis as {
+  __qualityPreset?: () => (typeof QUALITY_PRESETS)[QualityLevel];
+}).__qualityPreset = () => QUALITY_PRESETS[quality];
+(globalThis as {
+  __setQuality?: (level: QualityLevel) => void;
+}).__setQuality = (level) => applyQuality(level);
+(globalThis as { __cycleQuality?: () => void }).__cycleQuality = cycleQuality;
 
 // Click-to-inspect card (step 11.4): a named person, a car, an animal, Alex or a
 // building. It reads the same SimState the rest of the HUD reads, so an open
@@ -1126,6 +1243,9 @@ renderer.setAnimationLoop((nowMs) => {
   }
 
   rig.update(dt);
+  // The shadow frustum follows Alex, so only the ground under him is shaded
+  // (step 12.4). Written before applyDayNight next frame aims the sun at it.
+  sunTarget.position.set(pos.x, 0, pos.z);
   // Name pills are planes, so they turn to the camera each frame (step 12.3).
   npcMeshes.faceCamera(camera);
   applyViewFog();  // Chunk streaming + LOD (step 12.2): one distance test per 100 m square picks
@@ -1155,8 +1275,7 @@ renderer.setAnimationLoop((nowMs) => {
     indoorBoundsScratch.minZ = inside.footprint.minZ;
     indoorBoundsScratch.maxZ = inside.footprint.maxZ;
     indoorBoundsScratch.colliders = indoorColliders.get(inside.id);
-  }
-  rig.setIndoor(inside !== undefined, inside ? indoorBoundsScratch : null);
+  }  rig.setIndoor(inside !== undefined, inside ? indoorBoundsScratch : null);
   indoorNow = inside !== undefined;
   // Fade the action label when the camera is far (one cheap distance check).
   character.setLabelDistance(camera.position.distanceTo(character.group.position));

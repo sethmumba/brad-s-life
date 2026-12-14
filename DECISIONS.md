@@ -732,3 +732,23 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   write per-vertex colour and draw with one shared material.
 - **No new dependency.** Plain TypeScript + the existing Three.js instancing and
   `CanvasTexture`.
+
+**Step 12.4 — shadows near the camera, Low / Medium / High presets.**
+- **Shadows are one orthographic frustum of 40 m half-width that follows Alex.**
+  `sun.target` rides on his sim position each frame and the sun orbits that
+  focus, so the shadow pass always covers the ground he stands on and costs the
+  same anywhere on the map. The map never grows with the world size.
+- **Three presets, pure data** (`client/src/quality.ts`): Low = no shadow pass,
+  pixel ratio 1, fog x0.8; Medium = 1k shadow map, ratio 1.5, fog x1; High = 2k
+  map, ratio 2, fog x1.25. Low is the default (`CLAUDE.md` §5). The chosen
+  level persists in `localStorage` (`lifesim.quality`) and cycles on `P` and the
+  `GFX` HUD button.
+- **The preset also scales the fog**, because draw distance is the cheapest
+  lever on fill and geometry: Low hides the draw edge a little earlier rather
+  than paying for pixels it cannot afford.
+- **The human VAT batch is skipped as a shadow caster.** Its custom shader has
+  no matching depth material, so a static silhouette would either lose the
+  animation or look wrong. Town meshes on the shared atlas material cast and
+  receive (`enableTownShadows`); interiors built later join the sweep when they
+  load. A preset change is the only time materials recompile — never per frame.
+- **No new dependency.** Three.js's built-in shadow map and `setPixelRatio`.

@@ -7,103 +7,6 @@ what changed, how to run/verify it, known issues.
 
 Older entries: docs/progress-archive.md (do not read unless asked)
 
-## Step 11.5 — Sound (ambient audio)
-
-**Done**
-
-- `client/src/ambient-audio.ts` — synthesised ambience, no files. One seeded
-  noise buffer drives three looping beds through biquad filters: **traffic**
-  (lowpass 210 Hz), **rain** (highpass 1400 Hz) and **birds** (bandpass 3200 Hz),
-  plus a scatter of short sine chirps while the bird bed is loud. One master
-  gain; every `AudioParam` is written only when its target moves by >0.01, so
-  the frame loop allocates nothing.
-- **Pure maths, headless-tested:** `ambientMix` (distance falloff + hour curve +
-  weather), `hourCurves` (traffic peaks at rush hour, birds by day, silent at
-  night), `rectDistance` / `nearestRoadDistance`. Gains: birds fade to 0 by 45 m
-  from the park, traffic by 60 m from the nearest road; rain ramps with weather
-  intensity and snow is a whisper.
-- **Autoplay-safe:** the `AudioContext` is created on the first pointer or key
-  gesture (`once`), never at load; if the browser has no `AudioContext` the
-  module is silent, not an error.
-- `main.ts` feeds it Alex's position each frame: park distance from
-  `world.park.footprint`, road distance from `map.roads` as rectangles, hour and
-  weather from `SimState`. A reused `ambientMixOut` object, so no per-frame alloc.
-- **Mute toggle:** `N` key and a 🔊/🔇 HUD button in the top-right; the choice is
-  saved to `localStorage` (`lifesim.muted`) and restored on load (wrapped in
-  try/catch for private mode). Hint card lists `N`.
-- `scripts/check-audio.mjs` — headless CDP check.
-
-**Verify**
-
-- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
-  `npm test` → **78 files, 729 tests passed** (new `tests/ambient.test.ts`, 8).
-- `npm run build` clean (same >500 kB Three note).
-- `node scripts/check-audio.mjs` (headless Chrome, dev on :5173) → PASS:
-  context waits for a gesture; first click starts it; live mix finite and
-  non-negative with traffic audible in town; `N` mutes (mix all zero, stored
-  `1`); `N` again unmutes (stored `0`); **no console errors**.
-- No WebGL frame cost: audio is off the render path. Draw calls unchanged.
-
-**Known issues:** there are no downloaded audio assets — the ambience is
-synthesised, so it reads as a stylised hum/chirp/rain bed rather than recorded
-soundscapes; a CC0 pack can be dropped in later via `import-assets.mjs`
-(step 14.3). Beds are not positional (no HRTF panning); distance only changes
-gain, and the bird source is the park footprint, so birds sing from everywhere
-the park is near, not from individual trees. The mix follows the browser tab's
-frame clock, so a backgrounded tab freezes the gain at its last value until it
-returns.
-
-**Next:** Phase 11 done. Step 12.1 — profile (draw calls, triangles, sim tick
-time, memory, LLM spend).
-
-## Step 12.1 — Profile
-
-**Done**
-
-- `scripts/profile.mjs` (`npm run profile`) — one reproducible baseline pass, no
-  app changes. Three sections:
-  - **Sim:** builds the real world, agent, NPCs, traffic, pedestrians, animals,
-    dog, school bus and memory watcher, runs 3 game days at 20× after a 300-tick
-    warm-up, and times each part of a tick plus `computeState` + the postMessage
-    clone. Reports avg/p50/p95/max, game-days/s, per-part share and heap.
-  - **Render:** headless Chrome drives the app, counts materials/textures/meshes/
-    programs by traversing the scene, then renders eight fixed views (follow,
-    overview, residential, town centre, farm, airport, indoors home, indoors
-    office) and reports `renderer.info` per view plus render throughput.
-  - **Spend:** reads the local SQLite `cost_log` (or Turso via env), so the LLM
-    spend section survives after real calls are made.
-  Ends with `PROFILE OK` / `PROFILE INVALID` self-check.
-- `FINDINGS.md` — the baseline report: tables, the per-speed traffic measurement,
-  the 10-day flat-heap run, and what each number means for the next steps.
-
-**Findings (short)**
-
-- Live (1×) tick ≈ **1.1 ms**; at 20× it is **9.5–9.7 ms** and **88% of it is
-  `Traffic.tick`** (6.5 ms at 20×, 1.6 ms at 5×, 0.45 ms at 1×). The fixed
-  0.05-real-second slice means fast-forward scales linearly with speed.
-- Render is inside budget everywhere: **61–138 draw calls**, **11–14.5k tris**,
-  **7 shader programs**, 0 textures.
-- **36 materials**, over the "under 15" target.
-- Heap flat after warm-up (10.3 MB over 10 sim days); page heap 16–18 MB.
-- Cost log empty; the provider preset is free, so spend is latency-bound.
-
-**Verify**
-
-- `npx tsc --noEmit` clean. `npm run lint` → No issues found (profile.mjs fixed
-  for `no-useless-assignment`). `npm test` → **78 files, 729 tests passed**.
-- `npm run build` clean (same >500 kB Three note).
-- `npm run profile` (dev server on :5173) → `PROFILE OK`, two runs within ±5%.
-- `node scripts/check-inspect.mjs` → all PASS, 84 calls, no console errors.
-
-**Known issues:** traffic at 20× is over the 5 ms tick budget (backlogged for
-12.5); 36 materials (12.3); real-hardware fps cannot be measured headlessly, so
-the fps figure is software-GL throughput only (owner/12.4). The sim part of the
-profile rebuilds a parallel tick loop rather than importing the worker (a worker
-needs a DOM worker scope), so it must be kept in step with `worker.ts` if the
-tick order changes; it names the same calls in the same order today.
-
-**Next:** Step 12.2 — chunk streaming and LOD.
-
 ## Step 12.2 — Chunk streaming and LOD
 
 **Done**
@@ -241,3 +144,65 @@ roster slot); a bigger roster would need a second page or a wider atlas. The
 this sim schedule), so it is a pre-existing check assumption, not this step.
 
 **Next:** Step 12.4 — shadows, fog and Low / Medium / High quality presets.
+
+## Step 12.4 — Shadows, fog, quality levels
+
+**Done**
+
+- `client/src/quality.ts` — the three presets as pure data: `QUALITY_PRESETS`
+  (pixel ratio, shadows, shadow-map size, fog scale), `nextQuality`, `parseQuality`,
+  `DEFAULT_QUALITY = 'Low'`, `SHADOW_RANGE = 40`, `SUN_DIST = 60`. No Three.js,
+  no DOM, so the cycle and thresholds are unit-tested.
+- `main.ts` — `renderer.shadowMap` configured once (`PCFSoftShadowMap`, enabled
+  only when the preset asks). The sun casts into a 40 m-half-width orthographic
+  frustum whose target is moved to Alex's sim position every frame, and
+  `applyDayNight` now orbits the sun around that target instead of the origin,
+  so the shadow pass follows him anywhere. `applyViewFog` and the weather fog
+  base are both multiplied by the preset's `fogScale`.
+- `palette.ts` — `enableTownShadows(root)` marks every town-material mesh as a
+  shadow caster/receiver (the VAT human batch is skipped: no matching depth
+  animation). Called once on the scene in `main.ts` and per interior when
+  `cutaway` loads one.
+- `main.ts` — `applyQuality` persists the choice to `lifesim.quality`, restores
+  it on load, resizes the renderer and the shadow map, recompiles materials only
+  on a shadow on/off change, and refreshes the fog. `P` and a `GFX <level>` HUD
+  button (top-right) cycle it. Global debug handles `__quality`, `__qualityPreset`,
+  `__setQuality`, `__cycleQuality`, `__sun`, `__sunTarget`.
+- `hint.ts` — `P` listed.
+- `scripts/check-quality.mjs` (step check) and `scripts/shot-shadows.mjs`.
+
+**Verify**
+
+- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
+  `npm test` → **82 files, 757 tests passed** (new `tests/quality.test.ts`, 6).
+- `npm run build` clean (same >500 kB Three note).
+- `node scripts/check-quality.mjs` → `CHECK OK`: Low is the default with no
+  shadow pass at ratio 1; Medium turns the shadow pass on with a 1024 map;
+  High uses a 2048 map and the widest fog (57.7 m → 89.1 m → 137.9 m at street
+  level); `P` cycles High → Low and stores it; a reload restores Medium; the
+  shadow target sits on Alex after he walks; Medium adds the shadow pass on top
+  of the scene (51 calls at Low, 112 at Medium in the same view); no console
+  errors. (Headless Chrome reports dpr 1, so the effective ratio equals the
+  device ratio; the check compares against `min(dpr, preset)`.)
+- Re-ran the earlier checks unchanged and passing: `check-atlas` (5 materials,
+  2 textures, 55 calls), `check-chunks` (worst 61 calls, 18 chunks, far proxies,
+  unload), `check-roofs-office` (32 roofs in 4 calls), `check-home-interior`
+  (interior loads near, saves 6 calls far).
+- `npm run profile` → `PROFILE OK`; draw calls by view: follow 53, overview 53,
+  residential 59, town centre 75, farm 61, airport 69, home 52, office 50 (all
+  under ~300), 5 materials, 2 textures.
+- Screenshots `shots/step124-quality.png` (GFX Low at the fridge, default) and
+  `shots/step124-shadows.jpg` (midday at Medium: building shadows on the road).
+
+**Known issues:** the fps figure in the profile/screenshot is headless
+software-GL throughput, not real-hardware fps, so "steady 60 fps at Low on a
+mid-range laptop" still needs the owner's GPU (it is the owner's call at the
+final check). Shadow casters are the town atlas meshes only: the humans, the
+planes' trails and weather particles cast nothing, so a person has no ground
+shadow. The shadow frustum is 80 m across and centred on Alex, so a tall
+building just outside it casts nothing until he walks closer; at overview
+altitude this can drop building shadows from the whole town. A shadow-map
+resize on a preset change reallocates the depth map once (not per frame). The
+preset choice is per browser (localStorage), not per save.
+
+**Next:** Step 12.5 — sim and mind optimisation.

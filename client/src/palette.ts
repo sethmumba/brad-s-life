@@ -377,6 +377,21 @@ export const nightGlowMaterial = new THREE.MeshBasicMaterial({
 /** Both debug line overlays (lane graph, walk graph) in one vertex-coloured line. */
 export const lineMaterial = new THREE.LineBasicMaterial({ vertexColors: true });
 
+/**
+ * Mark every town-material mesh under `root` as a shadow caster and receiver
+ * (step 12.4). The humans' VAT shader is skipped on purpose: its depth pass
+ * would lose the animation, so a static silhouette would read as a bug.
+ */
+export function enableTownShadows(root: THREE.Object3D): void {
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (mesh.isMesh && mesh.material === townMaterial) {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+    }
+  });
+}
+
 const scratchColour = new THREE.Color();
 
 /** Set one instance's tint. The shared material stays white; colour is per instance. */

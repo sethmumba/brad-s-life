@@ -10,6 +10,7 @@ import { createBuildingMesh } from './house.ts';
 import type { BuildingMesh } from './house.ts';
 import { createRoofMesh } from './roofs.ts';
 import type { RoofMesh } from './roofs.ts';
+import { enableTownShadows } from './palette.ts';
 
 /** A building whose interior the cutaway loads on approach (home, office). */
 export interface CutawayInterior {
@@ -106,6 +107,8 @@ export function createCutaway(
       let mesh = loaded.get(interior.id);
       if (near && !mesh) {
         mesh = createBuildingMesh(interior.boxes);
+        // Built after the scene-wide shadow sweep, so join it here (step 12.4).
+        enableTownShadows(mesh.group);
         loaded.set(interior.id, mesh);
         group.add(mesh.group);
       }
