@@ -15,6 +15,7 @@ const LINES = [
   'G       toggle graph debug overlay',
   'L       toggle lane graph overlay',
   'R       force roofs on / off',
+  'N       mute / unmute ambient sound',
   'H       toggle this help',
   'F3      toggle the debug panel',
 ];

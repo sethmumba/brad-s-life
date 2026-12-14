@@ -638,3 +638,19 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   roof height is exact and cheap — and it is compared against the ground hit, so
   a wall in front of the pavement wins and one behind it does not. No new
   dependency.
+
+**Step 11.5 — ambient sound is synthesised, not sampled.**
+- **No audio pack exists in `assets/raw/`** (it holds the Kenney model kits only),
+  so there is nothing to import in Step 14.3. Every sound (birds, traffic hum,
+  rain) is built with the browser's Web Audio `OscillatorNode`/noise + biquad
+  filters at runtime: zero downloaded files, zero licence, nothing over 50 MB
+  (CLAUDE.md §12). If a CC0 ambience pack is ever added, `scripts/import-assets.mjs`
+  can copy it and `ambient-audio.ts` swaps one source for another.
+- **The gain maths lives in `/client/src/ambient-audio.ts` as pure functions**
+  (`ambientMix`, `hourCurves`, `rectDistance`) so it is unit-tested headless;
+  the AudioContext is only created on the first user gesture, per the browser
+  autoplay policy, and the module degrades to silence if there is no
+  `AudioContext`. No new dependency.
+- **Beds, not positional sources.** Three looping filtered-noise beds with
+  distance- and hour-shaped gains, rather than many 3D panners: one master gain,
+  one lowpass/highpass/bandpass. A scatter of chirp oscillators adds bird texture.

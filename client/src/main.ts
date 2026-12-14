@@ -22,6 +22,7 @@ import { createHumanBatch, syncHumansWithScene } from './human-mesh.ts';
 import type { HumanBatch } from './human-mesh.ts';
 import { lookFor } from './human-rig.ts';
 import { createHint } from './hint.ts';
+import { ambientMix, createAmbientAudio, nearestRoadDistance, rectDistance } from './ambient-audio.ts';
 import { createBuildingMesh } from './house.ts';
 import { createCutaway } from './cutaway.ts';
 import type { Cutaway } from './cutaway.ts';
@@ -88,6 +89,15 @@ const map = world.map;
 const town = createTown(map);
 scene.add(town.group);
 (globalThis as { __town?: typeof town }).__town = town;
+
+// Roads as plain rectangles for the ambient mix (step 11.5): a road is centred
+// (cx, cz) with size (w, h), so the mixer's Rect is that box.
+const roadRects = map.roads.map((road) => ({
+  minX: road.cx - road.w / 2,
+  maxX: road.cx + road.w / 2,
+  minZ: road.cz - road.h / 2,
+  maxZ: road.cz + road.h / 2,
+}));
 
 // The road lane graph (step 5.1), drawn as directional lines with arrows on
 // every lane. Toggled with L.
@@ -764,6 +774,40 @@ const stats = createStatsOverlay(renderer, hudRoot['top-left']);
 const brainInspector = createBrainInspector(stats.debug);
 createHint(hudRoot['bottom-left']);
 
+// Ambient sound (step 11.5): synthesised beds, started on the first click or key
+// so the browser's autoplay rule is satisfied. The mute preference persists.
+const ambient = createAmbientAudio();
+const ambientMixOut = ambientMix({ birdDistance: 0, roadDistance: 0, hour: 12, muted: false });
+(function restoreMute() {
+  try {
+    if (localStorage.getItem('lifesim.muted') === '1') ambient.setMuted(true);
+  } catch {
+    // Private mode: sound stays on for the session.
+  }
+})();
+const muteButton = hudButton(ambient.muted ? '🔇' : '🔊');
+muteButton.title = 'Mute ambient sound (N)';
+hudRoot['top-right'].appendChild(muteButton);
+function toggleMute(): void {
+  ambient.setMuted(!ambient.muted);
+  muteButton.textContent = ambient.muted ? '🔇' : '🔊';
+  try {
+    localStorage.setItem('lifesim.muted', ambient.muted ? '1' : '0');
+  } catch {
+    // Private mode: the preference just does not survive a reload.
+  }
+}
+muteButton.addEventListener('click', toggleMute);
+window.addEventListener('keydown', (event) => {
+  if (event.key.toLowerCase() !== 'n') return;
+  toggleMute();
+});
+window.addEventListener('pointerdown', () => ambient.start(), { once: true });
+window.addEventListener('keydown', () => ambient.start(), { once: true });
+(globalThis as { __ambient?: typeof ambient }).__ambient = ambient;
+// The reused mix object, so a headless check can read the live gains.
+(globalThis as { __ambientMix?: typeof ambientMixOut }).__ambientMix = ambientMixOut;
+
 // Click-to-inspect card (step 11.4): a named person, a car, an animal, Alex or a
 // building. It reads the same SimState the rest of the HUD reads, so an open
 // card tracks what the clicked thing is doing.
@@ -1046,6 +1090,23 @@ renderer.setAnimationLoop((nowMs) => {
   schoolBusMesh.smooth(dt);
   planeMesh.smooth(dt);
   weatherMesh.update(dt, camera, currState?.weather);
+  // Ambient beds follow where Alex stands: birds by the park, hum by the roads,
+  // rain while it rains. One distance per source per frame, no allocation.
+  if (currState) {
+    ambient.update(
+      ambientMix(
+        {
+          birdDistance: rectDistance(pos.x, pos.z, world.park.footprint),
+          roadDistance: nearestRoadDistance(pos.x, pos.z, roadRects),
+          hour: currState.hour,
+          weather: currState.weather,
+          muted: ambient.muted,
+        },
+        ambientMixOut,
+      ),
+      dt,
+    );
+  }
 
   rig.update(dt);
   applyViewFog();
