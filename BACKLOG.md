@@ -27,3 +27,6 @@ instead of into the build (`CLAUDE.md` §10). Review before a phase boundary.
   them yet).
 - Per-room indoor camera ceilings and furniture-aware pull-in tailored per
   building (Step 11.2 uses one ceiling height and wall/high-prop slabs).
+- People polish for Step 14.20: bend the arms and knees (more joints in
+  `human-rig.ts`), a face (eyes/mouth) for close-ups, and per-clip animation
+  events (a footstep, a hand reaching the mouth at the right frame).

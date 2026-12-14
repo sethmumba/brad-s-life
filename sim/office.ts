@@ -18,9 +18,21 @@ export interface Office {
    * load-on-demand path as the home interior.
    */
   interior: HouseBox[];
+  /**
+   * People working in the office (step 11.3): positions only, so the renderer
+   * can draw them as low-poly humans. Visual data, no simulation here.
+   */
+  people: readonly OfficePerson[];
   /** The roof, separate so the cutaway can hide it (step 11.2). */
   roofs: HouseBox[];
   registry: SmartObjectRegistry;
+}
+
+/** A person sitting in the office, for the renderer to skin. */
+export interface OfficePerson {
+  x: number;
+  z: number;
+  heading: number;
 }
 
 const FLOOR_T = 0.1;
@@ -170,6 +182,12 @@ export function createOffice(): Office {
     footprint: { minX, maxX, minZ, maxZ, door: { x: cx, z: maxZ } },
     boxes,
     interior: createOfficeInterior(minX, maxX, minZ, maxZ),
+    // Two coworkers on the office chairs, facing their desks (south is -Z in
+    // front of the chair, so they face -Z with the desk at z = -16.5).
+    people: [
+      { x: 12.4, z: -15.72, heading: Math.PI },
+      { x: 13.9, z: -15.72, heading: Math.PI },
+    ],
     roofs: [roofBox(minX, maxX, minZ, maxZ, 0x5f6b72)],
     registry,
   };
@@ -217,15 +235,12 @@ function createOfficeInterior(
   });
 
   // Open-plan desk cluster, two coworker desks beside Alex's registered one at
-  // (15, -16.5), each with a chair, a monitor and a seated coworker.
+  // (15, -16.5), each with a chair, a monitor and a coworker. The coworkers
+  // themselves are `people` data (step 11.3), drawn as low-poly humans.
   for (const x of [12.4, 13.9]) {
     detail.push(prop(x, -16.5, 1.6, 0.85, 0.74, 0x8a6a4a)); // desk
     detail.push(prop(x, -15.7, 0.9, 0.55, 0.95, 0x3a3f47)); // chair
     detail.push(prop(x, -17.05, 0.42, 0.04, 0.28, 0x4a4f57, 0.84)); // monitor
-    // A seated coworker (drawn as a low torso on the chair until Step 11.3
-    // gives people real models); they read as heads over the desk dividers.
-    detail.push(prop(x, -15.75, 0.42, 0.4, 0.95, 0x5170b0, 0.5));
-    detail.push(prop(x, -15.85, 0.18, 0.18, 0.22, 0xd6a67a, 1.45));
   }
 
   // A collaboration bench along the north wall with laptops.

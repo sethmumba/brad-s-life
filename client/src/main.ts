@@ -18,6 +18,9 @@ import { createFestivalMesh } from './festival-mesh.ts';
 import { cropStage } from '../../sim/farm.ts';
 import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
+import { createHumanBatch, syncHumansWithScene } from './human-mesh.ts';
+import type { HumanBatch } from './human-mesh.ts';
+import { lookFor } from './human-rig.ts';
 import { createHint } from './hint.ts';
 import { createBuildingMesh } from './house.ts';
 import { createCutaway } from './cutaway.ts';
@@ -232,6 +235,23 @@ window.addEventListener('keydown', (event) => {
 (globalThis as {
   __setRoofs?: (on: boolean) => void;
 }).__setRoofs = (on: boolean) => cutaway.setRoofsOn(on);
+
+// Coworkers sitting in the office (step 11.3): positions from sim data, drawn
+// from the shared human batch so the desks are not empty. Shown only while the
+// office interior is loaded, so they cost nothing across town.
+const officeHumans: HumanBatch = createHumanBatch(world.office.people.length);
+officeHumans.mesh.name = 'office-people';
+scene.add(officeHumans.mesh);
+world.office.people.forEach((person, i) => {
+  officeHumans.setLook(i, lookFor(`office_${i}`));
+  officeHumans.setInstance(i, person.x, person.z, person.heading, 1);
+  // A desk-bound coworker breathes on a slow clock; nothing moves but the VAT
+  // phase, which costs nothing.
+  officeHumans.setAnim(i, 'sit', ((i * 0.37) % 1) * 0.2);
+});
+officeHumans.setCount(world.office.people.length);
+officeHumans.upload();
+(globalThis as { __officePeople?: HumanBatch }).__officePeople = officeHumans;
 /** Walls and tall furniture of one building, as indoor camera colliders. */
 function collidersFor(
   boxes: readonly HouseBox[],
@@ -385,6 +405,8 @@ const ACTION_POSES: Partial<Record<ActionKind, CharacterPose>> = {
   relax: 'sit',
   eat: 'eat',
   work: 'sit',
+  talk_to: 'talk',
+  drive_to: 'drive',
 };
 // Target ids read "bed_home", "fridge_home": the first token names the thing.
 function targetName(targetId: string | undefined): string {
@@ -406,7 +428,6 @@ function applyAction(state: SimState): void {
         ? `Alex · ${verb}`
         : '';
   poseNow = (action && ACTION_POSES[action.kind]) || 'stand';
-
   // The label repaints only when the text changes.
   if (text !== labelFor) {
     labelFor = text;
@@ -639,14 +660,14 @@ worker.addEventListener('message', (event: MessageEvent<SimState>) => {
 });
 
 // ---- NPC hover labels (step 8.2) ----
-// A pointer move raycasts the NPC capsules; the hovered one shows its name.
+// A pointer move projects each NPC's upper body to the screen; the nearest one
+// under the cursor shows its name. The bodies are drawn by a VAT shader with no
+// instance matrix, so a screen-space test replaces the old capsule raycast.
 const npcHover = { id: null as string | null };
 renderer.domElement.addEventListener('pointermove', (event) => {
   ndc.x = (event.clientX / window.innerWidth) * 2 - 1;
   ndc.y = -(event.clientY / window.innerHeight) * 2 + 1;
-  raycaster.setFromCamera(ndc, camera);
-  const hit = raycaster.intersectObjects(npcMeshes.pickables(), false)[0];
-  const id = hit ? npcMeshes.npcIdFor(hit.object) : null;
+  const id = npcMeshes.pickAt(ndc.x, ndc.y, camera);
   if (id === npcHover.id) return;
   npcHover.id = id;
   npcMeshes.setHovered(id);
@@ -874,6 +895,8 @@ renderer.setAnimationLoop((nowMs) => {
   // Fade the action label when the camera is far (one cheap distance check).
   character.setLabelDistance(camera.position.distanceTo(character.group.position));
   stats.setMode(rig.mode);
+  // Keep the humans lit and fogged like the rest of the scene (step 11.3).
+  syncHumansWithScene(scene, sun, hemi);
   renderer.render(scene, camera);
   stats.update(nowMs);
 });

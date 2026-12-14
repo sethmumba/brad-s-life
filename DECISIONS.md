@@ -599,3 +599,34 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   nothing.
 - **No new dependency.** The check reuses the existing CDP pattern; the calendar
   and market are plain TypeScript.
+
+## Step 11.3
+- **Vertex-animation textures (VAT), not a skinning shader or a model pack.**
+  The step asks for low-poly humans animated cheaply for crowds, with instancing.
+  A baked VAT keeps a whole crowd on the GPU: one static vertex buffer, one
+  float texture of poses, one instanced draw per batch, no CPU skinning and no
+  per-neg skeletal animation. It also sidesteps the Phase 14 asset dependency —
+  `assets/raw/` may be empty, and `world.md` says visuals must survive that.
+  Chosen over Three's `SkinnedMesh` (per-person bone matrices, one draw each) and
+  over `InstancedMesh` + `onBeforeCompile` surgery on the standard material.
+- **One shared `ShaderMaterial` for every human, with its own cheap lighting.**
+  Instancing a lit material needs per-instance attributes the built-in chunks do
+  not expose; a small hand-written Lambert-plus-hemisphere shader with the sun,
+  hemisphere and fog uniforms copied from the scene each frame is simpler than
+  patching the standard material, and keeps all people to one program. The
+  shader calls `linearToOutputTexel` so people match the town's colour encoding.
+- **Cuboid skeleton, not elbows and knees.** Ten boxes and eight joint pivots give
+  the silhouettes the brief actually needs (walk swing, sit, lie, eat, talk,
+  drive) at 360 vertices and ~1.1k triangles for the whole crowd. Bending limbs
+  would need more joints and frames for detail nobody sees at town distance.
+- **The character is one instance of the same batch**, not a separate model, so
+  Alex and the crowd share the shader and cannot drift apart visually. Identity
+  instance inside the group keeps the existing world-position/heading contract.
+- **Screen-space hover instead of a raycast for NPCs.** A VAT body has no
+  instance matrix for `Raycaster` to hit, so `pickAt` projects each upper body and
+  takes the nearest under the cursor. Cheap, and enough for a name label.
+- **Office coworkers are position data, not sim agents.** `sim/office.ts` exposes
+  `people` (x/z/heading); they are decorative, deterministic and cost nothing
+  when the interior unloads. Making them real Tier-2 NPCs is a different step.
+- **No new dependency.** Everything is the existing Three.js build; the check is
+  the existing CDP pattern.

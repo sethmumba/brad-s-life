@@ -3848,3 +3848,68 @@ approach as before).
 
 **Next:** Step 11.3 — better character models and animations.
 
+---
+
+## Step 11.3 — Better character models and animations
+
+**Done**
+
+- `client/src/human-rig.ts` — one low-poly human (~1.75 m, 10 boxes, 360
+  vertices, hard box normals) built on a tiny joint hierarchy: pelvis/torso,
+  head, two arms, two legs, two shoes. Seven clips (`idle`, `walk`, `sit`,
+  `sleep`, `eat`, `talk`, `drive`) are **baked once** into a vertex-animation
+  texture (VAT, 16 frames/clip, two texels per vertex = position + normal).
+  Pure TypeScript with no Three.js: the bake runs and is tested headless, and
+  `/sim` and `/mind` never import it. Deterministic per-id looks (skin, hair,
+  shirt) via `lookFor`.
+- `client/src/human-mesh.ts` — one shared `ShaderMaterial` + VAT `DataTexture`
+  for **every** human, drawn as `InstancedBufferGeometry` (per-instance
+  attributes: position/heading/scale, clip row + phase, previous clip + blend,
+  skin/shirt/hair/dark colours). Crossfades clips on the GPU. `syncHumansWithScene`
+  copies the sun, hemisphere and fog into the shader each frame, so people light
+  like the town without extra real-time lights.
+- Replaced every capsule **person** with this batch:
+  `character.ts` (Alex, one instance, identity inside his group so the group's
+  world position/heading still work), `npc-meshes.ts` (all named NPCs, one
+  batch; screen-space `pickAt` replaces the capsule raycast since a VAT body
+  has no instance matrix), `crowd-mesh.ts` and `pedestrian-mesh.ts` (one batch
+  each, walk phase from metres travelled). Animal mesh still uses capsules —
+  animals, not people.
+- `sim/office.ts` — coworkers are now `people` data (position/heading) instead
+  of blue box-props; main draws them from the shared batch, `sit` clip, only
+  while the office interior is loaded.
+- `main.ts` — poses map to clips (`sit`, `lie`, `eat`, `talk`, `drive`), and the
+  human shader is synced with the scene's lights/fog each frame.
+
+**Verify**
+
+- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
+  `npm test` → **74 files, 699 tests passed** (character tests rewritten for the
+  VAT: clip selection, phase advance with distance, deterministic bake, feet on
+  ground, head ~1.77 m, sit lower, opposite limbs in walk).
+- `npm run build` clean (same >500 kB Three note).
+- `node scripts/check-humans.mjs` (headless Chrome, dev on :5202) → PASS: scene
+  renders 71–73 calls; Alex is a VAT instance; two seated coworkers on the
+  `sit` row; **no capsule people left**; **no shader errors**.
+- Draw cost, same camera: outdoors **71–73 calls / ~12.5k tris** (was 32
+  capsule instances spread across 4 meshes); a crowd of 24 + 14 pedestrians +
+  12 NPCs + Alex all humans → **70 calls / 16.3k tris**. Programs still 7.
+- Screenshots: `shots/step113-alex2.jpg` (Alex eating, standing, hand to
+  mouth: head/hair/torso/arms/legs/shoes read as a person), `step113-park.jpg`,
+  `step113-close.jpg` (a pedestrian on the sidewalk).
+- fps **~26–32** in headless `--disable-gpu` software GL, unchanged from the
+  capsule build: the humans are one draw call and the animation runs on the GPU,
+  so the cost is geometry/fill, not people.
+
+**Known issues:** one VAT frame blend at a time (a fast pose change mid-blend
+restarts from the new clip); clips are hand-keyed and short. Arms are single
+straight boxes (no elbow bend) and legs single straight boxes at the knee pivot
+— the low-poly budget trade. `pickAt` is a screen-space proximity test, not a
+true ray against the body, so hovering needs the cursor near the torso. Faces
+are unsmoothed box heads (no eyes/mouth) — reads at town distance, plain in
+extreme close-up. The sleeves are the arm skin tone (bare arms) to keep the
+instance colour count down.
+
+**Next:** Step 11.4 — click-to-inspect and UI polish.
+ (Done.)
+

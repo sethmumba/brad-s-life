@@ -1,55 +1,46 @@
-// Tier-2 NPCs on screen (instruction.md steps 8.2, 8.6): one capsule per named
-// person, plus a name label shown on hover. Visuals are skins over sim data —
-// positions, names and the roster come from the worker's SimState, so adding a
-// person needs no change here. Capsules are made on first sighting and share a
-// handful of clothing colours, keeping the material count low.
+// Tier-2 NPCs on screen (instruction.md steps 8.2, 8.6, 11.3): one instanced
+// human batch for every named person, plus a name label shown on hover. Visuals
+// are skins over sim data — positions, names and the roster come from the
+// worker's SimState, so adding a person needs no change here. The batch shares
+// the crowd's shader and VAT, so all the named people cost one draw call.
 // Three.js lives only in /client.
 import * as THREE from 'three';
 import type { NpcState } from '../../sim/state.ts';
-import { CHARACTER_Y } from './character.ts';
+import { createHumanBatch } from './human-mesh.ts';
+import type { HumanBatch, HumanClip } from './human-mesh.ts';
+import { HUMAN_HEIGHT, lookFor } from './human-rig.ts';
 
-const RADIUS = 0.28;
-const LENGTH = 1.0;
+const MAX = 16;
 /** Metres the name pill floats above the head. */
 const LABEL_HEIGHT_M = 0.66;
 const LABEL_CANVAS_W = 384;
 const LABEL_CANVAS_H = 64;
 const LABEL_FONT = '600 24px ui-monospace, Consolas, monospace';
-
-/** A few clothing colours, shared by every capsule (under the material budget). */
-const CLOTHING = [0xb0648a, 0x4f9a72, 0x9a7a3c, 0x5170b0, 0x8a5a4a, 0x5f7f8f];
-const materials = new Map<number, THREE.MeshLambertMaterial>();
-
-/** Stable colour per person, so the same meat sack stays the same tint. */
-function colourFor(npcId: string): number {
-  let hash = 0;
-  for (let i = 0; i < npcId.length; i += 1) hash = (hash * 31 + npcId.charCodeAt(i)) >>> 0;
-  return CLOTHING[hash % CLOTHING.length]!;
-}
+/** How close the cursor must be, in screen heights, to hover a person. */
+const HOVER_RADIUS = 0.06;
 
 interface Tracked {
-  holder: THREE.Group;
-  mesh: THREE.Mesh;
   label: THREE.Sprite;
+  /** Latest target from the sim. */
+  tx: number;
+  tz: number;
+  theading: number;
+  /** Where the body is drawn this frame. */
   x: number;
   z: number;
   heading: number;
+  moving: boolean;
+  /** What they are doing, so a seated person sits instead of standing. */
+  action: NpcState['action'];
+  /** Metres walked, to phase the walk clip. */
+  stride: number;
+  phase: number;
+  clip: HumanClip;
+  prevClip: HumanClip;
+  blend: number;
+  wasMoving: boolean;
   /** Set once the body has been seen, so the first paint does not slide. */
   placed: boolean;
-}
-
-export interface NpcMesh {
-  group: THREE.Group;
-  /** Retarget every NPC capsule from the latest state (6 Hz). */
-  update(npcs: readonly NpcState[]): void;
-  /** Ease the capsules toward their targets every frame, so 6 Hz reads smooth. */
-  smooth(dtSeconds: number): void;
-  /** Show the name of whichever NPC is hovered; null hides all labels. */
-  setHovered(npcId: string | null): void;
-  /** Raycast targets, so the client can tell which capsule was hovered. */
-  pickables(): THREE.Object3D[];
-  /** Map a picked object back to its NPC id. */
-  npcIdFor(object: THREE.Object3D): string | null;
 }
 
 /** A fixed-size canvas pill with one name; repainted never (names never change). */
@@ -96,37 +87,70 @@ function nameLabel(name: string): THREE.Sprite {
   return sprite;
 }
 
+/** The clip a named person's action reads as, when they are not walking. */
+function clipForAction(action: NpcState['action']): HumanClip {
+  switch (action) {
+    case 'sleep':
+      return 'sleep';
+    case 'relax':
+    case 'work':
+    case 'eat':
+    case 'study':
+    case 'pay_bills':
+      return 'sit';
+    case 'talk_to':
+      return 'talk';
+    default:
+      return 'idle';
+  }
+}
+
+export interface NpcMesh {
+  group: THREE.Group;
+  /** Retarget every NPC body from the latest state (6 Hz). */
+  update(npcs: readonly NpcState[]): void;
+  /** Ease the bodies toward their targets every frame, so 6 Hz reads smooth. */
+  smooth(dtSeconds: number): void;
+  /** Show the name of whichever NPC is hovered; null hides all labels. */
+  setHovered(npcId: string | null): void;
+  /** The NPC nearest the cursor in screen space, or null. */
+  pickAt(ndcX: number, ndcY: number, camera: THREE.Camera): string | null;
+  /** Ids currently drawn, in batch-slot order, for checks and the HUD. */
+  ids(): readonly string[];
+}
+
 export function createNpcMeshes(): NpcMesh {
   const group = new THREE.Group();
-  const geometry = new THREE.CapsuleGeometry(RADIUS, LENGTH, 4, 8);
+  const batch: HumanBatch = createHumanBatch(MAX);
+  group.add(batch.mesh);
   const byId = new Map<string, Tracked>();
-  const pickableToId = new Map<THREE.Object3D, string>();
-  const pickables: THREE.Object3D[] = [];
+  const slotIds: (string | null)[] = new Array(MAX).fill(null);
+  let count = 0;
 
-  function add(npc: NpcState): Tracked {
-    // One material per clothing colour, created once and shared.
-    const key = colourFor(npc.id);
-    const material =
-      materials.get(key) ?? new THREE.MeshLambertMaterial({ color: key });
-    materials.set(key, material);
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.y = CHARACTER_Y;
-    mesh.userData.npcId = npc.id;
-    const holder = new THREE.Group();
-    holder.add(mesh);
+  // Scratch for the screen-space hover test.
+  const projected = new THREE.Vector3();
+
+  function add(npc: NpcState, slot: number): Tracked {
+    batch.setLook(slot, lookFor(npc.id));
     const label = nameLabel(npc.name);
-    label.position.y = LENGTH + RADIUS * 2 + 0.35;
-    holder.add(label);
-    group.add(holder);
-    pickableToId.set(mesh, npc.id);
-    pickables.push(mesh);
+    label.position.set(npc.x, HUMAN_HEIGHT + 0.35, npc.z);
+    group.add(label);
     const tracked: Tracked = {
-      holder,
-      mesh,
       label,
+      tx: npc.x,
+      tz: npc.z,
+      theading: npc.heading,
       x: npc.x,
       z: npc.z,
       heading: npc.heading,
+      moving: npc.moving,
+      action: npc.action,
+      stride: 0,
+      phase: 0,
+      clip: 'idle',
+      prevClip: 'idle',
+      blend: 1,
+      wasMoving: npc.moving,
       placed: false,
     };
     byId.set(npc.id, tracked);
@@ -134,47 +158,108 @@ export function createNpcMeshes(): NpcMesh {
   }
 
   function update(npcs: readonly NpcState[]): void {
+    count = Math.min(npcs.length, MAX);
+    let slot = 0;
     for (const npc of npcs) {
-      const tracked = byId.get(npc.id) ?? add(npc);
-      tracked.x = npc.x;
-      tracked.z = npc.z;
-      tracked.heading = npc.heading;
+      if (slot >= count) break;
+      const tracked = byId.get(npc.id) ?? add(npc, slot);
+      tracked.tx = npc.x;
+      tracked.tz = npc.z;
+      tracked.theading = npc.heading;
+      tracked.moving = npc.moving;
+      tracked.action = npc.action;
       if (!tracked.placed) {
         // First sighting: sit on the body, no slide from the origin.
         tracked.placed = true;
-        tracked.holder.position.set(npc.x, 0, npc.z);
-        tracked.holder.rotation.y = npc.heading;
+        tracked.x = npc.x;
+        tracked.z = npc.z;
+        tracked.heading = npc.heading;
       }
+      slotIds[slot] = npc.id;
+      batch.setInstance(slot, tracked.x, tracked.z, tracked.heading, 1);
+      slot += 1;
     }
+    // Bodies past `count` are not drawn, and their labels hide with them.
+    for (let i = count; i < MAX; i += 1) slotIds[i] = null;
+    batch.mesh.visible = count > 0;
+    batch.setCount(count);
+    if (count > 0) batch.upload();
   }
 
   // Damped follow, so a 6 Hz sim still glides at 60 fps without an allocation.
   function smooth(dt: number): void {
     const k = 1 - Math.exp(-14 * dt);
-    for (const tracked of byId.values()) {
-      if (!tracked.placed) continue;
-      const holder = tracked.holder;
-      holder.position.x += (tracked.x - holder.position.x) * k;
-      holder.position.z += (tracked.z - holder.position.z) * k;
-      let d = ((tracked.heading - holder.rotation.y + Math.PI) % (2 * Math.PI)) - Math.PI;
+    for (let i = 0; i < count; i += 1) {
+      const id = slotIds[i];
+      const tracked = id ? byId.get(id) : undefined;
+      if (!tracked) continue;
+      const lastX = tracked.x;
+      const lastZ = tracked.z;
+      tracked.x += (tracked.tx - tracked.x) * k;
+      tracked.z += (tracked.tz - tracked.z) * k;
+      let d = ((tracked.theading - tracked.heading + Math.PI) % (2 * Math.PI)) - Math.PI;
       if (d < -Math.PI) d += 2 * Math.PI;
-      holder.rotation.y += d * k;
+      tracked.heading += d * k;
+
+      const moved = Math.hypot(tracked.x - lastX, tracked.z - lastZ);
+      const walking = moved > 0.003;
+      if (walking) {
+        tracked.stride = (tracked.stride + moved / 1.4) % 1;
+        tracked.phase = tracked.stride;
+      } else {
+        tracked.phase = (tracked.phase + dt * 0.5) % 1;
+      }
+      const clip: HumanClip = walking ? 'walk' : clipForAction(tracked.action);
+      if (clip !== tracked.clip) {
+        tracked.prevClip = tracked.clip;
+        tracked.clip = clip;
+        tracked.blend = 0;
+      }
+      if (tracked.blend < 1) tracked.blend = Math.min(1, tracked.blend + dt * 5);
+      batch.setInstance(i, tracked.x, tracked.z, tracked.heading, 1);
+      batch.setAnim(
+        i,
+        tracked.clip,
+        tracked.phase,
+        tracked.prevClip,
+        tracked.phase,
+        tracked.blend,
+      );
+      tracked.label.position.set(tracked.x, HUMAN_HEIGHT + 0.35, tracked.z);
     }
+    if (count > 0) batch.upload();
   }
 
   function setHovered(npcId: string | null): void {
     for (const [id, tracked] of byId) tracked.label.visible = id === npcId;
   }
 
-  function npcIdFor(object: THREE.Object3D): string | null {
-    let node: THREE.Object3D | null = object;
-    while (node) {
-      const id = node.userData.npcId;
-      if (typeof id === 'string') return id;
-      node = node.parent;
+  // The bodies are drawn by a VAT shader, so there is no instance matrix for the
+  // raycaster to use. Project each head to the screen and take the nearest.
+  function pickAt(ndcX: number, ndcY: number, camera: THREE.Camera): string | null {
+    let best: string | null = null;
+    let bestDist = HOVER_RADIUS;
+    for (let i = 0; i < count; i += 1) {
+      const id = slotIds[i];
+      const tracked = id ? byId.get(id) : undefined;
+      if (!id || !tracked) continue;
+      projected.set(tracked.x, HUMAN_HEIGHT * 0.55, tracked.z).project(camera);
+      if (projected.z > 1) continue;
+      const dist = Math.hypot(projected.x - ndcX, projected.y - ndcY);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = id;
+      }
     }
-    return pickableToId.get(object) ?? null;
+    return best;
   }
 
-  return { group, update, smooth, setHovered, pickables: () => pickables, npcIdFor };
+  return {
+    group,
+    update,
+    smooth,
+    setHovered,
+    pickAt,
+    ids: () => slotIds.slice(0, count).filter((id): id is string => id !== null),
+  };
 }

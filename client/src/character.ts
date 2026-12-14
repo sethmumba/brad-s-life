@@ -1,35 +1,36 @@
+// The main character on screen (instruction.md steps 1.4, 2.6, 11.3).
+//
+// Alex is one low-poly human from human-rig.ts, drawn from his own instanced
+// geometry so he shares the crowd's shader and VAT and costs one draw call. The
+// clip follows the sim action (walk, sit, sleep, eat, talk, drive, idle) and the
+// walk phase follows distance travelled, so a 6 Hz sim still reads smooth.
+// Three.js lives only in /client.
 import * as THREE from 'three';
+import { createHumanBatch } from './human-mesh.ts';
+import type { HumanBatch, HumanClip } from './human-mesh.ts';
+import { HUMAN_HEIGHT, lookFor } from './human-rig.ts';
 
-const RADIUS = 0.3;
-const LENGTH = 1.1; // straight part; total height = LENGTH + 2 * RADIUS = 1.7 m
-const GROUND_CLEARANCE = 0.02; // avoids z-fighting with the ground plane
-
-/** Distance from the ground to the capsule's centre, so it stands on it. */
-export const CHARACTER_Y = LENGTH / 2 + RADIUS + GROUND_CLEARANCE;
-
-// Procedural motion, no animation system: the capsule bobs and leans while it
-// walks and breathes while idle, so the two states look different for ~nothing.
-/** Metres of travel per whole bob cycle. */
+/** Alex's body is the reference height, so every other human scales from it. */
+export const CHARACTER_Y = HUMAN_HEIGHT;
+/** Metres of travel per walk cycle; matched to the baked clip's stride. */
 export const BOB_STRIDE_M = 1.4;
-const BOB_HEIGHT = 0.05; // metres
-const LEAN = 0.1; // radians forward lean while walking
-const BREATH = 0.012; // metres, idle only
-const POSE_DAMP = 8; // how fast a pose change eases in
 
-/** Coarse body pose for the current action. Cheap stand-ins for animation. */
-export type CharacterPose = 'stand' | 'sit' | 'lie' | 'eat';
+/** Coarse body pose for the current action. Maps straight onto a baked clip. */
+export type CharacterPose =
+  | 'stand'
+  | 'sit'
+  | 'lie'
+  | 'eat'
+  | 'talk'
+  | 'drive';
 
-interface PoseTarget {
-  y: number;
-  rotX: number;
-}
-
-// Base transform per pose; bob/lean are added on top of it.
-const POSES: Record<CharacterPose, PoseTarget> = {
-  stand: { y: CHARACTER_Y, rotX: 0 },
-  sit: { y: CHARACTER_Y - 0.45, rotX: -0.1 },
-  lie: { y: RADIUS + GROUND_CLEARANCE, rotX: -Math.PI / 2 },
-  eat: { y: CHARACTER_Y, rotX: 0.25 },
+const POSE_CLIP: Record<CharacterPose, HumanClip> = {
+  stand: 'idle',
+  sit: 'sit',
+  lie: 'sleep',
+  eat: 'eat',
+  talk: 'talk',
+  drive: 'drive',
 };
 
 // The label is a small pill: a rounded translucent capsule with 12 px-scale
@@ -65,14 +66,18 @@ export interface Character {
 }
 
 export function createCharacter(): Character {
-  const geometry = new THREE.CapsuleGeometry(RADIUS, LENGTH, 4, 8);
-  const material = new THREE.MeshLambertMaterial({ color: 0x2f6fd0 });
-  const body = new THREE.Mesh(geometry, material);
-  body.position.y = CHARACTER_Y;
-
-  // A parent group carries position + heading; the body child carries bob/lean.
+  // One instance of the shared human batch. The body sits at the group origin,
+  // so the group keeps carrying world position and heading as before.
+  const batch: HumanBatch = createHumanBatch(1);
   const group = new THREE.Group();
-  group.add(body);
+  group.add(batch.mesh);
+  batch.setLook(0, lookFor('alex'));
+  // Identity instance: the group carries position and heading, so the bake's
+  // local body must sit at the origin at scale 1.
+  batch.setInstance(0, 0, 0, 0, 1);
+  batch.setAnim(0, 'idle', 0);
+  batch.setCount(1);
+  batch.upload();
 
   // ---- Action label ----
   // One fixed-size canvas + one sprite, repainted only when the text changes,
@@ -93,7 +98,7 @@ export function createCharacter(): Character {
     depthTest: false,
   });
   const label = new THREE.Sprite(labelMaterial);
-  label.position.y = LENGTH + RADIUS * 2 + 0.35;
+  label.position.y = HUMAN_HEIGHT + 0.3;
   label.scale.set(1.4, LABEL_HEIGHT_M, 1);
   label.visible = false;
   group.add(label);
@@ -167,12 +172,14 @@ export function createCharacter(): Character {
   }
   // ----------------------
 
+  let walkPhase = 0;
+  let idleClock = 0;
+  // The clip on screen and the clip easing in, so a pose change crossfades.
+  let clip: HumanClip = 'idle';
+  let prevClip: HumanClip = 'idle';
+  let blend = 1;
+  let prevPhase = 0;
   let phase = 0;
-  let lean = 0; // damped, so stopping settles instead of snapping upright
-  let idleTime = 0;
-  // Smoothed pose transform, so sitting/lying eases in instead of snapping.
-  let poseY = CHARACTER_Y;
-  let poseRotX = 0;
 
   function update(
     dt: number,
@@ -180,27 +187,31 @@ export function createCharacter(): Character {
     distanceMoved: number,
     pose: CharacterPose = 'stand',
   ): void {
-    if (moving && distanceMoved > 0) {
-      // Clamp a teleport (a long frame) so the phase cannot jump wildly.
-      phase += (Math.min(distanceMoved, 2) / BOB_STRIDE_M) * Math.PI * 2;
-      if (phase > Math.PI * 2) phase %= Math.PI * 2;
+    idleClock += dt;
+    const next = moving && pose === 'stand' ? 'walk' : POSE_CLIP[pose];
+
+    // Distance drives the walk clip's phase; idle, sit and sleep breathe on the
+    // clock instead. A clamp stops a teleport (a long frame) from jumping it.
+    if (next === 'walk' && distanceMoved > 0) {
+      walkPhase += Math.min(distanceMoved, 2) / BOB_STRIDE_M;
+      walkPhase %= 1;
     }
-    idleTime += dt;
+    // A one-second walk cycle, a two-second idle breath, so they read at once.
+    const clipLength = next === 'walk' ? 1 : 2;
+    phase = next === 'walk' ? walkPhase : (idleClock / clipLength) % 1;
 
-    const targetLean = moving ? LEAN : 0;
-    lean += (targetLean - lean) * (1 - Math.exp(-12 * dt));
-
-    const target = POSES[pose];
-    const k = 1 - Math.exp(-POSE_DAMP * dt);
-    poseY += (target.y - poseY) * k;
-    poseRotX += (target.rotX - poseRotX) * k;
-
-    // One bob per stride; idle uses a slow breath instead.
-    const bob = moving
-      ? BOB_HEIGHT * Math.abs(Math.sin(phase))
-      : BREATH * Math.sin(idleTime * 2);
-    body.position.y = poseY + bob;
-    body.rotation.x = poseRotX + lean;
+    if (next !== clip) {
+      // Start the crossfade from whatever was on screen, at its current phase.
+      prevClip = clip;
+      prevPhase = phase;
+      blend = 0;
+      clip = next;
+    }
+    if (blend < 1) {
+      blend = Math.min(1, blend + dt * 5); // ~0.2 s crossfade
+    }
+    batch.setAnim(0, clip, phase, prevClip, prevPhase, blend);
+    batch.upload();
   }
 
   return { group, update, setActionLabel, setLabelDistance };

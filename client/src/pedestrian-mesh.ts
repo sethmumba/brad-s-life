@@ -1,20 +1,24 @@
-// Tier-3 pedestrians on screen (instruction.md step 9.2): one InstancedMesh for
-// every walking person near Alex, so any number of them costs one draw call.
-// Positions come from SimState.pedestrians (6 Hz); each body is eased toward its
-// target every frame so the walk reads smooth at 60 fps, like the NPCs.
-// Three.js lives only in /client.
+// Tier-3 pedestrians on screen (instruction.md steps 9.2, 11.3): one instanced
+// human batch for every walking person near Alex, so any number of them costs
+// one draw call and one shared shader. Positions come from SimState.pedestrians
+// (6 Hz); each body is eased toward its target every frame so the walk reads
+// smooth at 60 fps. Three.js lives only in /client.
 import * as THREE from 'three';
 import type { PedestrianState } from '../../sim/pedestrians.ts';
-import { CHARACTER_Y } from './character.ts';
-import { CROWD_COLOURS } from './crowd-mesh.ts';
+import { createHumanBatch } from './human-mesh.ts';
+import type { HumanBatch } from './human-mesh.ts';
+import { lookFor } from './human-rig.ts';
 
-const RADIUS = 0.24;
-const LENGTH = 0.92;
 const MAX = 32;
 
 /** Children read as children from a smaller body, at no geometry cost. */
 function scaleFor(role: PedestrianState['role']): number {
   return role === 'schoolchild' ? 0.72 : 1;
+}
+
+/** A stable per-person phase, so a crowd never marches in lockstep. */
+function phaseFor(id: number): number {
+  return ((id * 0.6180339887) % 1 + 1) % 1;
 }
 
 interface Tracked {
@@ -27,6 +31,13 @@ interface Tracked {
   z: number;
   heading: number;
   scale: number;
+  moving: boolean;
+  /** Metres walked, to phase the walk clip. */
+  stride: number;
+  /** Where the previous slot's clip handed over. */
+  blend: number;
+  wasMoving: boolean;
+  phase: number;
 }
 
 export interface PedestrianMesh {
@@ -41,18 +52,8 @@ export interface PedestrianMesh {
 
 export function createPedestrianMesh(): PedestrianMesh {
   const group = new THREE.Group();
-  const geometry = new THREE.CapsuleGeometry(RADIUS, LENGTH, 3, 6);
-  const material = new THREE.MeshLambertMaterial();
-  const mesh = new THREE.InstancedMesh(geometry, material, MAX);
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  mesh.frustumCulled = false;
-  mesh.count = 0;
-  const colour = new THREE.Color();
-  for (let i = 0; i < MAX; i += 1) {
-    colour.setHex(CROWD_COLOURS[i % CROWD_COLOURS.length]!);
-    mesh.setColorAt(i, colour);
-  }
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  const batch: HumanBatch = createHumanBatch(MAX);
+  const mesh = batch.mesh;
   group.add(mesh);
 
   const tracked = new Map<number, Tracked>();
@@ -60,26 +61,16 @@ export function createPedestrianMesh(): PedestrianMesh {
   const slotIds: number[] = [];
   let shown = 0;
 
-  const matrix = new THREE.Matrix4();
-  const position = new THREE.Vector3();
-  const quaternion = new THREE.Quaternion();
-  const scaleVec = new THREE.Vector3();
-  const up = new THREE.Vector3(0, 1, 0);
-
   function update(people: readonly PedestrianState[]): void {
     const n = Math.min(people.length, MAX);
     slotIds.length = n;
     for (let i = 0; i < n; i += 1) {
       const person = people[i]!;
       slotIds[i] = person.id;
-      const t = tracked.get(person.id);
-      if (t) {
-        t.tx = person.x;
-        t.tz = person.z;
-        t.theading = person.heading;
-      } else {
+      let t = tracked.get(person.id);
+      if (!t) {
         // First sighting: draw it where it already stands, no slide from origin.
-        tracked.set(person.id, {
+        t = {
           tx: person.x,
           tz: person.z,
           theading: person.heading,
@@ -87,7 +78,21 @@ export function createPedestrianMesh(): PedestrianMesh {
           z: person.z,
           heading: person.heading,
           scale: scaleFor(person.role),
-        });
+          moving: person.moving,
+          stride: 0,
+          blend: 1,
+          wasMoving: person.moving,
+          phase: phaseFor(person.id),
+        };
+        tracked.set(person.id, t);
+        batch.setLook(i, lookFor(person.id));
+        batch.setInstance(i, t.x, t.z, t.heading, t.scale);
+        batch.setAnim(i, person.moving ? 'walk' : 'idle', t.phase);
+      } else {
+        t.tx = person.x;
+        t.tz = person.z;
+        t.theading = person.heading;
+        t.moving = person.moving;
       }
     }
     // Forget anyone who left the pool (despawned or out of range).
@@ -95,7 +100,8 @@ export function createPedestrianMesh(): PedestrianMesh {
       const live = new Set(slotIds);
       for (const id of tracked.keys()) if (!live.has(id)) tracked.delete(id);
     }
-    mesh.count = n;
+    mesh.visible = n > 0;
+    batch.setCount(n);
     shown = n;
   }
 
@@ -104,18 +110,41 @@ export function createPedestrianMesh(): PedestrianMesh {
     for (let i = 0; i < slotIds.length; i += 1) {
       const t = tracked.get(slotIds[i]!);
       if (!t) continue;
+      const lastX = t.x;
+      const lastZ = t.z;
       t.x += (t.tx - t.x) * k;
       t.z += (t.tz - t.z) * k;
       let d = ((t.theading - t.heading + Math.PI) % (2 * Math.PI)) - Math.PI;
       if (d < -Math.PI) d += 2 * Math.PI;
       t.heading += d * k;
-      position.set(t.x, CHARACTER_Y, t.z);
-      quaternion.setFromAxisAngle(up, t.heading);
-      scaleVec.set(t.scale, t.scale, t.scale);
-      matrix.compose(position, quaternion, scaleVec);
-      mesh.setMatrixAt(i, matrix);
+
+      // The clip follows whether the body actually moved this frame, so a
+      // pedestrian waiting at a light stands still instead of moonwalking.
+      const moved = Math.hypot(t.x - lastX, t.z - lastZ);
+      const walking = moved > 0.003;
+      if (walking) {
+        t.stride = (t.stride + moved / 1.4) % 1;
+        t.phase = t.stride;
+      } else {
+        t.phase = (t.phase + dt * 0.5) % 1;
+      }
+      if (walking !== t.wasMoving) {
+        t.wasMoving = walking;
+        t.blend = 0;
+      }
+      if (t.blend < 1) t.blend = Math.min(1, t.blend + dt * 5);
+      const clip = walking ? 'walk' : 'idle';
+      batch.setAnim(
+        i,
+        clip,
+        t.phase,
+        walking ? 'idle' : 'walk',
+        t.phase,
+        t.blend,
+      );
+      batch.setInstance(i, t.x, t.z, t.heading, t.scale);
     }
-    mesh.instanceMatrix.needsUpdate = true;
+    if (slotIds.length > 0) batch.upload();
   }
 
   return { group, update, smooth, visible: () => shown };
