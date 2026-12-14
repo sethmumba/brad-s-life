@@ -76,4 +76,32 @@ describe('createOffice', () => {
   it('is reproducible: two builds give identical boxes', () => {
     expect(createOffice().boxes).toEqual(office.boxes);
   });
+
+  it('keeps its roof out of the shell, so the cutaway hides it alone (11.2)', () => {
+    expect(office.boxes.some((b) => b.kind === 'roof')).toBe(false);
+    expect(office.roofs).toHaveLength(1);
+    expect(office.roofs[0]!.kind).toBe('roof');
+    // The roof sits above the wall tops and covers the footprint.
+    const { minX, maxX, minZ, maxZ } = office.footprint;
+    const roof = office.roofs[0]!;
+    expect(roof.y).toBeGreaterThan(WALL_HEIGHT);
+    expect(roof.w).toBeGreaterThanOrEqual(maxX - minX);
+    expect(roof.d).toBeGreaterThanOrEqual(maxZ - minZ);
+  });
+
+  it('has a loaded interior with desks, a meeting room and props (11.2)', () => {
+    const { minX, maxX, minZ, maxZ } = office.footprint;
+    expect(office.interior.length).toBeGreaterThan(10);
+    expect(office.interior.some((b) => b.kind === 'prop')).toBe(true);
+    expect(office.interior.some((b) => b.kind === 'floor')).toBe(true);
+    for (const b of office.interior) {
+      expect(b.x - b.w / 2).toBeGreaterThanOrEqual(minX - 0.5);
+      expect(b.x + b.w / 2).toBeLessThanOrEqual(maxX + 0.5);
+      expect(b.z - b.d / 2).toBeGreaterThanOrEqual(minZ - 0.5);
+      expect(b.z + b.d / 2).toBeLessThanOrEqual(maxZ + 0.5);
+    }
+    // Kept out of the shell, so the shell stays cheap.
+    expect(office.boxes.some((b) => b.kind === 'prop')).toBe(false);
+    expect(createOffice().interior).toEqual(office.interior);
+  });
 });

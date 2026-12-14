@@ -4,7 +4,7 @@
 // the client renders the boxes. No DOM, no Three.js (world.md §8/§9).
 
 import { SmartObjectRegistry } from './smart-objects.ts';
-import { DOOR_WIDTH, WALL_THICKNESS, WALL_HEIGHT } from './home.ts';
+import { DOOR_WIDTH, WALL_THICKNESS, WALL_HEIGHT, roofBox } from './home.ts';
 import type { HomeFootprint, HouseBox } from './home.ts';
 
 export const OFFICE_ID = 'office_brightwater_logistics';
@@ -13,6 +13,13 @@ export interface Office {
   id: string;
   footprint: HomeFootprint;
   boxes: HouseBox[];
+  /**
+   * Detail drawn only while the camera is near (step 11.2), the same
+   * load-on-demand path as the home interior.
+   */
+  interior: HouseBox[];
+  /** The roof, separate so the cutaway can hide it (step 11.2). */
+  roofs: HouseBox[];
   registry: SmartObjectRegistry;
 }
 
@@ -162,8 +169,90 @@ export function createOffice(): Office {
     id: OFFICE_ID,
     footprint: { minX, maxX, minZ, maxZ, door: { x: cx, z: maxZ } },
     boxes,
+    interior: createOfficeInterior(minX, maxX, minZ, maxZ),
+    roofs: [roofBox(minX, maxX, minZ, maxZ, 0x5f6b72)],
     registry,
   };
+}
+
+/**
+ * The office's own detail (step 11.2): an open-plan desk cluster with coworker
+ * chairs and monitors, a run of collaboration desks along the north wall, a
+ * glass-walled meeting room in the north-east corner, and two coworkers seated
+ * at their desks. Pure data, deterministic, and only drawn while the camera is
+ * near.
+ */
+function createOfficeInterior(
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): HouseBox[] {
+  const detail: HouseBox[] = [];
+  const cx = (minX + maxX) / 2;
+  const cz = (minZ + maxZ) / 2;
+  const halfT = WALL_THICKNESS / 2;
+  const FLOOR_Y = 0.1;
+
+  const prop = (
+    x: number,
+    z: number,
+    w: number,
+    d: number,
+    h: number,
+    colour: number,
+    base = FLOOR_Y,
+  ): HouseBox => ({ kind: 'prop', x, z, w, d, h, y: base + h / 2, colour });
+
+  // Carpet patch over the whole floor, a few mm proud of the shell floor.
+  detail.push({
+    kind: 'floor',
+    x: cx,
+    z: cz,
+    w: maxX - minX - 0.4,
+    d: maxZ - minZ - 0.4,
+    h: 0.02,
+    y: 0.11,
+    colour: 0x6f7b86,
+  });
+
+  // Open-plan desk cluster, two coworker desks beside Alex's registered one at
+  // (15, -16.5), each with a chair, a monitor and a seated coworker.
+  for (const x of [12.4, 13.9]) {
+    detail.push(prop(x, -16.5, 1.6, 0.85, 0.74, 0x8a6a4a)); // desk
+    detail.push(prop(x, -15.7, 0.9, 0.55, 0.95, 0x3a3f47)); // chair
+    detail.push(prop(x, -17.05, 0.42, 0.04, 0.28, 0x4a4f57, 0.84)); // monitor
+    // A seated coworker (drawn as a low torso on the chair until Step 11.3
+    // gives people real models); they read as heads over the desk dividers.
+    detail.push(prop(x, -15.75, 0.42, 0.4, 0.95, 0x5170b0, 0.5));
+    detail.push(prop(x, -15.85, 0.18, 0.18, 0.22, 0xd6a67a, 1.45));
+  }
+
+  // A collaboration bench along the north wall with laptops.
+  detail.push(prop(12.9, -18.55, 4.6, 0.6, 0.74, 0x7c5738));
+  for (const x of [11.6, 13.0, 14.4]) {
+    detail.push(prop(x, -17.9, 0.5, 0.5, 0.28, 0x4a4f57, 0.74));
+  }
+
+  // Glass-walled meeting room in the north-east corner, entered from the south
+  // so Alex can walk in to the registered meeting table (18, -13.4). Its north
+  // and east sides are the building's own walls.
+  const roomMinX = 16.2;
+  const roomSouthZ = -12.6;
+  const glass = 0x9fc6d8;
+  detail.push(prop(roomMinX, (minZ + roomSouthZ) / 2, 0.06, roomSouthZ - minZ, WALL_HEIGHT, glass));
+  // South glass wall split around a 1 m doorway at x = 18.
+  detail.push(prop((roomMinX + 17.5) / 2, roomSouthZ, 17.5 - roomMinX, 0.06, WALL_HEIGHT, glass));
+  detail.push(prop((18.5 + (maxX - halfT)) / 2, roomSouthZ, maxX - halfT - 18.5, 0.06, WALL_HEIGHT, glass));
+  // Four chairs around the meeting table, plus a plant and a cabinet by the door.
+  for (const x of [17.1, 18.9]) {
+    detail.push(prop(x, -14.2, 0.5, 0.5, 0.9, 0x3a3f47));
+    detail.push(prop(x, -12.9, 0.5, 0.5, 0.9, 0x3a3f47));
+  }
+  detail.push(prop(10.6, -11.8, 0.5, 0.5, 0.9, 0x5f8f4e));
+  detail.push(prop(11.8, -11.75, 0.6, 0.5, 1.2, 0x5f6b72));
+
+  return detail;
 }
 
 // Narrow casts so the data table above stays readable; the registry validates

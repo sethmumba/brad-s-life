@@ -10,7 +10,7 @@ import type { Season } from './clock.ts';
 import { dailyHours } from './location.ts';
 import type { Location } from './location.ts';
 import { SmartObjectRegistry } from './smart-objects.ts';
-import { WALL_HEIGHT, WALL_THICKNESS } from './home.ts';
+import { WALL_HEIGHT, WALL_THICKNESS, roofBox } from './home.ts';
 import type { HouseBox } from './home.ts';
 
 const FLOOR_T = 0.1;
@@ -84,6 +84,8 @@ export interface Farm {
   fields: FarmField[];
   paddocks: Paddock[];
   boxes: HouseBox[];
+  /** Farmhouse, barn and shop roofs, separate for the cutaway (step 11.2). */
+  roofs: HouseBox[];
   registry: SmartObjectRegistry;
 }
 
@@ -205,14 +207,13 @@ function wallBox(x: number, z: number, w: number, d: number, colour: number): Ho
   };
 }
 
-/** A simple solid-walled building: floor, four walls, a door slab and a roof. */
+/** A simple solid-walled building: floor, four walls and a door slab. */
 function shell(
   minX: number,
   maxX: number,
   minZ: number,
   maxZ: number,
   wall: number,
-  roof: number,
 ): HouseBox[] {
   const cx = (minX + maxX) / 2;
   const cz = (minZ + maxZ) / 2;
@@ -234,16 +235,6 @@ function shell(
       h: 2.1,
       y: FLOOR_T + 1.05,
       colour: 0x5c3f2a,
-    },
-    {
-      kind: 'wall',
-      x: cx,
-      z: cz,
-      w: w + 0.6,
-      d: d + 0.6,
-      h: 0.4,
-      y: FLOOR_T + WALL_HEIGHT + 0.2,
-      colour: roof,
     },
   ];
 }
@@ -295,9 +286,14 @@ function farmsteadBoxes(s: Farmstead): HouseBox[] {
   ];
 
   // Farmhouse (west of the gate corridor) and barn (east of it).
-  boxes.push(...shell(s.minX + 0.5, s.minX + 5.5, yardTop, yardBottom, s.wall, s.roof));
+  boxes.push(...shell(s.minX + 0.5, s.minX + 5.5, yardTop, yardBottom, s.wall));
   boxes.push(
-    ...shell(s.maxX - 6.8, s.maxX - 0.6, yardTop, yardBottom, 0x8a4a3a, 0x5f6b72),
+    ...shell(s.maxX - 6.8, s.maxX - 0.6, yardTop, yardBottom, 0x8a4a3a),
+  );
+  // Their roofs, separate for the cutaway (step 11.2).
+  boxes.push(
+    roofBox(s.minX + 0.5, s.minX + 5.5, yardTop, yardBottom, s.roof),
+    roofBox(s.maxX - 6.8, s.maxX - 0.6, yardTop, yardBottom, 0x5f6b72),
   );
 
   // Silo in the paddock corner, and a tractor parked at the field headland.
@@ -367,7 +363,8 @@ function farmsteadBoxes(s: Farmstead): HouseBox[] {
 
 function shopBoxes(): HouseBox[] {
   const { minX, maxX, minZ, maxZ } = FARM_SHOP;
-  const boxes = shell(minX, maxX, minZ, maxZ, 0xe6dcc4, 0x8d5b46);
+  const boxes = shell(minX, maxX, minZ, maxZ, 0xe6dcc4);
+  boxes.push(roofBox(minX, maxX, minZ, maxZ, 0x8d5b46));
   // The produce stand and till the customer walks up to (positions below).
   boxes.push(
     {
@@ -397,10 +394,10 @@ function shopBoxes(): HouseBox[] {
 // ------------------------------------------------------------------- world
 
 export function createFarm(): Farm {
-  const boxes: HouseBox[] = [];
+  const raw: HouseBox[] = [];
   const fields: FarmField[] = [];
   for (const s of FARMSTEADS) {
-    boxes.push(...farmsteadBoxes(s));
+    raw.push(...farmsteadBoxes(s));
     fields.push({
       id: `field_${s.id}`,
       name: `${s.name} ${s.crop} field`,
@@ -411,7 +408,11 @@ export function createFarm(): Farm {
       maxZ: s.minZ + 9.4,
     });
   }
-  boxes.push(...shopBoxes());
+  raw.push(...shopBoxes());
+  // Roofs sit in their own list (step 11.2), so the cutaway can hide them
+  // without touching the walls or touching any sim data.
+  const boxes = raw.filter((b) => b.kind !== 'roof');
+  const roofs = raw.filter((b) => b.kind === 'roof');
 
   const registry = new SmartObjectRegistry();
   registry.add({
@@ -435,7 +436,7 @@ export function createFarm(): Farm {
     capacity: 1,
   });
 
-  return { id: 'farmland', fields, paddocks: [...FARM_PADDOCKS], boxes, registry };
+  return { id: 'farmland', fields, paddocks: [...FARM_PADDOCKS], boxes, roofs, registry };
 }
 
 /** The farm shop, where Maggie sells what the farms grow (step 10.1). */

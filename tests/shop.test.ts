@@ -71,4 +71,10 @@ describe('createShop', () => {
   it('is reproducible: two builds give identical boxes', () => {
     expect(createShop().boxes).toEqual(shop.boxes);
   });
+
+  it('keeps its roof out of the shell, so the cutaway hides it alone (11.2)', () => {
+    expect(shop.boxes.some((b) => b.kind === 'roof')).toBe(false);
+    expect(shop.roofs).toHaveLength(1);
+    expect(shop.roofs[0]!.kind).toBe('roof');
+  });
 });

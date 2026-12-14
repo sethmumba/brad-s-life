@@ -4,7 +4,7 @@
 // their locations and smart objects in later steps (world.md §2.1, §9).
 // Data only: no Three.js, no DOM.
 
-import { DOOR_WIDTH, WALL_THICKNESS, WALL_HEIGHT } from './home.ts';
+import { DOOR_WIDTH, WALL_THICKNESS, WALL_HEIGHT, roofBox } from './home.ts';
 import type { HomeFootprint, HouseBox } from './home.ts';
 
 export interface DistrictBuilding {
@@ -14,16 +14,19 @@ export interface DistrictBuilding {
   district: 'residential' | 'centre';
   footprint: HomeFootprint;
   boxes: HouseBox[];
+  /** Roof kept separate, so the cutaway hides it (step 11.2). */
+  roofs: HouseBox[];
 }
 
 export interface District {
   buildings: DistrictBuilding[];
   /** Every box of every building, flat, so one call can instance them all. */
   boxes: HouseBox[];
+  /** Every building's roof, flat, for the cutaway renderer (step 11.2). */
+  roofs: HouseBox[];
 }
 
 const FLOOR_T = 0.1;
-const ROOF_T = 0.4;
 
 type DoorSide = 'north' | 'south' | 'east' | 'west';
 
@@ -127,34 +130,30 @@ function boxesFor(spec: BuildingSpec): HouseBox[] {
     boxes.push(doorPanel(doorX, cz, 0.1, DOOR_WIDTH));
   }
 
-  // Flat roof slab with a small overhang: reads as a roof from the follow
-  // camera without costing more geometry than a box.
+  // The roof is its own group (step 11.2): the shell here carries walls, floor,
+  // door and windows, and the cutaway renderer hides the roof independently.
+  return boxes;
+}
+
+/** A sign band over the entrance on shops, cafés and the clinic. */
+function signBand(boxes: HouseBox[], spec: BuildingSpec): void {
+  if (spec.type === 'house' || spec.type === 'school') return;
+  const { minX, maxX, minZ, maxZ, door } = spec;
+  const cx = (minX + maxX) / 2;
+  const cz = (minZ + maxZ) / 2;
+  const width = maxX - minX;
+  const depth = maxZ - minZ;
+  const horizontalDoor = door === 'north' || door === 'south';
   boxes.push({
     kind: 'wall',
-    x: cx,
-    z: cz,
-    w: width + 1,
-    d: depth + 1,
-    h: ROOF_T,
-    y: FLOOR_T + WALL_HEIGHT + ROOF_T / 2,
+    x: horizontalDoor ? cx : door === 'west' ? minX - 0.05 : maxX + 0.05,
+    z: horizontalDoor ? (door === 'north' ? minZ - 0.05 : maxZ + 0.05) : cz,
+    w: horizontalDoor ? Math.min(width * 0.6, 4) : 0.1,
+    d: horizontalDoor ? 0.1 : Math.min(depth * 0.6, 4),
+    h: 0.6,
+    y: FLOOR_T + 2.3,
     colour: spec.roof,
   });
-
-  // A sign band over the entrance on shops, cafés and the clinic.
-  if (spec.type !== 'house' && spec.type !== 'school') {
-    boxes.push({
-      kind: 'wall',
-      x: horizontalDoor ? cx : door === 'west' ? minX - 0.05 : maxX + 0.05,
-      z: horizontalDoor ? (door === 'north' ? minZ - 0.05 : maxZ + 0.05) : cz,
-      w: horizontalDoor ? Math.min(width * 0.6, 4) : 0.1,
-      d: horizontalDoor ? 0.1 : Math.min(depth * 0.6, 4),
-      h: 0.6,
-      y: FLOOR_T + 2.3,
-      colour: spec.roof,
-    });
-  }
-
-  return boxes;
 }
 
 /** One window panel sitting just outside the wall span it lights. */
@@ -361,6 +360,9 @@ const SPECS: BuildingSpec[] = [
 ];
 
 function toBuilding(spec: BuildingSpec): DistrictBuilding {
+  const boxes = boxesFor(spec);
+  // Sign bands stay on the shell: they sit on the wall, not the roof.
+  signBand(boxes, spec);
   return {
     id: spec.id,
     name: spec.name,
@@ -373,7 +375,8 @@ function toBuilding(spec: BuildingSpec): DistrictBuilding {
       maxZ: spec.maxZ,
       door: doorPoint(spec),
     },
-    boxes: boxesFor(spec),
+    boxes,
+    roofs: [roofBox(spec.minX, spec.maxX, spec.minZ, spec.maxZ, spec.roof, 0.5)],
   };
 }
 
@@ -381,6 +384,10 @@ function toBuilding(spec: BuildingSpec): DistrictBuilding {
 export function createDistrict(): District {
   const buildings = SPECS.map(toBuilding);
   const boxes: HouseBox[] = [];
-  for (const building of buildings) boxes.push(...building.boxes);
-  return { buildings, boxes };
+  const roofs: HouseBox[] = [];
+  for (const building of buildings) {
+    boxes.push(...building.boxes);
+    roofs.push(...building.roofs);
+  }
+  return { buildings, boxes, roofs };
 }

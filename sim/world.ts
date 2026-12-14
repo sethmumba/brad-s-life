@@ -50,10 +50,11 @@ export interface WorldData {
   /** The school grounds behind the district shell, and its smart objects (10.2). */
   school: { location: Location; boxes: HouseBox[] };
   /** The regional airport south-east of town, its objects and its boxes (10.3). */
-  airport: { location: Location; boxes: HouseBox[] };
+  airport: { location: Location; boxes: HouseBox[]; roofs: HouseBox[] };
   /** Clinic, bank, gym, library, cinema, post office, police and fire (10.4). */
   services: {
     boxes: HouseBox[];
+    roofs: HouseBox[];
     buildings: DistrictBuilding[];
     /** The service locations, in the order the precinct builds them. */
     locations: Location[];
@@ -99,9 +100,10 @@ export function createWorld(): WorldData {
     farm,
     market,
     school: { location: school.location, boxes: school.boxes },
-    airport: { location: airport.location, boxes: airport.boxes },
+    airport: { location: airport.location, boxes: airport.boxes, roofs: airport.roofs },
     services: {
       boxes: services.boxes,
+      roofs: services.roofs,
       buildings: services.buildings,
       locations: services.locations,
     },

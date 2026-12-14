@@ -22,3 +22,8 @@ instead of into the build (`CLAUDE.md` §10). Review before a phase boundary.
   provider that documents JSON mode.
 - Show the current plan blocks in the HUD (today they are only in SimState for
   the brain inspector, step 6.9).
+- Chores as smart-object actions (cleaning, laundry, dishes) for the home and
+  office interiors (deferred from Step 11.2 point 5 — the step says not to add
+  them yet).
+- Per-room indoor camera ceilings and furniture-aware pull-in tailored per
+  building (Step 11.2 uses one ceiling height and wall/high-prop slabs).

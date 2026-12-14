@@ -166,7 +166,7 @@ function terminalBoxes(): HouseBox[] {
     wallBox(minX + t / 2, minZ + nearSpan / 2, t, nearSpan, 0xe6dcc4),
     wallBox(minX + t / 2, doorZ + doorHalf + farSpan / 2, t, farSpan, 0xe6dcc4),
     { kind: 'door', x: minX + t / 2, z: doorZ, w: 0.1, d: 2.4, h: 2.1, y: FLOOR_T + 1.05, colour: 0x5170b0 },
-    { kind: 'wall', x: cx, z: cz, w: w + 0.8, d: d + 0.8, h: 0.4, y: FLOOR_T + WALL_HEIGHT + 0.2, colour: 0x5f6b72 },
+    { kind: 'roof', x: cx, z: cz, w: w + 0.8, d: d + 0.8, h: 0.4, y: FLOOR_T + WALL_HEIGHT + 0.2, colour: 0x5f6b72 },
     // Windows down the runway side, so the terminal reads from the airfield.
     { kind: 'furniture', x: cx, z: maxZ + 0.06, w: w * 0.7, d: 0.08, h: 1.1, y: FLOOR_T + 1.7, colour: 0x9fc6d8 },
     // Sign band over the entrance.
@@ -212,7 +212,7 @@ function groundBoxes(): HouseBox[] {
     colour: 0x9fc6d8,
   });
   boxes.push({
-    kind: 'wall',
+    kind: 'roof',
     x: 69,
     z: 47,
     w: 7.6,
@@ -259,7 +259,7 @@ function hangarBoxes(): HouseBox[] {
     wallBox(maxX - t / 2, cz, t, d - 2 * t, 0x5f6b72),
     // The open front, a darker slab instead of a door.
     { kind: 'door', x: cx, z: maxZ - t / 2, w: w * 0.7, d: 0.1, h: 3.4, y: FLOOR_T + 1.7, colour: 0x3a3f47 },
-    { kind: 'wall', x: cx, z: cz, w: w + 0.6, d: d + 0.6, h: 0.4, y: FLOOR_T + 3.6, colour: 0x5f6b72 },
+    { kind: 'roof', x: cx, z: cz, w: w + 0.6, d: d + 0.6, h: 0.4, y: FLOOR_T + 3.6, colour: 0x5f6b72 },
   ];
 }
 
@@ -282,6 +282,8 @@ export interface Airport {
   location: Location;
   registry: SmartObjectRegistry;
   boxes: HouseBox[];
+  /** Terminal and hangar roofs, separate for the cutaway (step 11.2). */
+  roofs: HouseBox[];
 }
 
 /**
@@ -338,9 +340,14 @@ export function createAirport(graph: Graph): Airport {
   });
 
   const boxes = [...groundBoxes(), ...terminalBoxes(), ...furnitureBoxes()];
+  // Roofs split out (step 11.2): the terminal slab and tower cap ride in their
+  // own list so the cutaway can hide them without touching the walls.
+  const roofs = boxes.filter((b) => b.kind === 'roof');
+  const shell = boxes.filter((b) => b.kind !== 'roof');
 
   return {
-    boxes,
+    boxes: shell,
+    roofs,
     registry,
     location: {
       id: AIRPORT_ID,

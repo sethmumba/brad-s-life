@@ -79,14 +79,14 @@ async function evaluate(send, expression) {
 }
 
 // The camera follows the character, so the check cannot just park it: it drives
-// the same distance gate the renderer uses (the debug range handle), first at
-// the real 45 m (interior on) then at a few centimetres (interior off).
-const NEAR = 'window.__setHomeInteriorRange(1e6)';
-const FAR = 'window.__setHomeInteriorRange(0.01)';
+// the cutaway's own update (step 11.2 replaced the home-only range handle),
+// first with the camera on the house (interior on) then across town (off).
+const NEAR = `window.__cutaway.update(-45, -15, { x: -45, z: -15, y: 4 })`;
+const FAR = `window.__cutaway.update(-45, -15, { x: 200, z: 200, y: 4 })`;
 const READ = `(() => {
-  const i = window.__homeInterior ? window.__homeInterior() : null;
+  const c = window.__cutaway ? window.__cutaway.interiorState('home_alex') : null;
   return {
-    interior: i,
+    interior: c ? { ...c, boxes: window.__home.home.interior.length } : null,
     calls: window.__renderer?.info.render.calls,
     tris: window.__renderer?.info.render.triangles,
   };
@@ -117,15 +117,23 @@ try {
   // Freeze the clock so nothing moves between reads.
   await evaluate(send, 'window.__worker.postMessage({ speed: 0 })');
   await sleep(300);
+  // Stop the frame loop: it calls cutaway.update every frame, which would
+  // overwrite the manual near/far drive below.
+  await evaluate(send, 'window.__renderer.setAnimationLoop(null)');
+  await sleep(200);
 
   await evaluate(send, NEAR);
-  await sleep(600);
+  await sleep(200);
+  await evaluate(send, 'window.__renderer.render(window.__scene, window.__cam)');
+  await sleep(200);
   const near = await evaluate(send, READ);
   const nearShot = await shot(send);
   console.log('near', JSON.stringify(near));
 
   await evaluate(send, FAR);
-  await sleep(600);
+  await sleep(200);
+  await evaluate(send, 'window.__renderer.render(window.__scene, window.__cam)');
+  await sleep(200);
   const far = await evaluate(send, READ);
   console.log('far ', JSON.stringify(far));
 

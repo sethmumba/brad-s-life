@@ -9,7 +9,33 @@ export interface CameraRig {
   readonly mode: CameraMode;
   setMode(next: CameraMode): void;
   update(dtSeconds: number): void;
+  /**
+   * Indoor follow (step 11.2): while inside a building the follow camera pulls
+   * in, steepens and stays under the ceiling; walls pull it toward Alex.
+   */
+  setIndoor(indoor: boolean, bounds?: IndoorBounds | null): void;
   dispose(): void;
+}
+
+/** Ceiling height and wall slab count for the indoor follow camera. */
+export interface IndoorBounds {
+  /** Inside the footprint: the camera never leaves these bounds. */
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  /** Eye height the camera must stay below (a little under the ceiling). */
+  ceiling: number;
+  /** Wall and tall-furniture AABBs to pull the camera in front of. */
+  colliders?: readonly IndoorCollider[];
+}
+
+/** A wall or furniture footprint the indoor camera must not see through. */
+export interface IndoorCollider {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
 }
 
 const clamp = (v: number, lo: number, hi: number): number =>
@@ -26,6 +52,17 @@ const FOLLOW_START_PITCH = 0.35;
 const FOLLOW_PITCH_SENS = 0.004;
 const FOLLOW_YAW_SENS = 0.006;
 const EYE_HEIGHT = 1.1;
+
+// Indoor follow (step 11.2): shorter, steeper, and below the ceiling. The camera
+// is damped between the outdoor and indoor settings so a doorway crossing
+// transitions instead of jumping.
+const INDOOR_DIST = 3.6;
+const INDOOR_PITCH = 0.62;
+const INDOOR_BLEND_DAMP = 4;
+const INDOOR_CEILING_MARGIN = 0.45;
+
+/** A building's floor-to-ceiling height for the indoor camera clamp. */
+export const INDOOR_CEILING = 2.5;
 
 // Free-fly
 const FLY_SPEED = 14;
@@ -63,6 +100,51 @@ const ARROW_KEYS: Record<string, string> = {
 
 const smoothstep = (t: number): number => t * t * (3 - 2 * t);
 
+/**
+ * Slab test: at what fraction t in [0,1] does the ray from `eye` with direction
+ * `d` first enter the vertical AABB `c` (unbounded in y)? Null when it misses.
+ * Cheap: six divisions, no allocation. Used to pull the indoor camera in front
+ * of a wall or tall furniture between it and Alex.
+ */
+function slabEnter(
+  ex: number,
+  ey: number,
+  ez: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  c: IndoorCollider,
+): number | null {
+  // Only count colliders standing tall enough to block (all walls are; the
+  // caller passes only walls and tall furniture).
+  let tEnter = 0;
+  let tExit = 1;
+  // x slab.
+  if (Math.abs(dx) < 1e-6) {
+    if (ex < c.minX || ex > c.maxX) return null;
+  } else {
+    let t1 = (c.minX - ex) / dx;
+    let t2 = (c.maxX - ex) / dx;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tEnter = Math.max(tEnter, t1);
+    tExit = Math.min(tExit, t2);
+  }
+  // z slab.
+  if (Math.abs(dz) < 1e-6) {
+    if (ez < c.minZ || ez > c.maxZ) return null;
+  } else {
+    let t1 = (c.minZ - ez) / dz;
+    let t2 = (c.maxZ - ez) / dz;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tEnter = Math.max(tEnter, t1);
+    tExit = Math.min(tExit, t2);
+  }
+  if (tEnter > tExit || tEnter < 0 || tEnter >= 1) return null;
+  void ey;
+  void dy;
+  return tEnter;
+}
+
 export function createCameraRig(
   camera: THREE.PerspectiveCamera,
   target: THREE.Object3D,
@@ -83,6 +165,13 @@ export function createCameraRig(
   let flyYaw = 0;
   let flyPitch = 0;
   const flyPos = new THREE.Vector3();
+
+  // Indoor follow (step 11.2): 0 outdoors, 1 fully indoors. Eased so a doorway
+  // crossing blends the distance/pitch instead of snapping. The bounds are the
+  // building's footprint plus its ceiling, and the camera is clamped inside.
+  let indoorT = 0;
+  let indoorTarget = 0;
+  let indoorBounds: IndoorBounds | null = null;
 
   // Overview: ground focus, orbit distance, yaw and elevation. Kept while the
   // rig is in another mode, so going back to the map resumes where it was left.
@@ -359,14 +448,56 @@ export function createCameraRig(
       pitch += (pitchTarget - pitch) * k;
       dist += (distTarget - dist) * k;
 
+      // Blend the indoor follow in/out: pull closer, look down more, so the
+      // whole room stays in frame when Alex is at the fridge or the desk.
+      indoorT += (indoorTarget - indoorT) * (1 - Math.exp(-INDOOR_BLEND_DAMP * dt));
+      const indoorDist = dist + (Math.min(dist, INDOOR_DIST) - dist) * indoorT;
+      const indoorPitchNow = pitch + (Math.max(pitch, INDOOR_PITCH) - pitch) * indoorT;
+
       eye.copy(target.position);
       eye.y += EYE_HEIGHT;
       offset.set(
-        Math.sin(yaw) * Math.cos(pitch),
-        Math.sin(pitch),
-        Math.cos(yaw) * Math.cos(pitch),
+        Math.sin(yaw) * Math.cos(indoorPitchNow),
+        Math.sin(indoorPitchNow),
+        Math.cos(yaw) * Math.cos(indoorPitchNow),
       );
-      lookAt.copy(eye).addScaledVector(offset, dist);
+      lookAt.copy(eye).addScaledVector(offset, indoorDist);
+      // Inside a building the camera stays in the room: clamp it to the
+      // footprint (with a small margin) and under the ceiling. Analytic, so a
+      // low-poly room needs no wall colliders in the frame loop.
+      if (indoorBounds && indoorT > 0.001) {
+        const m = 0.35;
+        const loX = indoorBounds.minX + m;
+        const hiX = indoorBounds.maxX - m;
+        const loZ = indoorBounds.minZ + m;
+        const hiZ = indoorBounds.maxZ - m;
+        lookAt.x = Math.min(Math.max(lookAt.x, loX), hiX);
+        lookAt.z = Math.min(Math.max(lookAt.z, loZ), hiZ);
+        // Ceiling as a hard limit; the walls are already clamped above.
+        lookAt.y = Math.min(lookAt.y, indoorBounds.ceiling - INDOOR_CEILING_MARGIN);
+        // Pull in along the eye→camera line if a wall slab or a tall piece of
+        // furniture sits between them. Cheap AABB ray test per collider, then
+        // move the camera to the hit point less a small stand-off. The blend
+        // above already smooths it, so it does not jitter.
+        const colliders = indoorBounds.colliders;
+        if (colliders) {
+          const dx = lookAt.x - eye.x;
+          const dy = lookAt.y - eye.y;
+          const dz = lookAt.z - eye.z;
+          let bestT = 1;
+          for (const c of colliders) {
+            const t = slabEnter(eye.x, eye.y, eye.z, dx, dy, dz, c);
+            if (t !== null && t < bestT) bestT = t;
+          }
+          if (bestT < 1) {
+            // Stand off 0.25 m so the near plane never clips the wall.
+            const stop = Math.max(0, bestT - 0.25 / Math.max(0.001, Math.hypot(dx, dy, dz)));
+            lookAt.x = eye.x + dx * stop;
+            lookAt.y = eye.y + dy * stop;
+            lookAt.z = eye.z + dz * stop;
+          }
+        }
+      }
       poseAt(lookAt, eye);
       applyPose(dt);
     } else if (mode === 'fly') {
@@ -414,6 +545,10 @@ export function createCameraRig(
     },
     setMode,
     update,
+    setIndoor(indoor: boolean, bounds: IndoorBounds | null = null) {
+      indoorTarget = indoor ? 1 : 0;
+      indoorBounds = indoor ? bounds : null;
+    },
     dispose() {
       domElement.removeEventListener('pointerdown', onPointerDown);
       domElement.removeEventListener('dblclick', onDoubleClick);

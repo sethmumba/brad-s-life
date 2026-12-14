@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { createCameraRig } from './camera.ts';
+import { createCameraRig, INDOOR_CEILING } from './camera.ts';
+import type { IndoorCollider } from './camera.ts';
 import { createCarFleet } from './cars.ts';
 import { createPlayerCar } from './player-car.ts';
 import { createNpcMeshes } from './npc-meshes.ts';
@@ -19,7 +20,9 @@ import { createCharacter } from './character.ts';
 import type { CharacterPose } from './character.ts';
 import { createHint } from './hint.ts';
 import { createBuildingMesh } from './house.ts';
-import type { BuildingMesh } from './house.ts';
+import { createCutaway } from './cutaway.ts';
+import type { Cutaway } from './cutaway.ts';
+import type { HouseBox, RoofGroup } from '../../sim/home.ts';
 import { createLaneView } from './lanes.ts';
 import { createTrafficLights, createZebraStripes } from './traffic-lights.ts';
 import { CROSSING_WIDTH } from '../../sim/map.ts';
@@ -104,33 +107,8 @@ const homeMesh = createBuildingMesh(world.home.boxes);
 scene.add(homeMesh.group);
 const officeMesh = createBuildingMesh(world.office.boxes);
 scene.add(officeMesh.group);
-// Interior detail (step 11.1) is built lazily on first approach and then only
-// drawn while the camera is near the house, so it costs nothing across town.
-const homeCentre = {
-  x: (world.home.footprint.minX + world.home.footprint.maxX) / 2,
-  z: (world.home.footprint.minZ + world.home.footprint.maxZ) / 2,
-};
-const HOME_INTERIOR_RANGE = 45;
-// Debug handle (same pattern as __cam): the headless check shrinks this to prove
-// the interior hides when the camera is far, without fighting the camera rig.
-let homeInteriorRange = HOME_INTERIOR_RANGE;
-let homeInterior: BuildingMesh | null = null;
 (globalThis as { __home?: { home: typeof world.home; mesh: typeof homeMesh } }).__home =
   { home: world.home, mesh: homeMesh };
-// Interior detail for the home (step 11.1): built on first approach, then drawn
-// only near the camera. The debug handle reads how many props are live.
-(globalThis as {
-  __homeInterior?: () => { loaded: boolean; visible: boolean; boxes: number };
-}).__homeInterior = () => ({
-  loaded: homeInterior !== null,
-  visible: homeInterior !== null && homeInterior.group.visible,
-  boxes: world.home.interior.length,
-});
-(globalThis as {
-  __setHomeInteriorRange?: (metres: number) => void;
-}).__setHomeInteriorRange = (metres: number) => {
-  homeInteriorRange = metres;
-};
 (globalThis as { __office?: { office: typeof world.office; mesh: typeof officeMesh } }).__office =
   { office: world.office, mesh: officeMesh };
 
@@ -216,6 +194,85 @@ scene.add(planeMesh.group);
   __airport?: { airport: typeof world.airport; mesh: typeof airportMesh; planes: typeof planeMesh };
 }).__airport = { airport: world.airport, mesh: airportMesh, planes: planeMesh };
 
+// ---- Roofs and cutaway (step 11.2) ----
+// Every building's roof is its own data list, so one instanced roof mesh can
+// draw the whole skyline and hide just the building the camera or Alex is in.
+// The home and office also get their detail loaded on approach, the same
+// load-on-demand path step 11.1 introduced for the home.
+const roofGroups: RoofGroup[] = [
+  { id: world.home.id, footprint: world.home.footprint, boxes: world.home.roofs },
+  { id: world.office.id, footprint: world.office.footprint, boxes: world.office.roofs },
+  { id: world.shop.id, footprint: world.shop.footprint, boxes: world.shop.roofs },
+  ...world.district.buildings.map((b) => ({ id: b.id, footprint: b.footprint, boxes: b.roofs })),
+  ...world.services.buildings.map((b) => ({ id: b.id, footprint: b.footprint, boxes: b.roofs })),
+  // Farm and airport roofs sit per box, so each is its own hide unit: a farmhouse
+  // or the terminal loses its roof only when you are inside that shell.
+  ...world.farm.roofs.map((box, i) => ({
+    id: `roof_farm_${i}`,
+    footprint: { minX: box.x - box.w / 2, maxX: box.x + box.w / 2, minZ: box.z - box.d / 2, maxZ: box.z + box.d / 2 },
+    boxes: [box],
+  })),
+  ...world.airport.roofs.map((box, i) => ({
+    id: `roof_airport_${i}`,
+    footprint: { minX: box.x - box.w / 2, maxX: box.x + box.w / 2, minZ: box.z - box.d / 2, maxZ: box.z + box.d / 2 },
+    boxes: [box],
+  })),
+];
+const cutaway = createCutaway(roofGroups, [
+  { id: world.home.id, footprint: world.home.footprint, boxes: world.home.interior },
+  { id: world.office.id, footprint: world.office.footprint, boxes: world.office.interior },
+]);
+scene.add(cutaway.group);
+(globalThis as { __cutaway?: Cutaway }).__cutaway = cutaway;
+// R forces roofs on/off, for a quick look inside from above (step 11.2).
+window.addEventListener('keydown', (event) => {
+  if (event.key.toLowerCase() !== 'r') return;
+  cutaway.setRoofsOn(!cutaway.roofsOn);
+});
+(globalThis as {
+  __setRoofs?: (on: boolean) => void;
+}).__setRoofs = (on: boolean) => cutaway.setRoofsOn(on);
+/** Walls and tall furniture of one building, as indoor camera colliders. */
+function collidersFor(
+  boxes: readonly HouseBox[],
+  interior: readonly HouseBox[],
+): IndoorCollider[] {
+  // Shell walls block at any thickness; of the interior detail only tall props
+  // (a partition, a cupboard) block. A desk or a rug never pulls the camera in.
+  const out: IndoorCollider[] = [];
+  for (const b of [...boxes, ...interior]) {
+    if (b.kind !== 'wall' && b.h < 1.3) continue;
+    out.push({
+      minX: b.x - b.w / 2,
+      maxX: b.x + b.w / 2,
+      minZ: b.z - b.d / 2,
+      maxZ: b.z + b.d / 2,
+    });
+  }
+  return out;
+}
+// Colliders for the two buildings with interiors; other shells load no interior,
+// so the camera only needs their footprint bounds to stay inside.
+const indoorColliders = new Map<string, IndoorCollider[]>([
+  [world.home.id, collidersFor(world.home.boxes, world.home.interior)],
+  [world.office.id, collidersFor(world.office.boxes, world.office.interior)],
+]);
+const indoorBuildings = [
+  { id: world.home.id, footprint: world.home.footprint },
+  { id: world.office.id, footprint: world.office.footprint },
+  ...world.district.buildings.map((b) => ({ id: b.id, footprint: b.footprint })),
+  ...world.services.buildings.map((b) => ({ id: b.id, footprint: b.footprint })),
+];
+// Reused by the frame loop, so the indoor test allocates nothing per frame.
+const indoorBoundsScratch = {
+  minX: 0,
+  maxX: 0,
+  minZ: 0,
+  maxZ: 0,
+  ceiling: INDOOR_CEILING,
+  colliders: undefined as readonly IndoorCollider[] | undefined,
+};
+
 // The hills and woods north-east of town (step 10.5): cones for the slopes, the
 // instanced forest, the river and its footbridge, from sim data like the rest.
 const outdoorsMesh = createOutdoorsMesh(world.outdoors);
@@ -293,6 +350,13 @@ scene.add(weatherMesh.group);
 (globalThis as { __character?: THREE.Group }).__character = character.group;
 
 const rig = createCameraRig(camera, character.group, renderer.domElement);
+// Debug handles for the headless check (same pattern as __cam): read whether
+// the camera was told it is indoors, and drive the rig directly.
+(globalThis as {
+  __indoor?: () => boolean;
+  __rig?: typeof rig;
+}).__rig = rig;
+(globalThis as { __indoor?: () => boolean }).__indoor = () => indoorNow;
 
 // ---- Action pose + label ----
 // Visuals are skins over sim data: the sim posts the action kind and target id,
@@ -715,6 +779,7 @@ let gameHoursLogged = -1;
 let fieldSeason: SimState['season'] | null = null;
 
 let lastMs = -1;
+let indoorNow = false;
 
 renderer.setAnimationLoop((nowMs) => {
   // Clamp dt so a backgrounded tab cannot teleport the camera on return.
@@ -780,16 +845,32 @@ renderer.setAnimationLoop((nowMs) => {
 
   rig.update(dt);
   applyViewFog();
-  // Load-on-demand home interior (step 11.1): build once on first approach,
-  // then draw only while the camera is near. One distance check per frame.
-  const nearHome =
-    Math.hypot(camera.position.x - homeCentre.x, camera.position.z - homeCentre.z) <
-    homeInteriorRange;
-  if (nearHome && !homeInterior) {
-    homeInterior = createBuildingMesh(world.home.interior);
-    scene.add(homeInterior.group);
+  // Roofs, interiors and the indoor camera (step 11.2): one point test on the
+  // character and camera decides which roof hides and which room is loaded.
+  cutaway.update(pos.x, pos.z, camera.position, dt);
+  // Plain loop, reused bounds object: the indoor test allocates nothing.
+  let inside: (typeof indoorBuildings)[number] | undefined;
+  for (let i = 0; i < indoorBuildings.length; i += 1) {
+    const f = indoorBuildings[i]!;
+    if (
+      pos.x > f.footprint.minX &&
+      pos.x < f.footprint.maxX &&
+      pos.z > f.footprint.minZ &&
+      pos.z < f.footprint.maxZ
+    ) {
+      inside = f;
+      break;
+    }
   }
-  if (homeInterior) homeInterior.group.visible = nearHome;
+  if (inside) {
+    indoorBoundsScratch.minX = inside.footprint.minX;
+    indoorBoundsScratch.maxX = inside.footprint.maxX;
+    indoorBoundsScratch.minZ = inside.footprint.minZ;
+    indoorBoundsScratch.maxZ = inside.footprint.maxZ;
+    indoorBoundsScratch.colliders = indoorColliders.get(inside.id);
+  }
+  rig.setIndoor(inside !== undefined, inside ? indoorBoundsScratch : null);
+  indoorNow = inside !== undefined;
   // Fade the action label when the camera is far (one cheap distance check).
   character.setLabelDistance(camera.position.distanceTo(character.group.position));
   stats.setMode(rig.mode);

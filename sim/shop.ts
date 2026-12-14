@@ -4,7 +4,7 @@
 // Three.js (world.md §8/§9).
 
 import { SmartObjectRegistry } from './smart-objects.ts';
-import { DOOR_WIDTH, WALL_THICKNESS, WALL_HEIGHT } from './home.ts';
+import { DOOR_WIDTH, WALL_THICKNESS, WALL_HEIGHT, roofBox } from './home.ts';
 import type { HomeFootprint, HouseBox } from './home.ts';
 
 export const SHOP_ID = 'supermarket_main';
@@ -13,6 +13,8 @@ export interface Shop {
   id: string;
   footprint: HomeFootprint;
   boxes: HouseBox[];
+  /** The roof, separate for the cutaway (step 11.2). */
+  roofs: HouseBox[];
   registry: SmartObjectRegistry;
 }
 
@@ -148,6 +150,7 @@ export function createShop(): Shop {
     id: SHOP_ID,
     footprint: { minX, maxX, minZ, maxZ, door: { x: cx, z: minZ } },
     boxes,
+    roofs: [roofBox(minX, maxX, minZ, maxZ, 0x5f6b72)],
     registry,
   };
 }

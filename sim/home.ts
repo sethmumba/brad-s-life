@@ -32,8 +32,8 @@ export interface HouseBox {
   /** Centre height, so stacked or raised boxes need no extra field. */
   y: number;
   colour: number;
-  /** 'wall' | 'floor' | 'furniture' | 'door' | 'prop' — for tests and later logic. */
-  kind: 'wall' | 'floor' | 'furniture' | 'door' | 'prop';
+  /** 'wall' | 'floor' | 'furniture' | 'door' | 'prop' | 'roof' — for tests and later logic. */
+  kind: 'wall' | 'floor' | 'furniture' | 'door' | 'prop' | 'roof';
   /** Smart object id this box represents, when it is furniture. */
   objectId?: string;
 }
@@ -48,7 +48,19 @@ export interface Home {
    * detail only while the camera is near the house.
    */
   interior: HouseBox[];
+  /**
+   * The roof, separate from the shell (step 11.2), so the renderer can hide it
+   * while the character or camera is inside. Shape and height are visual only.
+   */
+  roofs: HouseBox[];
   registry: SmartObjectRegistry;
+}
+
+/** A building's roof boxes plus where they are, for the renderer's cutaway. */
+export interface RoofGroup {
+  id: string;
+  footprint: { minX: number; maxX: number; minZ: number; maxZ: number };
+  boxes: HouseBox[];
 }
 
 const FLOOR_T = 0.1;
@@ -181,7 +193,44 @@ export function createHome(): Home {
     footprint: { minX, maxX, minZ, maxZ, door: { x: cx, z: maxZ } },
     boxes,
     interior: createInterior(minX, maxX, minZ, maxZ),
+    roofs: [roofBox(minX, maxX, minZ, maxZ, 0x8d5b46)],
     registry,
+  };
+}
+
+/**
+ * A roof for one building (step 11.2): its own data group, so the renderer can
+ * hide it while the character or camera is inside without touching the walls.
+ * Shape and height are visual only; the footprint comes from the shell data.
+ */
+export interface RoofGroup {
+  id: string;
+  footprint: { minX: number; maxX: number; minZ: number; maxZ: number };
+  boxes: HouseBox[];
+}
+
+/**
+ * A flat roof slab with a small overhang, centred over a footprint (step 11.2).
+ * Its own box kind so the renderer can hide it independently of the walls.
+ */
+export function roofBox(
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+  colour: number,
+  overhang = 0.7,
+): HouseBox {
+  const h = 0.4;
+  return {
+    kind: 'roof',
+    x: (minX + maxX) / 2,
+    z: (minZ + maxZ) / 2,
+    w: maxX - minX + overhang * 2,
+    d: maxZ - minZ + overhang * 2,
+    h,
+    y: FLOOR_T + WALL_HEIGHT + h / 2,
+    colour,
   };
 }
 

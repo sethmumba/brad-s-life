@@ -120,4 +120,17 @@ describe('createDistrict', () => {
     expect(a.boxes).toEqual(b.boxes);
     expect(a.buildings.map((x) => x.id)).toEqual(b.buildings.map((x) => x.id));
   });
+
+  it('gives every building its own roof, out of the shell (11.2)', () => {
+    for (const b of district.buildings) {
+      expect(b.boxes.some((box) => box.kind === 'roof')).toBe(false);
+      expect(b.roofs).toHaveLength(1);
+      expect(b.roofs[0]!.kind).toBe('roof');
+      // The roof covers the footprint, so nothing pokes out uncovered.
+      const roof = b.roofs[0]!;
+      expect(roof.w).toBeGreaterThanOrEqual(b.footprint.maxX - b.footprint.minX);
+      expect(roof.d).toBeGreaterThanOrEqual(b.footprint.maxZ - b.footprint.minZ);
+    }
+    expect(district.roofs).toHaveLength(district.buildings.length);
+  });
 });

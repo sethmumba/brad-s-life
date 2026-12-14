@@ -124,4 +124,15 @@ describe('createHome', () => {
   it('is reproducible for the interior too', () => {
     expect(createHome().interior).toEqual(home.interior);
   });
+
+  it('keeps its roof separate from the shell (11.2)', () => {
+    expect(home.boxes.some((b) => b.kind === 'roof')).toBe(false);
+    expect(home.roofs).toHaveLength(1);
+    const roof = home.roofs[0]!;
+    const { minX, maxX, minZ, maxZ } = home.footprint;
+    expect(roof.kind).toBe('roof');
+    expect(roof.y).toBeGreaterThan(WALL_HEIGHT);
+    expect(roof.w).toBeGreaterThanOrEqual(maxX - minX);
+    expect(roof.d).toBeGreaterThanOrEqual(maxZ - minZ);
+  });
 });

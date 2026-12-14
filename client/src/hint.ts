@@ -12,6 +12,7 @@ const LINES = [
   'MAP     F jump to Alex · Home reset to full map · M back to Alex',
   'G       toggle graph debug overlay',
   'L       toggle lane graph overlay',
+  'R       force roofs on / off',
   'H       toggle this help',
   'F3      toggle the debug panel',
 ];

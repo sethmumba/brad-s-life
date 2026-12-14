@@ -5,7 +5,7 @@
 // seven get a shell on a short access spur east of town. Data only: no Three.js,
 // no DOM.
 
-import { DOOR_WIDTH, WALL_HEIGHT, WALL_THICKNESS } from './home.ts';
+import { DOOR_WIDTH, WALL_HEIGHT, WALL_THICKNESS, roofBox } from './home.ts';
 import type { HouseBox } from './home.ts';
 import type { DistrictBuilding } from './district.ts';
 import { WINDOW_COLOUR } from './district.ts';
@@ -17,7 +17,6 @@ import { SmartObjectRegistry } from './smart-objects.ts';
 import type { SmartObject } from './smart-objects.ts';
 
 const FLOOR_T = 0.1;
-const ROOF_T = 0.4;
 
 /** A shopfront on the services spur: a box with one door and a sign band. */
 interface ServiceSite {
@@ -193,16 +192,6 @@ function shellBoxes(site: ServiceSite): HouseBox[] {
     {
       kind: 'wall',
       x: cx,
-      z: cz,
-      w: w + 0.8,
-      d: d + 0.8,
-      h: ROOF_T,
-      y: FLOOR_T + WALL_HEIGHT + ROOF_T / 2,
-      colour: site.roof,
-    },
-    {
-      kind: 'wall',
-      x: cx,
       z: door === 'south' ? maxZ + 0.05 : minZ - 0.05,
       w: Math.min(w * 0.6, 4),
       d: 0.1,
@@ -336,6 +325,8 @@ export interface Services {
   locations: Location[];
   /** One entry per new shell, so night windows light the services too. */
   buildings: DistrictBuilding[];
+  /** Every service roof, separate for the cutaway (step 11.2). */
+  roofs: HouseBox[];
 }
 
 /** Build the services precinct and register its smart objects. */
@@ -343,11 +334,14 @@ export function createServices(graph: Graph): Services {
   const registry = new SmartObjectRegistry();
   const locations: Location[] = [];
   const boxes: HouseBox[] = [];
+  const roofs: HouseBox[] = [];
   const buildings: DistrictBuilding[] = [];
 
   for (const site of SITES) {
     const shell = shellBoxes(site);
+    const roofsHere = [roofBox(site.minX, site.maxX, site.minZ, site.maxZ, site.roof)];
     boxes.push(...shell);
+    roofs.push(...roofsHere);
     buildings.push({
       id: site.id,
       name: site.name,
@@ -364,6 +358,7 @@ export function createServices(graph: Graph): Services {
         },
       },
       boxes: shell,
+      roofs: roofsHere,
     });
     // Furniture boxes, so the rooms read from the street.
     for (const object of SERVICE_OBJECTS[site.id] ?? []) {
@@ -410,7 +405,7 @@ export function createServices(graph: Graph): Services {
     roles: ['doctor', 'nurse'],
   });
 
-  return { boxes, registry, locations, buildings };
+  return { boxes, registry, locations, buildings, roofs };
 }
 
 interface ExistingSite {
