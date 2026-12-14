@@ -1,6 +1,6 @@
 # CLAUDE.md — Rules for building "LifeSim"
 
-You are building a 3D, AI-driven life simulation that revolves around ONE main character living a believable life in a full world (people, animals, farms, school, airport, roads, cars). Read this file at the start of every session. Then read `world.md` (what we are building) and `instruction.md` (the step list).
+You are building a 3D, AI-driven life simulation that revolves around ONE main character living a believable life in a full world (people, animals, farms, school, airport, roads, cars). Read this file at the start of every session. Then read `world.md` (what we are building) and `instruction.md` (the step list). When the owner points you to it, follow `upgrades.md` (bug fixes, the big city and visual upgrade, the desktop release) and read only the sections of `city.md` that a step names.
 
 ## 1. The one rule everything depends on
 
@@ -118,7 +118,7 @@ Ship a `.env.example` with these keys, empty secrets, and the non-secret default
 
 ## 8. The working protocol (follow exactly)
 
-Work on **one step at a time** from `instruction.md`.
+Work on **one step at a time** from `instruction.md`, or from `upgrades.md` when the owner points you to it (same protocol, step ids like `F.3` or `14.5`).
 
 For every step:
 1. State the step number and goal in one sentence.
@@ -151,7 +151,7 @@ Visuals are skins over sim data. Building footprints, entrances, smart object po
 ## 12. Assets: raw vs models
 
 - `assets/raw/` holds downloaded asset packs (CC0 only). It is **git-ignored** and is a source folder only. **No code may load from it.**
-- `assets/models/` holds the optimised models the game actually uses. It is **tracked in git and must never be ignored**. It is filled by `scripts/import-assets.mjs` (built in Phase 14), which copies each pack's licence file alongside.
+- `assets/models/` holds the optimised models the game actually uses. It is **tracked in git and must never be ignored**. It is filled by `scripts/import-assets.mjs` (built in Phase 14, Step 14.15), which copies each pack's licence file alongside.
 - A fresh clone with `assets/raw/` missing must still run with the full visuals.
 - The owner downloads asset packs. Never fetch packs from the internet yourself. Record each pack's name, source and licence in `DECISIONS.md`.
 - Keep audio files small and compressed. Never commit a file over 50 MB.
@@ -170,3 +170,12 @@ Visuals are skins over sim data. Building footprints, entrances, smart object po
   - **Never run the `vercel` CLI**, create or link a Vercel project, or create or use deployment tokens.
   - **Never request, print or store** deployment tokens, API keys or database tokens. If a step needs one, tell the owner what to set and where, and use a local fallback.
 - Keep `.env`, `.env.local`, `.vercel/` and `assets/raw/` in `.gitignore`.
+
+## 15. Fixes, the big city and the design documents
+
+- `upgrades.md` holds the bug-fix steps (F.1-F.15), Phase 14 (the big city, then the visual upgrade) and Phase 15 (the desktop release). Start it only when the owner says so.
+- **`city.md` is the design of the city and overrides `world.md` for layout and scale from Phase 14 onward.** Do not invent a layout: implement the spec, read only the sections a step names, and record any change in `DECISIONS.md` and in `city.md`.
+- **Fixes are reproduce-first:** write a failing test, fix the cause with the smallest change, see it pass. Keep `BUGS.md` current.
+- Phase 14 Part A may change sim **data** (maps, roads, buildings, parking, transport) but never sim **logic**. Part B must not change the simulation at all: the seeded-run hash recorded at Step 14.12 must stay identical.
+- Keep the old mini map available behind `MAP=mini` for tests.
+- User-facing text never shows coordinates or raw ids; use names and addresses.

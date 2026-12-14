@@ -453,6 +453,5 @@ Then log every LLM call (timestamp, tokens in/out, latency, estimated cost, quot
 **Done when:** the local build passes, `npm run scan:secrets` passes, the README has step-by-step instructions for connecting the GitHub repo to Vercel (import the repo, framework preset, build command, output directory, environment variables, production branch `main`), and the smoke script exists. Then send a notify message telling the owner exactly what to do (push `dev`, merge to `main`, import the repo in Vercel, set the variables, run the migrations, run the smoke test) and **STOP**. The owner does the deployment.
 
 ### Step 13.5 — Core build report
-**Do:** Send a notify message summarising what exists, known issues, and ideas for next versions. State clearly that the core build is complete and that **Phase 14 (visual upgrade) has NOT been started**. Tag the commit `core-complete`.
-**Done when:** the owner receives the message. **STOP.** Do not begin Phase 14 until the owner says so AND has put the asset packs in `assets/raw/` (see Phase 14 preflight).
-
+**Do:** Send a notify message summarising what exists, known issues, and ideas for next versions. State clearly that the core build is complete and that the follow-up work (bug fixes, **Phase 14: the big city and visual upgrade**, and **Phase 15: desktop release**) lives in `upgrades.md` and has NOT been started. Tag the commit `core-complete`.
+**Done when:** the owner receives the message. **STOP.** Do not open `upgrades.md` until the owner says so.
