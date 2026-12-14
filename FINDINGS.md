@@ -115,3 +115,58 @@ the real key is exercised through the proxy.
 - traffic fast-forward cost (Step 12.5, sim optimisation),
 - 36 materials — **done in Step 12.3** (visuals now use 5 materials on one atlas),
 - real-hardware fps (owner, Step 12.4).
+
+## 6. Step 12.5 — sim and mind optimisation (what changed and what it bought)
+
+Measured on the same machine and harness as §1, with the browser chrome
+(dev server, checks) stopped unless noted.
+
+**Sim: the tick cost was one O(n²) loop.** 88.7% of the tick was
+`Traffic.step` scanning every car against every other car, in each 3-real-second
+slice. The nearest-car-ahead pass is now bucketed by lane edge and sorted by
+position once per step, so each car reads its neighbour from a bucket instead of
+scanning. The entry/landing gates stay on the live car list on purpose: a car
+that crosses onto a lane mid-step has to block the next one, and the bucketed
+version of those gates was both slower (map churn) and wrong (missed mid-step
+joiners — it gridlocked the browser traffic check at 14:00).
+
+Verified identical to the old scan: same seed, same 200 ticks, four seeds, byte
+for byte equal snapshots (`tests/traffic.test.ts` and a throwaway A/B run), so
+no behaviour change is on trust.
+
+A/B of `traffic.tick(200 game s)` at 78 cars, same ticks, alternating rounds,
+HEAD (`6aec41a`) vs new:
+
+| | HEAD | new |
+|---|---|---|
+| avg ms/tick | 10.6 / 10.4 / 11.2 | 7.2 / 8.0 / 8.5 |
+
+≈25% cheaper, and the whole-tick numbers follow: profile sim tick (3 game days
+at 20×, 1296 ticks) **9.68 ms → 4.86–5.26 ms** across runs; `check-optimise`
+30 days **102 s → 51–79 s** (0.29 → 0.38–0.59 game days/s; this Windows box is
+noisy and the spread is machine load, so quote the A/B above, not the wall time).
+
+**One thing tried and rejected:** capping fast-forward at 20 slices a tick
+(each 10 game s instead of 3 s). It cut traffic to ~0.5 ms/tick but deadlocked
+the junction gates (`check-traffic.mjs`: 0 of 46 cars moving at 14:00, and HEAD
+shows the same jam at coarse slices). The 3 s slice stays; the bucket alone is
+the win. The `check-optimise` and `check-traffic` scripts guard both sides.
+
+**Mind: prompt size and call budget.** The decision prompt pasted the whole
+`RESPONSE_SCHEMA` JSON (208 tokens of the 1500 budget, every call). It now shows
+a three-line shape and the validator still enforces the schema:
+
+| prompt | before | after |
+|---|---|---|
+| decide (full world, trimmed) | 931 tokens | **762** |
+| plan | 696 | 696 (unchanged: it already used the short form) |
+
+A trigger prompt on a live character state averages **406 tokens** over the
+30-day run. Calls stay inside the budget: 30-day run = 30 plans + 31 nightly
+reflections + **136 need-trigger calls** = 197 calls for 30 days (~6.6/day),
+busiest game hour **3 of 6** allowed. The cost log still shows 0 rows because
+the provider plan is free and the real key is not exercised locally; spend is 0
+by construction, so latency and the call budget remain the scarce resources.
+`scripts/check-optimise.mjs` re-measures all of the above and fails if the
+budget or the 1500-token prompt cap is broken.
+

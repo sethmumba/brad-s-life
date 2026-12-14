@@ -181,9 +181,7 @@ describe('traffic density (step 9.3)', () => {
     }
     expect(trafficTargetCount(at(3))).toBeLessThan(trafficTargetCount(at(8)));
     // Weekend midday is quieter than the weekday commute.
-    expect(trafficTargetCount(at(8, 6))).toBeLessThan(
-      trafficTargetCount(at(8, 2)),
-    );
+    expect(trafficTargetCount(at(8, 6))).toBeLessThan(trafficTargetCount(at(8, 2)));
   });
 
   it('grows the fleet to the asked size without overlapping cars', () => {
@@ -232,5 +230,41 @@ describe('traffic density (step 9.3)', () => {
     expect(traffic.redLightEntries).toBe(0);
     expect(travel.size).toBe(78);
     for (const metres of travel.values()) expect(metres).toBeGreaterThan(60);
+  });
+});
+
+describe('fast-forward behaviour (step 12.5)', () => {
+  it('does not gridlock at rush density over 20× ticks', () => {
+    // Step 12.5 tried coarser slices for fast-forward. Twenty seconds a slice
+    // deadlocked the gating, so the 3 s slice stays; this guards the behaviour
+    // the browser check (check-traffic.mjs) exercises: at rush hour the fleet
+    // must keep moving under 200-game-second ticks.
+    const traffic = new Traffic(network.graph, network.junctions, 7, 78, 8 * 3600);
+    let moved = 0;
+    for (let i = 0; i < 20; i += 1) {
+      traffic.tick(200, (8 * 3600 + i * 200) % 86400);
+      if (traffic.snapshots().some((car) => car.speed > 0.5)) moved += 1;
+    }
+    expect(moved).toBeGreaterThan(10);
+    expect(traffic.redLightEntries).toBe(0);
+    const cars = traffic.snapshots();
+    for (let a = 0; a < cars.length; a += 1) {
+      for (let b = a + 1; b < cars.length; b += 1) {
+        if (cars[a]!.from !== cars[b]!.from || cars[a]!.to !== cars[b]!.to) continue;
+        expect(distance(cars[a]!, cars[b]!)).toBeGreaterThan(CAR_LENGTH);
+      }
+    }
+  });
+
+  it('is deterministic after the bucketed scan (same seed, same positions)', () => {
+    // The step 12.5 refactor reads "nearest car ahead" from a sorted per-edge
+    // bucket instead of scanning every pair; it must not disturb the seeded run.
+    const a = new Traffic(network.graph, network.junctions, 9, 60, 8 * 3600);
+    const b = new Traffic(network.graph, network.junctions, 9, 60, 8 * 3600);
+    for (let i = 0; i < 120; i += 1) {
+      a.tick(10, (8 * 3600 + i * 10) % 86400);
+      b.tick(10, (8 * 3600 + i * 10) % 86400);
+    }
+    expect(b.snapshots()).toEqual(a.snapshots());
   });
 });

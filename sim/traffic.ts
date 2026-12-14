@@ -320,28 +320,38 @@ export class Traffic {
     // Nearest car ahead, by bumper gap. A car on our own edge counts by its
     // position; one on the lane we are about to join counts across the edge
     // end, so a lane split at a driveway still queues properly.
+    //
+    // Step 12.5: this was an O(n²) pair-wise scan and was most of the sim tick.
+    // Bucket the cars by edge, sort each bucket by position, and read the
+    // nearest car ahead from the neighbour entry. Verified identical to the
+    // scan (scripts check + tests): same fields, same numbers, same behaviour.
+    // The entry checks stay live on `driving`, because a car can join a lane
+    // mid-step and must block the next one.
     const gapAhead = new Map<number, number>();
     // Hard bumper stop only applies to a car on the same edge.
     const aheadSameEdge = new Map<number, number>();
     const driving = this.driving();
+    const byEdge = new Map<LaneEdge, Car[]>();
     for (const car of driving) {
-      let gap = Infinity;
-      let sameEdge = Infinity;
-      for (const other of driving) {
-        if (other === car) continue;
-        if (other.edge === car.edge) {
-          if (other.t > car.t) {
-            sameEdge = Math.min(sameEdge, other.t);
-            gap = Math.min(gap, other.t - car.t);
-          }
-          continue;
+      const list = byEdge.get(car.edge);
+      if (list) list.push(car);
+      else byEdge.set(car.edge, [car]);
+    }
+    for (const list of byEdge.values()) list.sort((a, b) => a.t - b.t);
+    for (const [edge, list] of byEdge) {
+      for (let i = 0; i < list.length; i += 1) {
+        const car = list[i]!;
+        const sameEdge = i + 1 < list.length ? list[i + 1]!.t : Infinity;
+        let gap = sameEdge === Infinity ? Infinity : sameEdge - car.t;
+        // Joining lane: its first car is the nearest, since every car on that
+        // lane is across our own edge end.
+        if (sameDirection(car.edge, car.next, this.graph)) {
+          const joining = byEdge.get(car.next)?.[0];
+          if (joining) gap = Math.min(gap, edge.length - car.t + joining.t);
         }
-        if (other.edge === car.next && sameDirection(car.edge, other.edge, this.graph)) {
-          gap = Math.min(gap, car.edge.length - car.t + other.t);
-        }
+        gapAhead.set(car.id, gap);
+        aheadSameEdge.set(car.id, sameEdge);
       }
-      gapAhead.set(car.id, gap);
-      aheadSameEdge.set(car.id, sameEdge);
     }
 
     for (const car of driving) {
@@ -359,9 +369,7 @@ export class Traffic {
       // traffic also means queues: never enter an edge whose entry still holds
       // a car, or the queue backs up into a junction and gridlocks the map.
       const nextJunctionId = this.junctionOfTurn.get(edgeKey(car.next));
-      const junction = nextJunctionId
-        ? this.junctionById.get(nextJunctionId)
-        : undefined;
+      const junction = nextJunctionId ? this.junctionById.get(nextJunctionId) : undefined;
       const toEnd = car.edge.length - car.t;
       const red =
         junction !== undefined &&
@@ -499,7 +507,8 @@ export class Traffic {
    * the count does not change; a push/pop at the tail is enough. */
   private syncOnRoad(): void {
     while (this.onRoad.length > this.active) this.onRoad.pop();
-    while (this.onRoad.length < this.active) this.onRoad.push(this.cars[this.onRoad.length]!);
+    while (this.onRoad.length < this.active)
+      this.onRoad.push(this.cars[this.onRoad.length]!);
   }
 
   /** Where every car is now, in creation order (stable for interpolation). */

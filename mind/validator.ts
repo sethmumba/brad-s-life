@@ -75,7 +75,9 @@ const MAX_NOTE_CHARS = 240;
 
 /**
  * The response contract, in the small JSON-Schema subset a model can follow.
- * The prompt builder (step 6.5) pastes this; the validator enforces it.
+ * The validator enforces it; the prompt shows a short example instead of this
+ * whole object (it cost 208 tokens of a 1500-token budget on every call, step
+ * 12.5). Keep the two in sync if either shape changes.
  */
 export const RESPONSE_SCHEMA = {
   type: 'object',
@@ -116,7 +118,8 @@ export function stripCodeFences(text: string): string {
   // A model sometimes prefixes a sentence; take the first {...} or [...] block.
   const first = trimmed.indexOf('{');
   const firstArray = trimmed.indexOf('[');
-  const start = first < 0 ? firstArray : firstArray < 0 ? first : Math.min(first, firstArray);
+  const start =
+    first < 0 ? firstArray : firstArray < 0 ? first : Math.min(first, firstArray);
   if (start > 0) {
     const lastBrace = trimmed.lastIndexOf('}');
     const lastBracket = trimmed.lastIndexOf(']');
@@ -157,7 +160,8 @@ function validateRequest(
   raw: unknown,
   world: TargetWorld,
 ): { ok: true; request: { kind: ActionKind; targetId?: string } } | Rejected {
-  if (!isRecord(raw)) return { ok: false, reason: 'not_object', message: 'action is not an object' };
+  if (!isRecord(raw))
+    return { ok: false, reason: 'not_object', message: 'action is not an object' };
   const kindResult = validateKind(raw.kind);
   if (!kindResult.ok) return kindResult;
   const typedKind = kindResult.kind;
@@ -175,12 +179,20 @@ function validateRequest(
     return { ok: true, request: { kind: typedKind } };
   }
   if (typeof targetId !== 'string') {
-    return { ok: false, reason: 'target_not_string', message: 'targetId is not a string' };
+    return {
+      ok: false,
+      reason: 'target_not_string',
+      message: 'targetId is not a string',
+    };
   }
 
   if (typedKind === 'go_to' || typedKind === 'drive_to') {
     if (!world.graphNodes.has(targetId)) {
-      return { ok: false, reason: 'travel_target_not_node', message: `no graph node ${targetId}` };
+      return {
+        ok: false,
+        reason: 'travel_target_not_node',
+        message: `no graph node ${targetId}`,
+      };
     }
     return { ok: true, request: { kind: typedKind, targetId } };
   }
@@ -197,7 +209,11 @@ function validateRequest(
     return { ok: false, reason: 'unknown_target', message: `no object ${targetId}` };
   }
   if (!offerFor(typedKind)) {
-    return { ok: false, reason: 'object_target_wrong_offer', message: `no object serves ${typedKind}` };
+    return {
+      ok: false,
+      reason: 'object_target_wrong_offer',
+      message: `no object serves ${typedKind}`,
+    };
   }
   const offer = offerFor(typedKind) as string;
   if (!offers.includes(offer)) {
@@ -231,13 +247,19 @@ function blocksOverlap(blocks: ValidPlanBlock[]): boolean {
  */
 export function validateReply(text: string, world: TargetWorld): ValidationResult {
   const json = parseModelJson(text);
-  if (json === null) return { ok: false, reason: 'not_json', message: 'reply is not JSON' };
-  if (!isRecord(json)) return { ok: false, reason: 'not_object', message: 'reply is not an object' };
+  if (json === null)
+    return { ok: false, reason: 'not_json', message: 'reply is not JSON' };
+  if (!isRecord(json))
+    return { ok: false, reason: 'not_object', message: 'reply is not an object' };
 
   const hasAction = 'action' in json;
   const hasPlan = 'plan' in json;
   if (!hasAction && !hasPlan) {
-    return { ok: false, reason: 'no_action', message: 'reply has neither action nor plan' };
+    return {
+      ok: false,
+      reason: 'no_action',
+      message: 'reply has neither action nor plan',
+    };
   }
   if (hasAction && hasPlan) {
     return { ok: false, reason: 'no_action', message: 'reply has both action and plan' };
@@ -270,12 +292,20 @@ export function validateReply(text: string, world: TargetWorld): ValidationResul
   const blocks: ValidPlanBlock[] = [];
   for (const [index, raw] of plan.entries()) {
     if (!isRecord(raw)) {
-      return { ok: false, reason: 'not_object', message: `plan[${index}] is not an object` };
+      return {
+        ok: false,
+        reason: 'not_object',
+        message: `plan[${index}] is not an object`,
+      };
     }
     const startHour = raw.startHour;
     const endHour = raw.endHour;
     if (!validHour(startHour) || !validHour(endHour) || endHour <= startHour) {
-      return { ok: false, reason: 'bad_time', message: `plan[${index}] has a bad time window` };
+      return {
+        ok: false,
+        reason: 'bad_time',
+        message: `plan[${index}] has a bad time window`,
+      };
     }
     // A block is only a kind: the sim chooses the object, so the planner cannot
     // name a coffee machine for "work" (step 6.6 measured exactly that).

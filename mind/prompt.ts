@@ -9,7 +9,6 @@ import { ACTION_KINDS } from '../sim/actions.ts';
 import type { NeedKey, Needs } from '../sim/needs.ts';
 import { NEED_KEYS } from '../sim/needs.ts';
 import { WEEKDAYS } from '../sim/clock.ts';
-import { RESPONSE_SCHEMA } from './validator.ts';
 import { estimateMessagesTokens } from './llm.ts';
 import type { LLMMessage } from './llm.ts';
 
@@ -32,7 +31,12 @@ export const DEFAULT_PROFILE: CharacterProfile = {
   job: 'office worker at Brightwater Logistics, Mon–Fri 09:00–17:00',
   personality:
     'conscientious, a bit anxious, kind, procrastinates on chores, loves cooking and walking in the park',
-  goals: ['get promoted', 'pay off the debt', 'stay close to family', 'maybe meet someone'],
+  goals: [
+    'get promoted',
+    'pay off the debt',
+    'stay close to family',
+    'maybe meet someone',
+  ],
 };
 
 /** A smart object the character could use now. */
@@ -98,9 +102,7 @@ const MAX_TOKENS = 1500;
 
 /** The two worst needs, so the model sees the pressure without a wall of numbers. */
 export function worstNeeds(needs: Needs, count = 3): NeedKey[] {
-  return [...NEED_KEYS]
-    .sort((a, b) => needs[a] - needs[b])
-    .slice(0, count);
+  return [...NEED_KEYS].sort((a, b) => needs[a] - needs[b]).slice(0, count);
 }
 
 function clockLine(state: PromptState): string {
@@ -114,8 +116,9 @@ function needsLine(needs: Needs): string {
   // Full numbers for the low needs, a compact tail for the rest.
   const worst = worstNeeds(needs, 4);
   const parts = worst.map((key) => `${key} ${Math.round(needs[key])}`);
-  const rest = NEED_KEYS.filter((key) => !worst.includes(key))
-    .map((key) => `${key} ${Math.round(needs[key])}`);
+  const rest = NEED_KEYS.filter((key) => !worst.includes(key)).map(
+    (key) => `${key} ${Math.round(needs[key])}`,
+  );
   return `${parts.join(', ')} (all: ${rest.join(', ')})`;
 }
 
@@ -127,7 +130,8 @@ function needsLine(needs: Needs): string {
 function objectGroups(objects: readonly NearbyObject[]): string[] {
   const groups = new Map<string, string[]>();
   for (const object of objects) {
-    const away = object.distance === undefined ? '' : ` (${Math.round(object.distance)} m)`;
+    const away =
+      object.distance === undefined ? '' : ` (${Math.round(object.distance)} m)`;
     const entry = `${object.id} "${object.name}"${away}`;
     for (const kind of object.offers) {
       const list = groups.get(kind);
@@ -152,10 +156,7 @@ function memoryBlock(memories: readonly string[]): string[] {
   ];
 }
 
-function stateBlock(
-  input: PromptInput,
-  memories: readonly string[],
-): string {
+function stateBlock(input: PromptInput, memories: readonly string[]): string {
   const { state } = input;
   const lines = [
     `Time: ${clockLine(state)}`,
@@ -170,7 +171,10 @@ function stateBlock(
   );
   lines.push(...memoryBlock(memories));
   if (input.objects.length > 0) {
-    lines.push('Objects near you right now, grouped by the action they offer:', ...objectGroups(input.objects));
+    lines.push(
+      'Objects near you right now, grouped by the action they offer:',
+      ...objectGroups(input.objects),
+    );
   } else {
     lines.push('Objects near you right now: none.');
   }
@@ -189,7 +193,14 @@ function schemaLine(task: PromptTask): string {
       'startHour/endHour are whole hours 0–48; blocks must not overlap; no targetId, no label, no note.',
     ].join('\n');
   }
-  return `Reply schema (one of action or plan):\n${JSON.stringify(RESPONSE_SCHEMA)}`;
+  // Step 12.5: the full JSON schema cost 208 tokens of a 1500 budget, every
+  // call. The compact form says the same thing, and the validator still
+  // enforces every rule in RESPONSE_SCHEMA; `note` stays legal but unasked for.
+  return [
+    'Reply JSON shape (exactly one of these):',
+    '{"action":{"kind":"one of the allowed kinds","targetId":"a real id or omit"}}',
+    'or {"plan":[{"startHour":8,"endHour":10,"kind":"one of the allowed kinds"}]}',
+  ].join('\n');
 }
 
 function systemBlock(profile: CharacterProfile, task: PromptTask): string {

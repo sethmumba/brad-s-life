@@ -206,3 +206,55 @@ resize on a preset change reallocates the depth map once (not per frame). The
 preset choice is per browser (localStorage), not per save.
 
 **Next:** Step 12.5 — sim and mind optimisation.
+
+## Step 12.5 — Sim and mind optimisation
+
+**Done**
+
+- `sim/traffic.ts` — the tick was 88.7% `Traffic.step` because every step
+  scanned every car against every other car (O(n²), 67 times per 20× tick).
+  The nearest-car-ahead pass now buckets the cars by lane edge, sorts each
+  bucket by position, and reads the neighbour entry; the entry and landing
+  gates stay on the live list because a car can join a lane mid-step and must
+  block the next one (the bucketed version of those gates was slower and
+  gridlocked the traffic check, so it was reverted). Verified byte-identical to
+  the old scan: same seed, same ticks, four seeds. A/B at 78 cars:
+  `traffic.tick` 10.6/10.4/11.2 ms → 7.2/8.0/8.5 ms (~25% cheaper); the
+  profile's whole tick 9.68 → ~5 ms.
+- Tried and rejected: capping fast-forward at 20 slices a tick. Cheap (~0.5 ms
+  traffic) but it deadlocks the junction gates (`check-traffic`: 0/46 moving at
+  14:00). The 3 s slice stays.
+- `mind/prompt.ts` — the decision prompt no longer pastes the whole
+  `RESPONSE_SCHEMA` JSON (208 of the 1500-token budget on every call); it shows
+  a three-line shape, and the validator still enforces the schema. Decide prompt
+  931 → **762 tokens**; a live trigger prompt averages **406**.
+- `scripts/check-optimise.mjs` (new, not part of `npm test`): a 30-day headless
+  run in the worker's tick order, times every part, and accounts for the mind
+  the way the worker spends it. 30 days → 30 plans + 31 reflections + 136
+  need-trigger calls = 197 calls; busiest game hour 3 of 6; fails if the budget
+  or the prompt cap is broken.
+- `tests/traffic.test.ts` — two new tests: rush density under 200 s ticks keeps
+  moving with no overlaps and no red-light entries; the bucketed scan is
+  deterministic. `FINDINGS.md` §6 records the numbers.
+
+**Verify**
+
+- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
+  `npm test` → **82 files, 759 tests passed**. `npm run build` clean (same
+  >500 kB Three note).
+- `node scripts/check-optimise.mjs 30` → `CHECK OK`: 0.27–0.59 game days/s
+  (noisy Windows box), tick avg 3.9–8.3 ms, traffic 3.7–7.9 ms; 197 LLM calls;
+  busiest hour 3 of 6; mean trigger prompt 406 tokens.
+- `node scripts/check-traffic.mjs` → PASS (78 cars at rush, 46 at 14:00,
+  movement within 1.5 s). `check-quality` → `CHECK OK`; `check-fallback`,
+  `check-brain`, `check-cost-panel`, `check-cars`, `check-signals`,
+  `check-pedestrians`, `check-animals` re-run and pass.
+- `node sim/fast-forward.ts --days 2` → same seed, same 2 days: yes.
+
+**Known issues:** the wall-clock numbers on this box swing ±40% with background
+load, so `FINDINGS.md` quotes the alternating A/B instead. The traffic entry
+gate is still O(cars on the target lane) per car per slice; it is small now
+(most lanes hold one or two cars) and was left alone because every cheaper
+version changed behaviour. Real-hardware fps still needs the owner's GPU.
+
+**Next:** Step 13.1 — long-run stability test.
