@@ -404,7 +404,7 @@ Then log every LLM call (timestamp, tokens in/out, latency, estimated cost, quot
 # PHASE 12 — Performance pass
 
 ### Step 12.1 — Profile
-**Do:** Profile draw calls, triangles, sim tick time, memory, and LLM spend. Write findings in `PROGRESS.md`.
+**Do:** Profile draw calls, triangles, sim tick time, memory, and LLM spend. Write findings in `FINDINGS.md`.
 **Done when:** a baseline report exists.
 
 ### Step 12.2 — Chunk streaming and LOD
