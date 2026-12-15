@@ -187,6 +187,8 @@ export const FARM_PADDOCKS: readonly Paddock[] = FARMSTEADS.map(paddockFor);
 
 export const FARM_SHOP_ID = 'farm_shop';
 const FARM_SHOP = { minX: -14, maxX: -8, minZ: -52, maxZ: -46 };
+/** The shop's shell bounds, so the solid world can route a body out its door. */
+export const FARM_SHOP_FOOTPRINT = FARM_SHOP;
 export const FARM_SHOP_DOOR = {
   x: (FARM_SHOP.minX + FARM_SHOP.maxX) / 2,
   z: FARM_SHOP.maxZ,

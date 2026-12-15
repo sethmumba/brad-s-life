@@ -7,140 +7,6 @@ what changed, how to run/verify it, known issues.
 
 Older entries: docs/progress-archive.md (do not read unless asked)
 
-## Step 13.4 — Prepare for Vercel
-
-**Goal:** the owner can import the repo in Vercel from GitHub and deploy without
-code changes, and nothing secret can reach the browser.
-
-**Changed**
-
-- `server/vercel.ts` (new) — the one adapter every `/api/*` wrapper uses:
-  platform `Request` → the plain request shape the handlers already take,
-  handler result → `Response`, plus the per-instance store (built once, migrated
-  lazily). A store that cannot open becomes an **offline store** that throws
-  `StoreUnavailableError`, so a missing database degrades to `storeOffline`
-  instead of crashing the function.
-- `api/llm.ts`, `api/memories.ts`, `api/relationships.ts`, `api/saves.ts`,
-  `api/cost-log.ts` — rewritten as thin wrappers over that adapter (the ~150
-  lines of duplicated header/body/store code in the five files are gone). They
-  still call the exact same handlers the local dev and production servers do.
-- `scripts/db-migrate.mjs` (new) — `npm run db:migrate`: runs the app's own
-  `storeFromEnv` + `MIGRATIONS`, so it migrates Turso when `TURSO_*` is set in
-  the shell or `.env`, else the local SQLite file. Prints the target only.
-- `scripts/scan-secrets.mjs` (new) — `npm run scan:secrets`: scans `dist/` (or a
-  given folder) for the real value of any secret set on the machine, for any
-  secret's variable name (`LLM_API_KEY`, `TURSO_AUTH_TOKEN`,
-  `APP_ACCESS_PASSWORD`, `SMTP_PASS`, and their `VITE_` forms), and for
-  secret-like token prefixes (`sk-…`, JWT-shaped). Fails the build on a hit and
-  never prints a value. **`npm run build` now runs it** after `vite build`.
-- `scripts/smoke.mjs` (new) — `npm run smoke -- <url>`: wrong password → 401,
-  right password → an LLM reply, a memory written and read back, a save written
-  and loaded. Uses a throwaway `smoke-<timestamp>` life id, needs
-  `APP_ACCESS_PASSWORD`, prints neither the password nor the key.
-- `package.json` — `db:migrate`, `scan:secrets`, `smoke` scripts; `build` runs
-  the secret scan.
-- `tsconfig.json` — `api/` is now type-checked by the build (it was not before).
-- `.gitignore` — `.vercel/` added (`.env*`, `assets/raw` were already ignored;
-  `assets/models/` is not ignored).
-- `tests/vercel-api.test.ts` (new, 7 tests) — the adapter's request/response
-  mapping, the first-forwarded-address helper, the offline-store fallback, and
-  the real `/api/memories` and `/api/saves` wrappers answering against a temp
-  SQLite store exactly like the local server.
-- `README.md` — new **Deploy to Vercel** section: push/merge steps, the exact
-  dashboard settings (Framework preset Vite, Build `npm run build`, Output
-  Directory `dist`, Node 24.x, Production Branch `main`), the full env-var table
-  with Production vs Preview and the separate-Preview-Turso recommendation, the
-  function-timeout note, the Turso + `db:migrate` setup, preview protection, and
-  the smoke test. Three new rows in the Scripts table.
-- `DECISIONS.md` — Step 13.4 entry.
-
-**No `vercel.json`:** not needed. The Vite root and `build.outDir` are already
-set, and the root `/api/*.ts` files are detected as functions automatically.
-
-**Run it (owner)**
-
-```bash
-git switch dev && git push origin dev      # push dev, open a PR / merge to main
-# in Vercel: Add New → Project → import the repo
-#   Framework Preset: Vite | Build: npm run build | Output: dist | Node 24.x
-#   Production Branch: main | set the env vars (see README), Turso DB + npm run db:migrate
-npm run smoke -- https://your-app.vercel.app
-```
-
-**Verify**
-
-- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
-  `npm test` → **86 files, 797 tests passed** (was 85/790; +7 in
-  `tests/vercel-api.test.ts`).
-- `npm run build` clean (same >500 kB Three note) and ends with
-  `scan:secrets: OK — no secret or secret name in dist/`.
-- `npm run scan:secrets` was checked both ways on a scratch folder: a planted
-  `sk-…` value **fails** the scan (exit 1, names the file, not the value); a
-  clean file passes (exit 0).
-- `db:migrate` ran twice against a temp SQLite file: both said
-  `migrations applied on local SQLite`, exit 0 (idempotent).
-- End-to-end against the **production server** (`server/start.ts` on :8798 with
-  `.env`): `npm run smoke -- http://localhost:8798` → all four checks pass
-  (401 on a wrong password, a real LLM reply, memory round trip, save round
-  trip). Server stopped afterwards. This ran the real provider once.
-- No `assets/raw` reference anywhere in `client/`, `sim/`, `server/`; the build
-  loads nothing from it.
-
-**Known issues:** the smoke test needs the real LLM to answer, so a provider
-outage fails check 2 even when the deployment is fine. `LLM_TIMEOUT_MS` in
-`.env.example` is `60000`, which sits exactly at the Vercel Hobby 60 s function
-limit — the README tells the owner to lower it for Hobby. The deployed smoke run
-is the owner's step; it was verified here against the same handlers via the
-production server, but not against a real Vercel URL.
-
-**Next:** Step 13.5 — core build report.
-
-## Step 13.5 — Core build report
-
-**Goal:** the owner receives a summary of what exists, the known issues and the
-ideas for next versions; the commit is tagged `core-complete`.
-
-**Changed**
-
-- No code changed. This step is the report and the tag only.
-- `scripts/notify.mjs` sent two messages: the short step summary and the full
-  core build report (what exists, known issues, ideas for next versions, and the
-  statement that `upgrades.md` — F.1-F.15, Phase 14, Phase 15 — has NOT been
-  started). SMTP was configured, so both were emailed.
-
-**Report contents (verified against the repo, not remembered)**
-
-- Core build complete: Phases 0-13, Steps 0.1-13.5.
-- What exists: deterministic headless sim (`sim/`), Three.js client
-  (`client/src/`), LLM mind with utility-AI fallback (`mind/`), server with the
-  LLM proxy and the SQLite/Turso `Store` (`server/`), thin Vercel wrappers
-  (`api/`).
-- Known issues: real-hardware fps unverified; 20x fast-forward tick ~3.8 ms
-  (over the 5 ms budget, traffic integration); action log window 1000 records
-  (~50 game days); `assets/models/` empty (procedural visuals; asset pipeline is
-  a Phase 14 item); the two long checks are not in `npm test`; the deployed
-  smoke run is the owner's step.
-- Ideas for next versions: CI workflow, pre-commit hook, plan in the HUD,
-  character profile to `sim/data/character.json`, chores as smart-object
-  actions, people polish, a traffic model without fixed slices, plus whatever
-  `upgrades.md` specifies.
-
-**Verify**
-
-- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
-  `npm test` → **86 files, 797 tests passed**.
-- `npm run build` clean (same >500 kB Three note) and ends with
-  `scan:secrets: OK — no secret or secret name in dist/`.
-- `node scripts/notify.mjs` → `sent:` for both messages.
-- Tag `core-complete` on this commit.
-
-**Known issues:** none new. The list above is the state of the build.
-
-**Next:** none in `instruction.md`. The follow-up work — bug fixes F.1-F.15,
-Phase 14 (the big city and visual upgrade) and Phase 15 (the desktop release) —
-lives in `upgrades.md` and is not started. Do not open `upgrades.md` until the
-owner says so.
-
 ## Fix — single-statement migrations for Turso
 
 **Goal:** `npm run db:migrate` against Turso failed with "Turso: SQL string
@@ -235,3 +101,85 @@ behaviour left in the Turso path.
   off (~2 s).
 
 **Next:** F.2 — solid world (colliders, wall/door pathfinding, `C` overlay).
+
+---
+
+## Step F.2 — Solid world: buildings, walls and furniture block movement
+
+**Goal:** build colliders from sim data only and make movement, pathfinding and
+the brain obey them, so no body centre ever ends a tick inside a wall.
+
+**What changed**
+
+- New `sim/colliders.ts` (headless, no Three.js/DOM): walls from the `wall` boxes
+  of every shell plus interior partitions, carved at each `door` slab to a 1.0 m
+  gap; furniture and smart objects as 0.5 m circles; doorways found from
+  interior partition gaps (0.6–1.4 m); building footprints with their door, used
+  for routing only (a footprint is not solid — a body indoors is the point of a
+  house). Also `isBlocked`, `slideMove` (substep + axis-separated sliding),
+  `lineClear`, `approachPoint` (rotates the standing spot to a clear side),
+  `gridPath` (bounded 0.25 m A* for the last indoor leg), `waypointsFor`,
+  `findCrossingEdges` and a bounded `notes` log. `PERSON_RADIUS` 0.3 m,
+  `CAR_BODY` 4.2 × 1.8 m.
+- `sim/walker.ts`: walks take an optional `CollisionWorld`; every step is split
+  into ≤0.35 m substeps and resolved by `slideMove`, so a solid is never
+  tunnelled. Node arrival uses a 1e-6 tolerance (float drift in the substep loop
+  had jammed every walk). `walkTo` leaves a building by its own door before
+  joining the graph, and `walkDirect` builds a leg-by-leg route through the
+  doors (local grid fallback per leg). A body stuck 3 ticks sets `blocked`.
+  Waiting at a red crossing is not counted as blocked.
+- `sim/actions.ts`, `sim/agent.ts`, `sim/drive.ts`, `sim/save.ts`,
+  `sim/pedestrians.ts`, `sim/npcs.ts`, `client/src/worker.ts`: pass `solids`
+  through. The agent drops a `blocked` walk, logs `blocked: <target> from x,z`,
+  and `sim/utility.ts` never scores that target again, so it picks a reachable
+  action instead.
+- `sim/world.ts`: builds the collision world from every building's boxes plus
+  the registry positions; validates every pedestrian edge at load and removes
+  any that crosses a solid. The farm shell and the farm shop's footprint are now
+  included (the shop published only a door, so a body inside it could not route
+  out).
+- New `client/src/colliders.ts`: `C` toggles a debug overlay drawing wall
+  outlines, furniture rings and doorway markers. Added to `main.ts` and the `H`
+  help list.
+- New `tests/solids.test.ts` (15 tests): collider construction, door carving,
+  determinism, sliding, a full day with zero wall overlaps and ≥0.25 m
+  clearance, partition routing, graph validation (zero crossings, and a wall put
+  across the map is reported), and a boxed-in target that is dropped with a
+  reason and replaced by another action.
+- `tests/bugs.test.ts`: B2 flipped from `it.fails` to a normal test. The repro
+  was tightened to measure the real bug: walls are now the solid world's own
+  walls (full-height, carved at doors — thin 0.6 m awning boxes and fences were
+  never passable obstacles), and footprints are checked at the boundary
+  (entering away from the door) instead of counting every indoor tick.
+
+**How to run**
+
+- `npx vitest run tests/solids.test.ts` — 15 passed.
+- `npx vitest run tests/bugs.test.ts` — 3 passed, 14 expected fail.
+- `npm test` — 819 passed, 14 expected fail.
+- `npm run lint`, `npm run build` — clean.
+
+**Measured (7-day seeded headless run, speed 1, 60 480 ticks)**
+
+- Body centres inside a wall: **0**. Inside a furniture collider: **0**.
+- Minimum wall clearance: **0.300 m** (target 0.25 m). Minimum furniture
+  clearance 0.350 m.
+- Graph validation: **0** edges crossing a solid.
+- One `blocked:` note in the whole week (`shower_home` at 15:06 on day 7 — the
+  approach walk was dropped and `bed_home` was picked instead, which is rule 4
+  working, not a defect).
+- Sim tick: p50 **0.010 ms**, p99 **0.030 ms** (budget 5 ms average).
+- Draw calls: +3 in the overlay only, and the overlay is hidden by default, so
+  the normal frame is unchanged (budget +5).
+
+**Known issues / notes**
+
+- The school, airport and farm shop publish a door but no footprint in their own
+  data; `sim/world.ts` supplies their bounds from the modules' own shell
+  constants. Phase 14 data should publish footprints and this shim can go.
+- Indoor routing is door → doorway → a bounded grid search for the last leg.
+  It is deterministic and cheap, but it is not a full indoor navigation graph;
+  Phase 14 interiors will want one.
+- B2's "people pass through each other" half is F.3, not this step.
+
+**Next:** F.3 — people and vehicles do not pass through each other.

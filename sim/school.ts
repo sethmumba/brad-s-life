@@ -69,7 +69,7 @@ export function schoolPhaseAt(
 
 const FLOOR_T = 0.1;
 /** The shell's own bounds in `district.ts`; the grounds sit east of it. */
-const CAMPUS = { minX: 44, maxX: 62, minZ: -30, maxZ: -12 } as const;
+export const SCHOOL_CAMPUS = { minX: 44, maxX: 62, minZ: -30, maxZ: -12 } as const;
 
 /** The paved yard east of the shell: where the children are at break. */
 export const SCHOOL_YARD = { x: 69, z: -21, radius: 7 } as const;
@@ -177,7 +177,7 @@ export function createSchoolGrounds(): HouseBox[] {
 export function createSchool(graph: {
   nearest(x: number, z: number): { id: string } | null;
 }): { location: Location; registry: SmartObjectRegistry; boxes: HouseBox[] } {
-  const door = { x: (CAMPUS.minX + CAMPUS.maxX) / 2, z: CAMPUS.maxZ };
+  const door = { x: (SCHOOL_CAMPUS.minX + SCHOOL_CAMPUS.maxX) / 2, z: SCHOOL_CAMPUS.maxZ };
   const node = graph.nearest(door.x, door.z);
 
   const registry = new SmartObjectRegistry();

@@ -472,6 +472,7 @@ export function createNpcs(world: WorldData, clock: ClockState): Npc[] {
       locations,
       schedule: definition.schedule,
       homeLocationId: definition.homeLocationId,
+      solids: world.solids,
     };
     return new Npc(definition, needs, agent, view);
   });

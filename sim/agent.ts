@@ -17,6 +17,8 @@ import { ActionLog } from './action-log.ts';
 import type { ActionRecord } from './action-log.ts';
 import type { ClockState } from './clock.ts';
 import { ActionQueue } from './action-queue.ts';
+import type { CollisionWorld } from './colliders.ts';
+import { noteUnreachable } from './colliders.ts';
 import { GROCERY_COST, GROCERY_MEALS, START_FOOD_STOCK } from './food.ts';
 import type { Graph } from './graph.ts';
 import { isPaidTime } from './job.ts';
@@ -53,6 +55,8 @@ export interface AgentWorld {
   locations?: LocationRegistry;
   /** Optional: makes the body wait at red zebra crossings (step 5.3). */
   gate?: CrossingGate;
+  /** Optional solid world (step F.2): a body never walks through a wall. */
+  solids?: CollisionWorld;
   /** Optional player car and its parking bays (step 5.4). */
   car?: CarHandle;
   parking?: readonly ParkingSpot[];
@@ -188,6 +192,7 @@ export class CharacterAgent {
   static restore(
     state: AgentSaveState,
     gate?: CrossingGate,
+    solids?: CollisionWorld,
   ): CharacterAgent {
     const agent = new CharacterAgent(
       { ...state.needs },
@@ -207,7 +212,7 @@ export class CharacterAgent {
     for (const request of state.queue) agent.queue.enqueue({ ...request });
     agent.pending = state.pending ? { ...state.pending } : null;
     agent.currentAction = state.action
-      ? ActiveAction.restore(state.action, agent.needs, gate)
+      ? ActiveAction.restore(state.action, agent.needs, gate, solids)
       : null;
     return agent;
   }
@@ -251,6 +256,21 @@ export class CharacterAgent {
         this.bodyX = pos.x;
         this.bodyZ = pos.z;
       }
+      // A solid has stopped this walk for a few ticks: drop it and say why, so
+      // the brain picks something it can actually reach (step F.2 rule 4).
+      if (this.currentAction instanceof ActiveAction && this.currentAction.blocked) {
+        const targetId = this.currentAction.targetId;
+        if (world.solids && targetId) {
+          noteUnreachable(
+            world.solids,
+            `blocked: ${targetId} from ${this.bodyX.toFixed(1)},${this.bodyZ.toFixed(1)}`,
+          );
+        }
+        this.currentAction = null;
+        this.pending = null;
+        this.startNext(world);
+        return;
+      }
       if (!this.currentAction.done) return;
       // A finished grocery run restocks the pantry and pays for the food. A
       // finished meal uses one meal up, so the pantry drains as the character
@@ -288,12 +308,18 @@ export class CharacterAgent {
       graph: world.graph,
       body: { x: this.bodyX, z: this.bodyZ },
       ...(world.gate ? { gate: world.gate } : {}),
+      ...(world.solids ? { solids: world.solids } : {}),
     };
   }
 
   private utilityContext(world: AgentWorld): UtilityContext {
     const shop = world.locations?.get('supermarket_main');
     const locations = world.locations;
+    const unreachable = new Set(
+      (world.solids?.notes ?? [])
+        .filter((note) => note.startsWith('blocked: '))
+        .map((note) => note.slice('blocked: '.length).split(' from ')[0] ?? ''),
+    );
     return {
       needs: this.needs,
       clock: world.clock,
@@ -316,6 +342,9 @@ export class CharacterAgent {
             },
           }
         : {}),
+      // A target a wall has already stopped the body from reaching is not worth
+      // picking again this session (step F.2 rule 4).
+      ...(unreachable.size > 0 ? { unreachable: (id: string) => unreachable.has(id) } : {}),
     };
   }
 
@@ -478,6 +507,7 @@ export class CharacterAgent {
             traffic,
             spots: parking,
             ...(world.gate ? { gate: world.gate } : {}),
+            ...(world.solids ? { solids: world.solids } : {}),
           });
         } catch (error) {
           if (!(error instanceof DriveUnavailable)) throw error;

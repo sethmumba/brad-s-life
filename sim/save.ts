@@ -9,6 +9,7 @@
 // Three.js: the worker, the headless fast-forward and the tests share it.
 
 import { SPEEDS, SimClock, type Speed } from './clock.ts';
+import type { CollisionWorld } from './colliders.ts';
 import { NEED_KEYS, type Needs } from './needs.ts';
 import type { Ledger } from './money.ts';
 import { ACTION_KINDS, type ActionRequest } from './actions.ts';
@@ -239,9 +240,10 @@ export function snapshotLife(input: {
 export function restoreLife(
   save: SimSave,
   gate?: (fromNodeId: string, toNodeId: string) => boolean,
+  solids?: CollisionWorld,
 ): { clock: SimClock; agent: CharacterAgent } {
   const clock = new SimClock({ startSeconds: save.totalSeconds });
   clock.setSpeed(save.speed);
-  const agent = CharacterAgent.restore(save.agent, gate);
+  const agent = CharacterAgent.restore(save.agent, gate, solids);
   return { clock, agent };
 }

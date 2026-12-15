@@ -148,6 +148,22 @@ export class Graph {
     return edge;
   }
 
+  /**
+   * Drop an undirected edge (step F.2: a walk edge that crosses a solid). Both
+   * directions go, and the nodes stay, so the map keeps its corners.
+   */
+  removeEdge(from: string, to: string): boolean {
+    const a = this.adjacency.get(from);
+    const b = this.adjacency.get(to);
+    if (!a || !b) return false;
+    const ai = a.findIndex((n) => n.node.id === to);
+    const bi = b.findIndex((n) => n.node.id === from);
+    if (ai === -1 || bi === -1) return false;
+    a.splice(ai, 1);
+    b.splice(bi, 1);
+    return true;
+  }
+
   findEdge(from: string, to: string): GraphEdge | undefined {
     return this.adjacency
       .get(from)

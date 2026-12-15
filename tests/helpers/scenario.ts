@@ -135,7 +135,7 @@ export function createScenario(options: ScenarioOptions = {}): Scenario {
   const start = options.body ?? { x: -45, z: -13 };
   let agent = new CharacterAgent({ ...NEED_START, ...options.needs }, start);
   const npcs = createNpcs(world, clock.state);
-  const pedestrians = new PedestrianCrowd(world.graph, options.seed ?? 0x9ed2);
+  const pedestrians = new PedestrianCrowd(world.graph, options.seed ?? 0x9ed2, undefined, world.solids);
   const animals = new Animals(options.seed ?? 0xa419);
   const bowl = dogBowlPosition(world.home.footprint.door);
   const dog = new Dog(bowl, createRng((options.seed ?? 0xd09) >>> 0));
@@ -169,6 +169,7 @@ export function createScenario(options: ScenarioOptions = {}): Scenario {
     car,
     parking: spots,
     traffic: () => traffic.snapshots(),
+    solids: world.solids,
   };
 
   if (options.goal) agent.queue.enqueue(options.goal);

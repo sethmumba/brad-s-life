@@ -4,6 +4,7 @@
 // in the sim. Deterministic and headless: no Three.js, no DOM.
 
 import type { CarHandle, TrafficFeed } from './actions.ts';
+import type { CollisionWorld } from './colliders.ts';
 import type { Graph } from './graph.ts';
 import type { LocationRegistry } from './location.ts';
 import type { ParkingSpot } from './car.ts';
@@ -20,6 +21,8 @@ export interface DriveDeps {
   traffic: TrafficFeed;
   spots: readonly ParkingSpot[];
   gate?: CrossingGate;
+  /** Optional solids (step F.2): the walks to and from the car obey them. */
+  solids?: CollisionWorld;
 }
 
 type Phase = 'to_car' | 'drive' | 'to_target';
@@ -149,7 +152,7 @@ export class DriveAction {
     nodeId?: string,
   ): Walker | null {
     const target = nodeId ?? nearestNode(this.deps.graph, nearX, nearZ);
-    return walkTo(this.deps.graph, from.x, from.z, target, this.deps.gate);
+    return walkTo(this.deps.graph, from.x, from.z, target, this.deps.gate, this.deps.solids);
   }
 }
 

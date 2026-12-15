@@ -4548,3 +4548,138 @@ PORT=3000 npm start
 That is by design; the shared code is the handlers and the router.
 
 **Next:** Step 13.4 — prepare for Vercel.
+
+
+## Step 13.4 — Prepare for Vercel
+
+**Goal:** the owner can import the repo in Vercel from GitHub and deploy without
+code changes, and nothing secret can reach the browser.
+
+**Changed**
+
+- `server/vercel.ts` (new) — the one adapter every `/api/*` wrapper uses:
+  platform `Request` → the plain request shape the handlers already take,
+  handler result → `Response`, plus the per-instance store (built once, migrated
+  lazily). A store that cannot open becomes an **offline store** that throws
+  `StoreUnavailableError`, so a missing database degrades to `storeOffline`
+  instead of crashing the function.
+- `api/llm.ts`, `api/memories.ts`, `api/relationships.ts`, `api/saves.ts`,
+  `api/cost-log.ts` — rewritten as thin wrappers over that adapter (the ~150
+  lines of duplicated header/body/store code in the five files are gone). They
+  still call the exact same handlers the local dev and production servers do.
+- `scripts/db-migrate.mjs` (new) — `npm run db:migrate`: runs the app's own
+  `storeFromEnv` + `MIGRATIONS`, so it migrates Turso when `TURSO_*` is set in
+  the shell or `.env`, else the local SQLite file. Prints the target only.
+- `scripts/scan-secrets.mjs` (new) — `npm run scan:secrets`: scans `dist/` (or a
+  given folder) for the real value of any secret set on the machine, for any
+  secret's variable name (`LLM_API_KEY`, `TURSO_AUTH_TOKEN`,
+  `APP_ACCESS_PASSWORD`, `SMTP_PASS`, and their `VITE_` forms), and for
+  secret-like token prefixes (`sk-…`, JWT-shaped). Fails the build on a hit and
+  never prints a value. **`npm run build` now runs it** after `vite build`.
+- `scripts/smoke.mjs` (new) — `npm run smoke -- <url>`: wrong password → 401,
+  right password → an LLM reply, a memory written and read back, a save written
+  and loaded. Uses a throwaway `smoke-<timestamp>` life id, needs
+  `APP_ACCESS_PASSWORD`, prints neither the password nor the key.
+- `package.json` — `db:migrate`, `scan:secrets`, `smoke` scripts; `build` runs
+  the secret scan.
+- `tsconfig.json` — `api/` is now type-checked by the build (it was not before).
+- `.gitignore` — `.vercel/` added (`.env*`, `assets/raw` were already ignored;
+  `assets/models/` is not ignored).
+- `tests/vercel-api.test.ts` (new, 7 tests) — the adapter's request/response
+  mapping, the first-forwarded-address helper, the offline-store fallback, and
+  the real `/api/memories` and `/api/saves` wrappers answering against a temp
+  SQLite store exactly like the local server.
+- `README.md` — new **Deploy to Vercel** section: push/merge steps, the exact
+  dashboard settings (Framework preset Vite, Build `npm run build`, Output
+  Directory `dist`, Node 24.x, Production Branch `main`), the full env-var table
+  with Production vs Preview and the separate-Preview-Turso recommendation, the
+  function-timeout note, the Turso + `db:migrate` setup, preview protection, and
+  the smoke test. Three new rows in the Scripts table.
+- `DECISIONS.md` — Step 13.4 entry.
+
+**No `vercel.json`:** not needed. The Vite root and `build.outDir` are already
+set, and the root `/api/*.ts` files are detected as functions automatically.
+
+**Run it (owner)**
+
+```bash
+git switch dev && git push origin dev      # push dev, open a PR / merge to main
+# in Vercel: Add New → Project → import the repo
+#   Framework Preset: Vite | Build: npm run build | Output: dist | Node 24.x
+#   Production Branch: main | set the env vars (see README), Turso DB + npm run db:migrate
+npm run smoke -- https://your-app.vercel.app
+```
+
+**Verify**
+
+- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
+  `npm test` → **86 files, 797 tests passed** (was 85/790; +7 in
+  `tests/vercel-api.test.ts`).
+- `npm run build` clean (same >500 kB Three note) and ends with
+  `scan:secrets: OK — no secret or secret name in dist/`.
+- `npm run scan:secrets` was checked both ways on a scratch folder: a planted
+  `sk-…` value **fails** the scan (exit 1, names the file, not the value); a
+  clean file passes (exit 0).
+- `db:migrate` ran twice against a temp SQLite file: both said
+  `migrations applied on local SQLite`, exit 0 (idempotent).
+- End-to-end against the **production server** (`server/start.ts` on :8798 with
+  `.env`): `npm run smoke -- http://localhost:8798` → all four checks pass
+  (401 on a wrong password, a real LLM reply, memory round trip, save round
+  trip). Server stopped afterwards. This ran the real provider once.
+- No `assets/raw` reference anywhere in `client/`, `sim/`, `server/`; the build
+  loads nothing from it.
+
+**Known issues:** the smoke test needs the real LLM to answer, so a provider
+outage fails check 2 even when the deployment is fine. `LLM_TIMEOUT_MS` in
+`.env.example` is `60000`, which sits exactly at the Vercel Hobby 60 s function
+limit — the README tells the owner to lower it for Hobby. The deployed smoke run
+is the owner's step; it was verified here against the same handlers via the
+production server, but not against a real Vercel URL.
+
+**Next:** Step 13.5 — core build report.
+
+## Step 13.5 — Core build report
+
+**Goal:** the owner receives a summary of what exists, the known issues and the
+ideas for next versions; the commit is tagged `core-complete`.
+
+**Changed**
+
+- No code changed. This step is the report and the tag only.
+- `scripts/notify.mjs` sent two messages: the short step summary and the full
+  core build report (what exists, known issues, ideas for next versions, and the
+  statement that `upgrades.md` — F.1-F.15, Phase 14, Phase 15 — has NOT been
+  started). SMTP was configured, so both were emailed.
+
+**Report contents (verified against the repo, not remembered)**
+
+- Core build complete: Phases 0-13, Steps 0.1-13.5.
+- What exists: deterministic headless sim (`sim/`), Three.js client
+  (`client/src/`), LLM mind with utility-AI fallback (`mind/`), server with the
+  LLM proxy and the SQLite/Turso `Store` (`server/`), thin Vercel wrappers
+  (`api/`).
+- Known issues: real-hardware fps unverified; 20x fast-forward tick ~3.8 ms
+  (over the 5 ms budget, traffic integration); action log window 1000 records
+  (~50 game days); `assets/models/` empty (procedural visuals; asset pipeline is
+  a Phase 14 item); the two long checks are not in `npm test`; the deployed
+  smoke run is the owner's step.
+- Ideas for next versions: CI workflow, pre-commit hook, plan in the HUD,
+  character profile to `sim/data/character.json`, chores as smart-object
+  actions, people polish, a traffic model without fixed slices, plus whatever
+  `upgrades.md` specifies.
+
+**Verify**
+
+- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
+  `npm test` → **86 files, 797 tests passed**.
+- `npm run build` clean (same >500 kB Three note) and ends with
+  `scan:secrets: OK — no secret or secret name in dist/`.
+- `node scripts/notify.mjs` → `sent:` for both messages.
+- Tag `core-complete` on this commit.
+
+**Known issues:** none new. The list above is the state of the build.
+
+**Next:** none in `instruction.md`. The follow-up work — bug fixes F.1-F.15,
+Phase 14 (the big city and visual upgrade) and Phase 15 (the desktop release) —
+lives in `upgrades.md` and is not started. Do not open `upgrades.md` until the
+owner says so.

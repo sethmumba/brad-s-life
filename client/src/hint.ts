@@ -13,6 +13,7 @@ const LINES = [
   'MAP     double-click glide there · WASD/arrows pan · Q/E rotate',
   'MAP     F jump to Alex · Home reset to full map · M back to Alex',
   'G       toggle graph debug overlay',
+  'C       toggle collider (solid world) overlay',
   'L       toggle lane graph overlay',
   'R       force roofs on / off',
   'N       mute / unmute ambient sound',

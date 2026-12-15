@@ -11,7 +11,7 @@ passes normally), `needs owner input`.
 | ID | Bug | Status | Test |
 |---|---|---|---|
 | B1 | "Car ignored": cars ignore pedestrians, and Alex ignores his own car | open | `B1: cars ignore pedestrians > keeps every car at least 1.5 m from every pedestrian` |
-| B2 | Alex and others pass through buildings and people | open | `B2: Alex and others pass through buildings > never puts a body centre inside a wall`; `… > never puts a body centre inside a building footprint` |
+| B2 | Alex and others pass through buildings and people | fixed (F.2) — buildings part; people part is F.3 | `B2: Alex and others pass through buildings > never puts a body centre inside a wall`; `… > never puts a body centre inside a building footprint` |
 | B3 | Streetlights only appear at night | open | `B3: streetlights only appear at night > keeps lamp geometry visible at noon` |
 | B4 | Alex sleeps on the floor | open | `B4: Alex sleeps on the floor > lies on the mattress at bed height while sleeping` |
 | B5 | The shower is not realistic | open | `B5: the shower is not realistic > gives the bathroom a cubicle, a toilet and a sink` |

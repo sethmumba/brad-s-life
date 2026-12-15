@@ -16,9 +16,9 @@ export const AIRPORT_ID = 'airport_terminal';
 const FLOOR_T = 0.1;
 
 /** The terminal shell, west door onto the forecourt. */
-const TERMINAL = { minX: 40, maxX: 60, minZ: 44, maxZ: 54 } as const;
+export const AIRPORT_TERMINAL = { minX: 40, maxX: 60, minZ: 44, maxZ: 54 } as const;
 /** The front door, where the walk from town ends. */
-export const AIRPORT_DOOR = { x: TERMINAL.minX, z: 49 } as const;
+export const AIRPORT_DOOR = { x: AIRPORT_TERMINAL.minX, z: 49 } as const;
 /** The runway, west to east along the south edge of the airport. */
 const RUNWAY = { x0: 30, x1: 118, z: 68, width: 12 } as const;
 /** Where an aircraft waits between arrival and departure. */
@@ -147,7 +147,7 @@ function flat(x: number, z: number, w: number, d: number, colour: number, h = FL
 
 /** The terminal: floor, walls with a west door, a roof and a sign band. */
 function terminalBoxes(): HouseBox[] {
-  const { minX, maxX, minZ, maxZ } = TERMINAL;
+  const { minX, maxX, minZ, maxZ } = AIRPORT_TERMINAL;
   const cx = (minX + maxX) / 2;
   const cz = (minZ + maxZ) / 2;
   const w = maxX - minX;

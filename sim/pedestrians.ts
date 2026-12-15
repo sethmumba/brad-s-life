@@ -10,6 +10,7 @@
 // Three.js. One seeded RNG makes every spawn and reroute reproducible.
 
 import type { ClockState } from './clock.ts';
+import type { CollisionWorld } from './colliders.ts';
 import type { Graph } from './graph.ts';
 import { weatherCrowdFactor } from './weather.ts';
 import type { WeatherState } from './weather.ts';
@@ -109,13 +110,21 @@ export class PedestrianCrowd {
   private readonly graph: Graph;
   private readonly rng: Rng;
   private readonly max: number;
+  /** Optional solids, so a wandering pedestrian never walks through a house. */
+  private readonly world: CollisionWorld | undefined;
   private readonly people: Pedestrian[] = [];
   private nextId = 1;
 
-  constructor(graph: Graph, seed = 0x9ed2, max = MAX_PEDESTRIANS_VISIBLE) {
+  constructor(
+    graph: Graph,
+    seed = 0x9ed2,
+    max = MAX_PEDESTRIANS_VISIBLE,
+    world?: CollisionWorld,
+  ) {
     this.graph = graph;
     this.rng = createRng(seed);
     this.max = max;
+    this.world = world;
   }
 
   get count(): number {
@@ -221,7 +230,7 @@ export class PedestrianCrowd {
     });
     if (options.length === 0) return null;
     const dest = options[Math.floor(this.rng() * options.length)]!;
-    return walkTo(this.graph, x, z, dest.id);
+    return walkTo(this.graph, x, z, dest.id, undefined, this.world);
   }
 
   private pickRole(clock: ClockState): PedestrianRole {

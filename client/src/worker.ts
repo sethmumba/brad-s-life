@@ -67,7 +67,7 @@ const crowdHubs = createCrowdHubs(world0);
 const crowdScratch: CrowdState = { counts: [], people: [] };
 // Tier-3 pedestrians (step 9.2): unnamed people walking the streets near Alex.
 // Seeded, so the same seed gives the same morning commute.
-const pedestrians = new PedestrianCrowd(world0.graph, 0x9ed2);
+const pedestrians = new PedestrianCrowd(world0.graph, 0x9ed2, undefined, world0.solids);
 const pedestrianScratch: PedestrianState[] = [];
 // Tier-4 animals (step 9.4): birds over the park, ducks on the pond, cats in the
 // west row, deer in the east field. Seeded and rule-based like the pedestrians.
@@ -119,6 +119,7 @@ const world: AgentWorld = {
   car,
   parking: parkingSpots(world0.lanes),
   traffic: () => traffic.snapshots(),
+  solids: world0.solids,
 };
 world.onBlocked = (request) => onBlocked(request);let actionState: ActionState | null = null;
 /** Today's plan, once the LLM answers (step 6.6); null means default routine. */
@@ -350,7 +351,7 @@ function applySave(save: SimSave): boolean {
   } catch {
     return false;
   }
-  const built = restoreLife(restored);
+  const built = restoreLife(restored, gate, world0.solids);
   clock.restore(built.clock.totalSecondsElapsed, restored.speed);
   agent = built.agent;
   car.restoreBay(restored.carBay);

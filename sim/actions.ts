@@ -12,13 +12,14 @@
 // part of the effect and `finish` leaves the state consistent.
 
 import type { Graph } from './graph.ts';
+import type { CollisionWorld } from './colliders.ts';
+import { approachPoint, waypointsFor } from './colliders.ts';
 import { NEED_KEYS, applyNeedEffects, moodFrom } from './needs.ts';
 import type { NeedKey, Needs } from './needs.ts';
 import { DEFAULT_REACH, distanceToObject } from './smart-objects.ts';
 import type { Offer, SmartObjectRegistry } from './smart-objects.ts';
-import type { Path } from './pathfinding.ts';
 import type { CarSnapshot } from './traffic.ts';
-import { Walker, walkTo } from './walker.ts';
+import { Walker, walkDirect, walkTo } from './walker.ts';
 import type { CrossingGate, WalkerSnapshot, WalkerState } from './walker.ts';
 
 /** The fixed action list the LLM may choose from (never any other). */
@@ -60,6 +61,8 @@ export interface ActionContext {
   gate?: CrossingGate;
   /** Optional player car (step 5.4). Drives the lane graph; may be absent headless. */
   car?: CarHandle;
+  /** Optional solid world (step F.2): a body never walks through a wall. */
+  solids?: CollisionWorld;
 }
 
 /** What the agent needs from the car to move it; `sim/car.ts` provides it. */
@@ -187,6 +190,11 @@ export class ActiveAction {
     return { x: s.x, z: s.z };
   }
 
+  /** True when a solid has stopped the walk (step F.2 rule 4). */
+  get blocked(): boolean {
+    return this.walker?.blocked ?? false;
+  }
+
   /** Game minutes left before an object/timed action finishes (0 for travel). */
   get remainingMinutes(): number {
     if (this.walker || this.duration === 0) return 0;
@@ -223,6 +231,7 @@ export class ActiveAction {
     state: ActionStateData,
     needs: Needs,
     gate?: CrossingGate,
+    solids?: CollisionWorld,
   ): ActiveAction {
     return new ActiveAction({
       kind: state.kind,
@@ -231,7 +240,7 @@ export class ActiveAction {
       duration: state.duration,
       effects: state.effects,
       ...(state.perHour === undefined ? {} : { perHour: state.perHour }),
-      walker: state.walker ? Walker.restore(state.walker, gate) : null,
+      walker: state.walker ? Walker.restore(state.walker, gate, solids) : null,
       progress: state.progress,
       started: state.started,
       done: state.done,
@@ -308,18 +317,35 @@ export function approachObjectAction(
   const dist = Math.hypot(dx, dz);
   if (dist === 0) return null;
 
-  // Stop just inside reach, on the line from the object to where the body is.
+  // Stop just inside reach, on the line from the object to where the body is;
+  // with a solid world, rotate to a clear side when that line lands in a wall.
   const stop = Math.max(0, reach - 0.2);
-  const x = object.position.x + (dx / dist) * stop;
-  const z = object.position.z + (dz / dist) * stop;
-  const path: Path = { nodes: [{ id: targetId, x, z }], steps: [], cost: stop };
+  const from = { x: ctx.body.x, z: ctx.body.z };
+  const spot = ctx.solids
+    ? (approachPoint(ctx.solids, object.position, from, stop) ?? {
+        x: object.position.x + (dx / dist) * stop,
+        z: object.position.z + (dz / dist) * stop,
+      })
+    : {
+        x: object.position.x + (dx / dist) * stop,
+        z: object.position.z + (dz / dist) * stop,
+      };
+  const walker = walkDirect(
+    from,
+    spot,
+    ctx.solids ? waypointsFor(ctx.solids, from, spot) : [],
+    ctx.solids,
+    ctx.gate,
+    targetId,
+  );
+  if (!walker) return null;
   return new ActiveAction({
     kind: 'go_to',
     targetId,
     needs: ctx.needs,
     duration: 0,
     effects: {},
-    walker: new Walker(path, { x: ctx.body.x, z: ctx.body.z }),
+    walker,
   });
 }
 
@@ -333,16 +359,25 @@ export function walkToPointAction(
   z: number,
   ctx: ActionContext,
 ): ActiveAction | null {
-  const dist = Math.hypot(x - ctx.body.x, z - ctx.body.z);
+  const from = { x: ctx.body.x, z: ctx.body.z };
+  const dist = Math.hypot(x - from.x, z - from.z);
   if (dist < 0.5) return null; // already there; a zero-length walk would loop
-  const path: Path = { nodes: [{ id: targetId, x, z }], steps: [], cost: dist };
+  const walker = walkDirect(
+    from,
+    { x, z },
+    ctx.solids ? waypointsFor(ctx.solids, from, { x, z }) : [],
+    ctx.solids,
+    ctx.gate,
+    targetId,
+  );
+  if (!walker) return null;
   return new ActiveAction({
     kind: 'go_to',
     targetId,
     needs: ctx.needs,
     duration: 0,
     effects: {},
-    walker: new Walker(path, { x: ctx.body.x, z: ctx.body.z }),
+    walker,
   });
 }
 
@@ -371,7 +406,7 @@ export function beginAction(
 
   if (def.travel) {
     if (!request.targetId || !ctx.graph.hasNode(request.targetId)) return null;
-    const walker = walkTo(ctx.graph, x, z, request.targetId, ctx.gate);
+    const walker = walkTo(ctx.graph, x, z, request.targetId, ctx.gate, ctx.solids);
     if (!walker) return null;
     return new ActiveAction({
       kind: request.kind,

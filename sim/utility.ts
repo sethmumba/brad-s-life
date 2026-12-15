@@ -48,6 +48,12 @@ export interface UtilityContext {
    * on a Tuesday. Omitted: every object counts, as before.
    */
   locationOpen?: (locationId: string) => boolean;
+  /**
+   * True for a target a solid has already stopped the body from reaching
+   * (step F.2 rule 4). Such a target is never scored again, so the brain picks
+   * something it can actually walk to instead of retrying the same wall.
+   */
+  unreachable?: (targetId: string) => boolean;
 }
 
 interface Drive {
@@ -241,6 +247,7 @@ export function chooseAction(ctx: UtilityContext): ActionRequest | null {
   let best: ActionRequest | null = null;
   let bestScore = CHOICE_THRESHOLD;
   for (const { request, score } of scoreActions(ctx)) {
+    if (ctx.unreachable && request.targetId && ctx.unreachable(request.targetId)) continue;
     if (score > bestScore) {
       bestScore = score;
       best = request;

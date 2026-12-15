@@ -28,6 +28,7 @@ import { createCutaway } from './cutaway.ts';
 import type { Cutaway } from './cutaway.ts';
 import type { HouseBox, RoofGroup } from '../../sim/home.ts';
 import { createLaneView } from './lanes.ts';
+import { createColliderView } from './colliders.ts';
 import { createTrafficLights, createZebraStripes } from './traffic-lights.ts';
 import { CROSSING_WIDTH } from '../../sim/map.ts';
 import { createHudRoot, hudButton } from './hud-root.ts';
@@ -132,6 +133,11 @@ const roadRects = map.roads.map((road) => ({
 const laneView = createLaneView(world.lanes.graph);
 scene.add(laneView.group);
 (globalThis as { __lanes?: typeof world.lanes }).__lanes = world.lanes;
+
+// Solid world debug (step F.2): walls, furniture rings and doorways. Toggled C.
+const colliderView = createColliderView(world.solids);
+scene.add(colliderView.group);
+(globalThis as { __colliders?: typeof world.solids }).__colliders = world.solids;
 
 // Traffic lights (step 5.3): one instanced head per lane approach, coloured by
 // the same signal function the cars obey.
