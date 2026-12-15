@@ -213,3 +213,49 @@ is the owner's step; it was verified here against the same handlers via the
 production server, but not against a real Vercel URL.
 
 **Next:** Step 13.5 — core build report.
+
+## Step 13.5 — Core build report
+
+**Goal:** the owner receives a summary of what exists, the known issues and the
+ideas for next versions; the commit is tagged `core-complete`.
+
+**Changed**
+
+- No code changed. This step is the report and the tag only.
+- `scripts/notify.mjs` sent two messages: the short step summary and the full
+  core build report (what exists, known issues, ideas for next versions, and the
+  statement that `upgrades.md` — F.1-F.15, Phase 14, Phase 15 — has NOT been
+  started). SMTP was configured, so both were emailed.
+
+**Report contents (verified against the repo, not remembered)**
+
+- Core build complete: Phases 0-13, Steps 0.1-13.5.
+- What exists: deterministic headless sim (`sim/`), Three.js client
+  (`client/src/`), LLM mind with utility-AI fallback (`mind/`), server with the
+  LLM proxy and the SQLite/Turso `Store` (`server/`), thin Vercel wrappers
+  (`api/`).
+- Known issues: real-hardware fps unverified; 20x fast-forward tick ~3.8 ms
+  (over the 5 ms budget, traffic integration); action log window 1000 records
+  (~50 game days); `assets/models/` empty (procedural visuals; asset pipeline is
+  a Phase 14 item); the two long checks are not in `npm test`; the deployed
+  smoke run is the owner's step.
+- Ideas for next versions: CI workflow, pre-commit hook, plan in the HUD,
+  character profile to `sim/data/character.json`, chores as smart-object
+  actions, people polish, a traffic model without fixed slices, plus whatever
+  `upgrades.md` specifies.
+
+**Verify**
+
+- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
+  `npm test` → **86 files, 797 tests passed**.
+- `npm run build` clean (same >500 kB Three note) and ends with
+  `scan:secrets: OK — no secret or secret name in dist/`.
+- `node scripts/notify.mjs` → `sent:` for both messages.
+- Tag `core-complete` on this commit.
+
+**Known issues:** none new. The list above is the state of the build.
+
+**Next:** none in `instruction.md`. The follow-up work — bug fixes F.1-F.15,
+Phase 14 (the big city and visual upgrade) and Phase 15 (the desktop release) —
+lives in `upgrades.md` and is not started. Do not open `upgrades.md` until the
+owner says so.
