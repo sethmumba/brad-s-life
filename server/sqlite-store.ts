@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   MAX_MEMORY_BATCH,
   MIGRATIONS,
+  MIGRATION_TABLE,
   StoreUnavailableError,
   clampLimit,
   clampMemoryLimit,
@@ -30,11 +31,6 @@ import type {
   Store,
 } from './store.ts';
 
-const MIGRATION_TABLE = `CREATE TABLE IF NOT EXISTS lifesim_migrations (
-  name TEXT PRIMARY KEY,
-  applied_at INTEGER NOT NULL
-);`;
-
 export class SQLiteStore implements Store {
   private readonly db: DatabaseSync;
   private readonly fileName: string;
@@ -58,12 +54,12 @@ export class SQLiteStore implements Store {
         .all()
         .map((row) => String((row as { name: unknown }).name)),
     );
-    for (const [index, sql] of MIGRATIONS.entries()) {
+    for (const [index, statements] of MIGRATIONS.entries()) {
       const name = `migration_${index + 1}`;
       if (applied.has(name)) continue;
       this.db.exec('BEGIN');
       try {
-        this.db.exec(sql);
+        for (const sql of statements) this.db.prepare(sql).run();
         this.db
           .prepare('INSERT INTO lifesim_migrations (name, applied_at) VALUES (?, ?)')
           .run(name, Date.now());

@@ -260,62 +260,83 @@ export function fromRawCostRow(row: RawCostRow): CostLogRow {
   };
 }
 
-/** The migration list both implementations run, in order. Add to the end only. */
-export const MIGRATIONS: readonly string[] = [
-  `CREATE TABLE IF NOT EXISTS cost_log (
-     id INTEGER PRIMARY KEY AUTOINCREMENT,
-     life_id TEXT NOT NULL,
-     at INTEGER NOT NULL,
-     purpose TEXT NOT NULL,
-     model TEXT NOT NULL,
-     tokens_in INTEGER NOT NULL,
-     tokens_out INTEGER NOT NULL,
-     latency_ms INTEGER NOT NULL,
-     quota_remaining INTEGER,
-     ok INTEGER NOT NULL,
-     error_kind TEXT
-   );
-   CREATE INDEX IF NOT EXISTS idx_cost_log_life_at ON cost_log (life_id, at);`,
+/** The ledger table both implementations use; one statement, safe to re-run. */
+export const MIGRATION_TABLE = `CREATE TABLE IF NOT EXISTS lifesim_migrations (
+  name TEXT PRIMARY KEY,
+  applied_at INTEGER NOT NULL
+)`;
+
+/**
+ * The migration list both implementations run, in order. Add to the end only.
+ *
+ * Each migration is an array of SINGLE statements: Turso's HTTP execute
+ * request rejects a SQL string holding more than one statement (the local
+ * node:sqlite driver accepts them, which is how the mismatch went unnoticed).
+ * Keeping the arrays in code means no semicolon splitter is needed.
+ */
+export const MIGRATIONS: readonly (readonly string[])[] = [
+  [
+    `CREATE TABLE IF NOT EXISTS cost_log (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       life_id TEXT NOT NULL,
+       at INTEGER NOT NULL,
+       purpose TEXT NOT NULL,
+       model TEXT NOT NULL,
+       tokens_in INTEGER NOT NULL,
+       tokens_out INTEGER NOT NULL,
+       latency_ms INTEGER NOT NULL,
+       quota_remaining INTEGER,
+       ok INTEGER NOT NULL,
+       error_kind TEXT
+     )`,
+    `CREATE INDEX IF NOT EXISTS idx_cost_log_life_at ON cost_log (life_id, at)`,
+  ],
   // Migration 2 (step 6.6): the provider's reasoning tokens, so a call that
   // burns its budget thinking is visible in the cost log.
-  `ALTER TABLE cost_log ADD COLUMN reasoning_tokens INTEGER NOT NULL DEFAULT 0;`,
+  [`ALTER TABLE cost_log ADD COLUMN reasoning_tokens INTEGER NOT NULL DEFAULT 0`],
   // Migration 3 (step 7.1): the memory table. People/places are comma-joined
   // text because the provider has no list type and both are short hints for
   // retrieval, never queried by element. Two indexes cover the two reads the
   // step names: recent (life_id, at) and important (life_id, importance).
-  `CREATE TABLE IF NOT EXISTS memories (
-     id INTEGER PRIMARY KEY AUTOINCREMENT,
-     life_id TEXT NOT NULL,
-     at INTEGER NOT NULL,
-     text TEXT NOT NULL,
-     importance INTEGER NOT NULL,
-     type TEXT NOT NULL,
-     people TEXT NOT NULL DEFAULT '',
-     places TEXT NOT NULL DEFAULT ''
-   );
-   CREATE INDEX IF NOT EXISTS idx_memories_life_at ON memories (life_id, at);
-   CREATE INDEX IF NOT EXISTS idx_memories_life_importance ON memories (life_id, importance);`,
+  [
+    `CREATE TABLE IF NOT EXISTS memories (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       life_id TEXT NOT NULL,
+       at INTEGER NOT NULL,
+       text TEXT NOT NULL,
+       importance INTEGER NOT NULL,
+       type TEXT NOT NULL,
+       people TEXT NOT NULL DEFAULT '',
+       places TEXT NOT NULL DEFAULT ''
+     )`,
+    `CREATE INDEX IF NOT EXISTS idx_memories_life_at ON memories (life_id, at)`,
+    `CREATE INDEX IF NOT EXISTS idx_memories_life_importance ON memories (life_id, importance)`,
+  ],
   // Migration 4 (step 7.6): one save per life, keyed by life_id, so a save
   // overwrites in place (UPSERT) instead of piling up rows. `data` is the
   // SimSave JSON; `sim/save.ts` validates it on both read and write.
-  `CREATE TABLE IF NOT EXISTS saves (
-     life_id TEXT PRIMARY KEY,
-     at INTEGER NOT NULL,
-     data TEXT NOT NULL
-   );`,
+  [
+    `CREATE TABLE IF NOT EXISTS saves (
+       life_id TEXT PRIMARY KEY,
+       at INTEGER NOT NULL,
+       data TEXT NOT NULL
+     )`,
+  ],
   // Migration 5 (step 8.3): one relationship row per (life, person), so an
   // interaction UPSERTs its score instead of appending history. Notes are
   // newline-joined: they are short sentences and may contain commas.
-  `CREATE TABLE IF NOT EXISTS relationships (
-     life_id TEXT NOT NULL,
-     npc_id TEXT NOT NULL,
-     score INTEGER NOT NULL,
-     last_at INTEGER NOT NULL,
-     notes TEXT NOT NULL DEFAULT '',
-     PRIMARY KEY (life_id, npc_id)
-   );
-   CREATE INDEX IF NOT EXISTS idx_relationships_life_score
-     ON relationships (life_id, score DESC);`,
+  [
+    `CREATE TABLE IF NOT EXISTS relationships (
+       life_id TEXT NOT NULL,
+       npc_id TEXT NOT NULL,
+       score INTEGER NOT NULL,
+       last_at INTEGER NOT NULL,
+       notes TEXT NOT NULL DEFAULT '',
+       PRIMARY KEY (life_id, npc_id)
+     )`,
+    `CREATE INDEX IF NOT EXISTS idx_relationships_life_score
+       ON relationships (life_id, score DESC)`,
+  ],
 ];
 
 /** Row as the store returns it, before conversion to `RelationshipRow`. */

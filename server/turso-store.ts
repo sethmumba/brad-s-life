@@ -7,6 +7,7 @@
 import {
   MAX_MEMORY_BATCH,
   MIGRATIONS,
+  MIGRATION_TABLE,
   StoreUnavailableError,
   clampLimit,
   clampMemoryLimit,
@@ -54,9 +55,25 @@ interface ExecResult {
   affected_row_count: number;
 }
 
+interface BatchResult {
+  step_results: Array<ExecResult | null>;
+  step_errors: Array<{ message: string } | null>;
+}
+
+interface BatchStep {
+  condition?: unknown;
+  stmt: { sql: string; args: Arg[]; want_rows: boolean };
+}
+
+type PipelineItem =
+  | { type: 'execute'; result: ExecResult }
+  | { type: 'batch'; result: BatchResult };
+
 interface PipelineResponse {
   results: Array<
     | { type: 'ok'; response: { type: 'execute'; result: ExecResult } }
+    | { type: 'ok'; response: { type: 'batch'; result: BatchResult } }
+    | { type: 'ok'; response: { type: 'close' } }
     | { type: 'error'; error: { message: string; code?: string } }
   >;
 }
@@ -100,8 +117,14 @@ export class TursoStore implements Store {
     this.timeoutMs = options.timeoutMs ?? 15000;
   }
 
-  /** One HTTP round trip; several statements, in order, in one transaction. */
-  private async pipeline(statements: Array<{ sql: string; args?: Arg[] }>): Promise<ExecResult[]> {
+  /**
+   * One HTTP round trip. Each `execute` request is rejected by Turso's server
+   * when its SQL string holds more than one statement (Hrana: "Issuing
+   * multiple statements separated by a semicolon is not supported"), and a
+   * failed `execute` does not undo the earlier ones. So statements that must
+   * hold together go through `transaction`, not this.
+   */
+  private async pipeline(requests: unknown[]): Promise<PipelineItem[]> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     let response: Response;
@@ -112,19 +135,7 @@ export class TursoStore implements Store {
           'content-type': 'application/json',
           authorization: `Bearer ${this.authToken}`,
         },
-        body: JSON.stringify({
-          requests: [
-            ...statements.map((statement) => ({
-              type: 'execute',
-              stmt: {
-                sql: statement.sql,
-                args: statement.args ?? [],
-                want_rows: true,
-              },
-            })),
-            { type: 'close' },
-          ],
-        }),
+        body: JSON.stringify({ baton: null, requests: [...requests, { type: 'close' }] }),
         signal: controller.signal,
       });
     } catch (error) {
@@ -144,46 +155,94 @@ export class TursoStore implements Store {
       throw new StoreUnavailableError('Turso returned invalid JSON', { cause: error });
     }
 
-    const results: ExecResult[] = [];
+    const results: PipelineItem[] = [];
     for (const result of body.results ?? []) {
       if (result.type === 'error') {
         throw new StoreUnavailableError(`Turso: ${result.error.message}`);
       }
-      // The trailing `close` has no execute payload.
-      if ('response' in result && result.response && 'result' in result.response) {
-        results.push(result.response.result);
+      // The trailing `close` has no payload.
+      if (result.response.type === 'execute') {
+        results.push({ type: 'execute', result: result.response.result });
+      } else if (result.response.type === 'batch') {
+        results.push({ type: 'batch', result: result.response.result });
       }
     }
     return results;
   }
 
-  async migrate(): Promise<void> {
-    await this.pipeline([
-      {
-        sql: `CREATE TABLE IF NOT EXISTS lifesim_migrations (
-          name TEXT PRIMARY KEY,
-          applied_at INTEGER NOT NULL
-        )`,
-      },
-    ]);
-    const existing = await this.pipeline([{ sql: 'SELECT name FROM lifesim_migrations' }]);
-    const applied = new Set((existing[0]?.rows ?? []).map((row) => String(valueToJs(row[0]!))));
-    const pending = MIGRATIONS.map((sql, index) => ({ sql, name: `migration_${index + 1}` })).filter(
-      (entry) => !applied.has(entry.name),
+  private static stmt(statement: { sql: string; args?: Arg[] }): BatchStep['stmt'] {
+    return { sql: statement.sql, args: statement.args ?? [], want_rows: true };
+  }
+
+  /** Run single-statement requests, in order; any failure throws. */
+  private async execute(statements: Array<{ sql: string; args?: Arg[] }>): Promise<ExecResult[]> {
+    const results = await this.pipeline(
+      statements.map((statement) => ({ type: 'execute', stmt: TursoStore.stmt(statement) })),
     );
-    if (pending.length === 0) return;
-    await this.pipeline([
-      ...pending.map((entry) => ({ sql: entry.sql })),
-      ...pending.map((entry) => ({
-        sql: 'INSERT OR IGNORE INTO lifesim_migrations (name, applied_at) VALUES (?, ?)',
-        args: [text(entry.name), int(Date.now())],
-      })),
-    ]);
+    return results.flatMap((item) => (item.type === 'execute' ? [item.result] : []));
+  }
+
+  /**
+   * Run several single statements atomically: Hrana `batch` steps, with the
+   * COMMIT gated on every step succeeding and a ROLLBACK gated on any error.
+   * That is the documented way to get a non-interactive transaction in one
+   * round trip; a plain pipeline of `execute` requests is not atomic.
+   */
+  private async transaction(
+    statements: Array<{ sql: string; args?: Arg[] }>,
+  ): Promise<ExecResult[]> {
+    if (statements.length === 0) return [];
+    const conditions = (kind: 'ok' | 'error') =>
+      statements.map((_, index) => ({ type: kind, step: index + 1 }));
+    const steps: BatchStep[] = [
+      { stmt: TursoStore.stmt({ sql: 'BEGIN' }) },
+      ...statements.map((statement) => ({ stmt: TursoStore.stmt(statement) })),
+      {
+        condition: { type: 'and', conds: conditions('ok') },
+        stmt: TursoStore.stmt({ sql: 'COMMIT' }),
+      },
+      {
+        condition: { type: 'or', conds: conditions('error') },
+        stmt: TursoStore.stmt({ sql: 'ROLLBACK' }),
+      },
+    ];
+    const [item] = await this.pipeline([{ type: 'batch', batch: { steps } }]);
+    if (!item || item.type !== 'batch') {
+      throw new StoreUnavailableError('Turso returned no batch result');
+    }
+    const failure = item.result.step_errors.find((error) => error !== null);
+    if (failure) {
+      throw new StoreUnavailableError(`Turso: ${failure.message}`);
+    }
+    return item.result.step_results.filter((result): result is ExecResult => result !== null);
+  }
+
+  async migrate(): Promise<void> {
+    // The ledger table itself is one idempotent statement.
+    await this.execute([{ sql: MIGRATION_TABLE }]);
+    const existing = await this.execute([{ sql: 'SELECT name FROM lifesim_migrations' }]);
+    const applied = new Set(
+      (existing[0]?.rows ?? []).map((row) => String(valueToJs(row[0]!))),
+    );
+    for (const [index, statements] of MIGRATIONS.entries()) {
+      const name = `migration_${index + 1}`;
+      if (applied.has(name)) continue;
+      // The ledger row lands in the same batch, so a failure leaves neither
+      // the schema change nor the ledger entry behind.
+      await this.transaction([
+        ...statements.map((sql) => ({ sql })),
+        {
+          // OR IGNORE keeps two concurrent migrators from failing each other.
+          sql: 'INSERT OR IGNORE INTO lifesim_migrations (name, applied_at) VALUES (?, ?)',
+          args: [text(name), int(Date.now())],
+        },
+      ]);
+    }
   }
 
   async appendCostLog(rows: readonly CostLogRow[]): Promise<void> {
     if (rows.length === 0) return;
-    await this.pipeline(
+    await this.transaction(
       rows.map((row) => ({
         sql: `INSERT INTO cost_log (life_id, at, purpose, model, tokens_in, tokens_out,
                 latency_ms, quota_remaining, ok, error_kind, reasoning_tokens)
@@ -219,7 +278,7 @@ export class TursoStore implements Store {
       query.since === undefined
         ? [text(query.lifeId), int(limit)]
         : [text(query.lifeId), int(query.since), int(limit)];
-    const [result] = await this.pipeline([{ sql, args }]);
+    const [result] = await this.execute([{ sql, args }]);
     const columns = result?.cols.map((col) => col.name) ?? [];
     return (result?.rows ?? []).map((row) => {
       const record: Record<string, unknown> = {};
@@ -234,8 +293,8 @@ export class TursoStore implements Store {
       throw new TypeError(`memory batch larger than ${MAX_MEMORY_BATCH}`);
     }
     const clean = rows.map(normaliseMemoryInput);
-    // One pipeline request: all inserts plus the close, in one round trip.
-    await this.pipeline(
+    // One transaction request: the whole batch commits or rolls back together.
+    await this.transaction(
       clean.map((row) => ({
         sql: `INSERT INTO memories (life_id, at, text, importance, type, people, places)
               VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -271,7 +330,7 @@ export class TursoStore implements Store {
     const sql = `SELECT id, life_id, at, text, importance, type, people, places
                  FROM memories WHERE ${clauses.join(' AND ')}
                  ORDER BY ${memoryOrderBy(query.orderBy)} LIMIT ?`;
-    const [result] = await this.pipeline([{ sql, args: [...args, int(limit)] }]);
+    const [result] = await this.execute([{ sql, args: [...args, int(limit)] }]);
     const columns = result?.cols.map((col) => col.name) ?? [];
     return (result?.rows ?? []).map((row) => {
       const record: Record<string, unknown> = {};
@@ -281,7 +340,7 @@ export class TursoStore implements Store {
   }
 
   async saveGame(row: SaveRow): Promise<void> {
-    await this.pipeline([
+    await this.execute([
       {
         sql: `INSERT INTO saves (life_id, at, data) VALUES (?, ?, ?)
               ON CONFLICT(life_id) DO UPDATE SET at = excluded.at, data = excluded.data`,
@@ -291,7 +350,7 @@ export class TursoStore implements Store {
   }
 
   async loadSave(lifeId: string): Promise<SaveRow | null> {
-    const [result] = await this.pipeline([
+    const [result] = await this.execute([
       {
         sql: 'SELECT life_id, at, data FROM saves WHERE life_id = ?',
         args: [text(lifeId)],
@@ -305,7 +364,7 @@ export class TursoStore implements Store {
   async saveRelationships(rows: readonly RelationshipRow[]): Promise<void> {
     if (rows.length === 0) return;
     const clean = rows.map(normaliseRelationshipInput);
-    await this.pipeline(
+    await this.transaction(
       clean.map((row) => ({
         sql: `INSERT INTO relationships (life_id, npc_id, score, last_at, notes)
               VALUES (?, ?, ?, ?, ?)
@@ -323,7 +382,7 @@ export class TursoStore implements Store {
   }
 
   async loadRelationships(lifeId: string, limit?: number): Promise<RelationshipRow[]> {
-    const [result] = await this.pipeline([
+    const [result] = await this.execute([
       {
         sql: `SELECT life_id, npc_id, score, last_at, notes FROM relationships
               WHERE life_id = ? ORDER BY score DESC, npc_id ASC LIMIT ?`,
