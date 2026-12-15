@@ -836,3 +836,18 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   resolved inline (the material count) were dropped.
 - **No new dependency.** The README is Markdown; no docs site, no generator.
 
+
+**Step 13.3 — one API router, served by two processes.**
+- **The `/api/*` routing moved out of `server/dev-server.ts` into
+  `server/api-router.ts`.** The dev server and the new production server both
+  call `handleApiRequest`, so the local build and a deployed build run the same
+  routing code, and neither is a copy of the other. The Vercel wrappers in
+  `/api/*.ts` already call the same handlers; this step adds no third path.
+- **`npm start` is a plain Node server (`server/start.ts`), not `vite preview`.**
+  Vite preview does not run the API, so it could never satisfy "the whole app".
+  A small static handler (`server/static.ts`) serves `dist/` and falls back to
+  `index.html`; hashed assets are cached forever, `index.html` is not.
+- **Static files are resolved under `dist/` and checked against path
+  traversal.** A `../` in the URL is refused (403) or falls back to
+  `index.html`, never a file outside the build folder.
+- **No new dependency.** `node:http`, `node:fs` and `node:path` cover it.

@@ -46,6 +46,18 @@ npm run dev
 
 Open <http://localhost:5173>.
 
+### Production build (one process)
+
+```bash
+npm run build     # type-check + build the client into dist/
+npm start         # one server on http://localhost:8787: dist/ + /api/*
+```
+
+`npm start` serves the built client and answers `/api/*` through the **same
+handlers** the dev server and the Vercel functions use — there is no second copy
+of the API. Set `PORT` to change the port. It reads `.env` the same way
+(`node --env-file-if-exists=.env`), and needs no Vite or dev dependencies.
+
 **The app runs without the API server.** The world, the sim and the utility-AI
 brain all work offline; you just get no LLM dialogue, no server-side memories and
 no server-side saves. The API server answers `503` until `.env` is filled in.
@@ -105,7 +117,7 @@ and Alex still lives a full day.
 ## Test
 
 ```bash
-npm test          # Vitest: 84 files, 786 tests, all headless
+npm test          # Vitest: 85 files, 790 tests, all headless
 npm run lint      # ESLint
 npm run build     # type-check (tsc --noEmit) + production build to dist/
 ```
@@ -270,6 +282,7 @@ shows a "store offline" flag.
 | `npm run dev` | Vite dev server for `/client`, on :5173 |
 | `npm run dev:api` | The API server (same handlers as `/api/*.ts`), on :8787 |
 | `npm run build` | Type-check everything, then production build to `dist/` |
+| `npm start` | One process: serve `dist/` and `/api/*` on :8787 (set `PORT` to change) |
 | `npm test` | Vitest (headless sim + mind tests) |
 | `npm run lint` | ESLint |
 | `npm run format` | Prettier write |

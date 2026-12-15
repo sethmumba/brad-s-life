@@ -7,120 +7,6 @@ what changed, how to run/verify it, known issues.
 
 Older entries: docs/progress-archive.md (do not read unless asked)
 
-## Step 12.4 — Shadows, fog, quality levels
-
-**Done**
-
-- `client/src/quality.ts` — the three presets as pure data: `QUALITY_PRESETS`
-  (pixel ratio, shadows, shadow-map size, fog scale), `nextQuality`, `parseQuality`,
-  `DEFAULT_QUALITY = 'Low'`, `SHADOW_RANGE = 40`, `SUN_DIST = 60`. No Three.js,
-  no DOM, so the cycle and thresholds are unit-tested.
-- `main.ts` — `renderer.shadowMap` configured once (`PCFSoftShadowMap`, enabled
-  only when the preset asks). The sun casts into a 40 m-half-width orthographic
-  frustum whose target is moved to Alex's sim position every frame, and
-  `applyDayNight` now orbits the sun around that target instead of the origin,
-  so the shadow pass follows him anywhere. `applyViewFog` and the weather fog
-  base are both multiplied by the preset's `fogScale`.
-- `palette.ts` — `enableTownShadows(root)` marks every town-material mesh as a
-  shadow caster/receiver (the VAT human batch is skipped: no matching depth
-  animation). Called once on the scene in `main.ts` and per interior when
-  `cutaway` loads one.
-- `main.ts` — `applyQuality` persists the choice to `lifesim.quality`, restores
-  it on load, resizes the renderer and the shadow map, recompiles materials only
-  on a shadow on/off change, and refreshes the fog. `P` and a `GFX <level>` HUD
-  button (top-right) cycle it. Global debug handles `__quality`, `__qualityPreset`,
-  `__setQuality`, `__cycleQuality`, `__sun`, `__sunTarget`.
-- `hint.ts` — `P` listed.
-- `scripts/check-quality.mjs` (step check) and `scripts/shot-shadows.mjs`.
-
-**Verify**
-
-- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
-  `npm test` → **82 files, 757 tests passed** (new `tests/quality.test.ts`, 6).
-- `npm run build` clean (same >500 kB Three note).
-- `node scripts/check-quality.mjs` → `CHECK OK`: Low is the default with no
-  shadow pass at ratio 1; Medium turns the shadow pass on with a 1024 map;
-  High uses a 2048 map and the widest fog (57.7 m → 89.1 m → 137.9 m at street
-  level); `P` cycles High → Low and stores it; a reload restores Medium; the
-  shadow target sits on Alex after he walks; Medium adds the shadow pass on top
-  of the scene (51 calls at Low, 112 at Medium in the same view); no console
-  errors. (Headless Chrome reports dpr 1, so the effective ratio equals the
-  device ratio; the check compares against `min(dpr, preset)`.)
-- Re-ran the earlier checks unchanged and passing: `check-atlas` (5 materials,
-  2 textures, 55 calls), `check-chunks` (worst 61 calls, 18 chunks, far proxies,
-  unload), `check-roofs-office` (32 roofs in 4 calls), `check-home-interior`
-  (interior loads near, saves 6 calls far).
-- `npm run profile` → `PROFILE OK`; draw calls by view: follow 53, overview 53,
-  residential 59, town centre 75, farm 61, airport 69, home 52, office 50 (all
-  under ~300), 5 materials, 2 textures.
-- Screenshots `shots/step124-quality.png` (GFX Low at the fridge, default) and
-  `shots/step124-shadows.jpg` (midday at Medium: building shadows on the road).
-
-**Known issues:** the fps figure in the profile/screenshot is headless
-software-GL throughput, not real-hardware fps, so "steady 60 fps at Low on a
-mid-range laptop" still needs the owner's GPU (it is the owner's call at the
-final check). Shadow casters are the town atlas meshes only: the humans, the
-planes' trails and weather particles cast nothing, so a person has no ground
-shadow. The shadow frustum is 80 m across and centred on Alex, so a tall
-building just outside it casts nothing until he walks closer; at overview
-altitude this can drop building shadows from the whole town. A shadow-map
-resize on a preset change reallocates the depth map once (not per frame). The
-preset choice is per browser (localStorage), not per save.
-
-**Next:** Step 12.5 — sim and mind optimisation.
-
-## Step 12.5 — Sim and mind optimisation
-
-**Done**
-
-- `sim/traffic.ts` — the tick was 88.7% `Traffic.step` because every step
-  scanned every car against every other car (O(n²), 67 times per 20× tick).
-  The nearest-car-ahead pass now buckets the cars by lane edge, sorts each
-  bucket by position, and reads the neighbour entry; the entry and landing
-  gates stay on the live list because a car can join a lane mid-step and must
-  block the next one (the bucketed version of those gates was slower and
-  gridlocked the traffic check, so it was reverted). Verified byte-identical to
-  the old scan: same seed, same ticks, four seeds. A/B at 78 cars:
-  `traffic.tick` 10.6/10.4/11.2 ms → 7.2/8.0/8.5 ms (~25% cheaper); the
-  profile's whole tick 9.68 → ~5 ms.
-- Tried and rejected: capping fast-forward at 20 slices a tick. Cheap (~0.5 ms
-  traffic) but it deadlocks the junction gates (`check-traffic`: 0/46 moving at
-  14:00). The 3 s slice stays.
-- `mind/prompt.ts` — the decision prompt no longer pastes the whole
-  `RESPONSE_SCHEMA` JSON (208 of the 1500-token budget on every call); it shows
-  a three-line shape, and the validator still enforces the schema. Decide prompt
-  931 → **762 tokens**; a live trigger prompt averages **406**.
-- `scripts/check-optimise.mjs` (new, not part of `npm test`): a 30-day headless
-  run in the worker's tick order, times every part, and accounts for the mind
-  the way the worker spends it. 30 days → 30 plans + 31 reflections + 136
-  need-trigger calls = 197 calls; busiest game hour 3 of 6; fails if the budget
-  or the prompt cap is broken.
-- `tests/traffic.test.ts` — two new tests: rush density under 200 s ticks keeps
-  moving with no overlaps and no red-light entries; the bucketed scan is
-  deterministic. `FINDINGS.md` §6 records the numbers.
-
-**Verify**
-
-- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
-  `npm test` → **82 files, 759 tests passed**. `npm run build` clean (same
-  >500 kB Three note).
-- `node scripts/check-optimise.mjs 30` → `CHECK OK`: 0.27–0.59 game days/s
-  (noisy Windows box), tick avg 3.9–8.3 ms, traffic 3.7–7.9 ms; 197 LLM calls;
-  busiest hour 3 of 6; mean trigger prompt 406 tokens.
-- `node scripts/check-traffic.mjs` → PASS (78 cars at rush, 46 at 14:00,
-  movement within 1.5 s). `check-quality` → `CHECK OK`; `check-fallback`,
-  `check-brain`, `check-cost-panel`, `check-cars`, `check-signals`,
-  `check-pedestrians`, `check-animals` re-run and pass.
-- `node sim/fast-forward.ts --days 2` → same seed, same 2 days: yes.
-
-**Known issues:** the wall-clock numbers on this box swing ±40% with background
-load, so `FINDINGS.md` quotes the alternating A/B instead. The traffic entry
-gate is still O(cars on the target lane) per car per slice; it is small now
-(most lanes hold one or two cars) and was left alone because every cheaper
-version changed behaviour. Real-hardware fps still needs the owner's GPU.
-
-**Next:** Step 13.1 — long-run stability test.
-
 ## Step 13.1 — Long-run stability test
 
 **Done**
@@ -296,3 +182,52 @@ asset pipeline remains a Phase 14 item; the README notes that a fresh clone
 runs with the full look.
 
 **Next:** Step 13.3 — build and package.
+
+## Step 13.3 — Build and package
+
+**Goal:** `npm run build && npm start` runs the whole app.
+
+**Changed**
+
+- `server/api-router.ts` (new) — every `/api/*` path in one place: memories,
+  relationships, saves, cost-log and the LLM proxy. The dev server and the
+  production server both call `handleApiRequest`; the thin Vercel wrappers in
+  `/api/*.ts` still call the same handlers. There is no second copy of the API.
+- `server/dev-server.ts` — now a thin wrapper around the router (same port
+  :8787, same behaviour). The duplicated routing/body-reading code is gone.
+- `server/start.ts` (new) — the production server. Serves `dist/` and `/api/*`
+  on `PORT` (default 8787), reads `.env` with `--env-file-if-exists`, picks the
+  store from env exactly like the dev server. No Vite, no dev dependencies.
+- `server/static.ts` (new) — static files from `dist/`, `index.html` fallback
+  for unknown paths, long cache on hashed `assets/`, path-traversal guard.
+- `package.json` — `"start": "node --env-file-if-exists=.env server/start.ts"`.
+- `tests/start-server.test.ts` (new) — wires router + static handler exactly as
+  `start.ts` does: index and hashed asset served, SPA fallback, `/api` without
+  the password is 401, unknown `/api` path is 404, traversal cannot read a file
+  outside `dist/`.
+- `README.md` — new "Production build (one process)" block and the `npm start`
+  row; test count updated (85 files / 790 tests).
+
+**Run it**
+
+```bash
+npm run build
+npm start          # http://localhost:8787 — app + API
+PORT=3000 npm start
+```
+
+**Verify**
+
+- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
+  `npm test` → **85 files, 790 tests passed** (was 84/786).
+- `npm run build` clean (same >500 kB Three note).
+- `npm start` on port 8799: `/` → 200 HTML, hashed asset → 200 with immutable
+  cache, `/api/memories` without the password → 401 `unauthorized`,
+  `/api/cost-log` without the password → 401, traversal URL → index.html (200),
+  never `package.json`. Server stopped afterwards.
+
+**Known issues:** the Vercel serverless functions (Step 13.4) still use the
+`/api/*.ts` wrappers, not `start.ts` — serverless has no long-running process.
+That is by design; the shared code is the handlers and the router.
+
+**Next:** Step 13.4 — prepare for Vercel.
