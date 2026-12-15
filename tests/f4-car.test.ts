@@ -89,6 +89,48 @@ describe('the car lifecycle (F.4 rule 2)', () => {
     expect(drove).toBe(true);
     expect(scenario.car.parkedIn).toBe('park_office');
   });
+
+  it('runs the named phases in order, with the pull-out and parking legs at walking pace', () => {
+    const scenario = createScenario({ startMinutes: 8 * 60, speed: 20 });
+    const gate = createCrossingGate(scenario.world.graph, scenario.world.lanes.junctions, () => 9 * 3600);
+    const trip = new DriveAction('office_brightwater_logistics', { x: -45, z: -13 }, {
+      graph: scenario.world.graph,
+      locations: scenario.world.locations,
+      car: scenario.car,
+      traffic: () => scenario.traffic.snapshots(),
+      spots: parkingSpots(scenario.world.lanes),
+      gate,
+      solids: scenario.world.solids,
+    });
+    trip.start();
+    const order: string[] = [];
+    let secondsOfDay = 9 * 3600;
+    let fastestPullOut = 0;
+    let fastestParking = 0;
+    for (let i = 0; i < 1500 && !trip.done; i += 1) {
+      scenario.step();
+      secondsOfDay += 200;
+      trip.update(200 / 60, secondsOfDay);
+      const name = trip.phaseName;
+      if (order[order.length - 1] !== name) order.push(name);
+      const pose = scenario.car.pose();
+      if (pose.leg === 'pulling_out') fastestPullOut = Math.max(fastestPullOut, pose.speed);
+      if (pose.leg === 'parking') fastestParking = Math.max(fastestParking, pose.speed);
+    }
+    // F.4 rule 2 order: the walk, the get-in, the start, out, along, in, stop, out, walk.
+    expect(order[0]).toBe('walking_to_car');
+    expect(order).toContain('entering');
+    expect(order).toContain('starting');
+    expect(order).toContain('pulling_out');
+    expect(order).toContain('driving');
+    expect(order).toContain('parking');
+    expect(order[order.length - 1]).toBe('walking_to_entrance');
+    expect(order.indexOf('entering')).toBeLessThan(order.indexOf('starting'));
+    expect(order.indexOf('starting')).toBeLessThan(order.indexOf('pulling_out'));
+    // 5 km/h = 1.4 m/s in game seconds.
+    expect(fastestPullOut).toBeLessThanOrEqual(1.4 + 1e-6);
+    expect(fastestParking).toBeLessThanOrEqual(1.4 + 1e-6);
+  });
 });
 
 describe('the car is continuous and never invented (F.4 rule 3)', () => {

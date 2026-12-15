@@ -38,6 +38,8 @@ export interface PlayerCarView {
   /** Human word for the bay's place ("home", "work"), or null while driving. */
   bayLabel: string | null;
   fuel: number;
+  /** Which leg of a drive this is, for the F.4 lifecycle (rule 2); absent when parked. */
+  leg?: 'pulling_out' | 'driving' | 'parking';
   /** Lane edge and metres along it while driving, so traffic can queue behind. */
   lane?: { from: string; to: string; t: number };
 }
@@ -93,6 +95,8 @@ export class PlayerCar {
   private speedValue = 0;
   /** Edges still to drive, after the current one. */
   private route: LaneEdge[] = [];
+  /** How many edges the planned route had, so the first and last legs are known. */
+  private routeLength = 0;
 
   constructor(
     graph: LaneGraph,
@@ -169,8 +173,16 @@ export class PlayerCar {
       bay: null,
       bayLabel: null,
       fuel: this.fuel,
+      leg: this.leg(),
       lane: { from: this.edge.from, to: this.edge.to, t: this.t },
     };
+  }
+
+  /** The F.4 lifecycle leg: out of the bay, on the road, or into the bay. */
+  private leg(): 'pulling_out' | 'driving' | 'parking' {
+    if (this.route.length === 0) return 'parking';
+    if (this.route.length === this.routeLength - 1) return 'pulling_out';
+    return 'driving';
   }
 
   /**
@@ -189,6 +201,7 @@ export class PlayerCar {
     if (!route || route.length === 0) return false;
     this.edge = route[0]!;
     this.route = route.slice(1);
+    this.routeLength = route.length;
     this.t = 0;
     this.speedValue = 0;
     this.bayId = null;
@@ -219,8 +232,10 @@ export class PlayerCar {
     const finalEdge = this.route.length === 0;
     const next = this.route[0];
 
-    // Slow down on the last leg so the car settles in the bay, not past it.
-    let target = finalEdge ? Math.min(edge.speed, PARKING_SPEED) : edge.speed;
+    // Slow down on the first leg (out of the bay) and the last (into the bay),
+    // so the car pulls out and parks at 5 km/h, not at lane speed.
+    const crawling = finalEdge || this.leg() === 'pulling_out';
+    let target = crawling ? Math.min(edge.speed, PARKING_SPEED) : edge.speed;
 
     // Vehicle ahead: on our own edge, and on the edge we are about to join.
     let clearance = Infinity;

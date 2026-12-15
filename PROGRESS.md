@@ -226,3 +226,38 @@ it is never invented at the destination, and the HUD says where it is.
   unaffected.
 
 **Next:** F.5 — driving itself (route following, traffic rules, feel).
+
+### Step F.4 addendum — named lifecycle phases and the 5 km/h legs
+
+**What changed**
+
+- `sim/car.ts` — `PlayerCarView.leg` (`pulling_out` / `driving` / `parking`) and
+  `PlayerCar` records its planned route length, so the first leg out of the bay
+  and the last leg into the bay are identifiable. Both legs are capped at
+  `PARKING_SPEED` (1.4 m/s = 5 km/h), so the car leaves and enters a bay at
+  walking pace instead of at lane speed.
+- `sim/parking.ts` — `exitPath` is now a real path (bay, a point out on the
+  drive, then the lane node), not just the lane node, so the pull-out is an arc.
+- `sim/drive.ts` — `DriveAction.phaseName` exposes the F.4 lifecycle by name
+  (`walking_to_car`, `entering`, `starting`, `pulling_out`, `driving`,
+  `parking`, `stopped`, `exiting`, `walking_to_entrance`).
+- `sim/actions.ts` — `CarHandle.pose()` carries the optional `leg`.
+
+**Verified**
+
+- `npx vitest run tests/f4-car.test.ts` — 10 passed, including a phase-order
+  test that asserts the walk, get-in, start, pull-out, drive, park, stop, exit
+  and final walk happen in that order and that no pull-out or parking tick
+  exceeds 1.4 m/s.
+- `npm test` — 845 passed, 11 expected fail. `npm run lint`, `npm run build`
+  clean.
+- 7-day seeded run: one drive (Mon 09:00), Alex 9.7 m from the car when the
+  drive starts (so he walks to it), car track continuous, car ends in
+  `park_office`.
+
+**Known issues / notes**
+
+- In the 7-day run Alex drives to work once and then leaves the car there: the
+  return trip and later commutes are on foot because the car is not where he
+  is. That is correct for F.4 (no inventing the car) and is what F.6's travel
+  mode decision fixes.

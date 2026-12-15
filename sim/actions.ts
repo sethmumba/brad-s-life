@@ -72,7 +72,14 @@ export interface CarHandle {
   driveToBay(bayId: string): boolean;
   advance(gameSeconds: number, secondsOfDay: number, others: readonly CarSnapshot[]): void;
   /** The car's current position, heading and speed. */
-  pose(): { x: number; z: number; heading: number; speed: number };
+  pose(): {
+    x: number;
+    z: number;
+    heading: number;
+    speed: number;
+    /** Which drive leg this is (F.4 rule 2); absent when parked. */
+    leg?: 'pulling_out' | 'driving' | 'parking';
+  };
 }
 
 /** Live traffic positions, so the player's car can queue behind real cars. */

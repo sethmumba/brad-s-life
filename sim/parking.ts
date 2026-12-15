@@ -17,7 +17,9 @@ const DOOR_OFFSET = 1.2;
 
 /**
  * A bay whose car faces north (heading π): forward is -z, so the driver's door
- * (left-hand drive, right-hand traffic) is on the +x side.
+ * (left-hand drive, right-hand traffic) is on the +x side. The exit path is the
+ * bay, a point out on the drive and the lane node, so the pull-out is an arc
+ * rather than a straight jump onto the lane.
  */
 function bay(
   id: string,
@@ -37,7 +39,11 @@ function bay(
     heading,
     size: { ...BAY_SIZE },
     laneNode: `${lane.x},${lane.z}`,
-    exitPath: [{ x: lane.x, z: lane.z }],
+    exitPath: [
+      { x, z },
+      { x: x + (lane.x - x) * 0.5, z: z + (lane.z - z) * 0.7 },
+      { x: lane.x, z: lane.z },
+    ],
     driverDoor: { x: x + DOOR_OFFSET, z },
   };
 }

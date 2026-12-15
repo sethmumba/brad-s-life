@@ -137,6 +137,26 @@ export class DriveAction {
     return this.doneFlag;
   }
 
+  /** The lifecycle name the HUD and tests read (UPGRADES.md F.4 rule 2). */
+  get phaseName(): string {
+    switch (this.phase) {
+      case 'to_car':
+        return 'walking_to_car';
+      case 'entering':
+        return 'entering';
+      case 'starting':
+        return 'starting';
+      case 'drive':
+        return this.deps.car.pose().leg ?? 'driving';
+      case 'stopped':
+        return 'stopped';
+      case 'exiting':
+        return 'exiting';
+      case 'to_target':
+        return 'walking_to_entrance';
+    }
+  }
+
   get position(): { x: number; z: number } | null {
     if (this.phase === 'entering') return { ...this.carDoor };
     if (this.phase === 'drive' || this.phase === 'starting' || this.phase === 'stopped') {
