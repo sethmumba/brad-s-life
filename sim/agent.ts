@@ -40,7 +40,7 @@ import { advanceNeeds } from './needs.ts';
 import type { Needs } from './needs.ts';
 import type { SmartObjectRegistry } from './smart-objects.ts';
 import type { LocationRegistry } from './location.ts';
-import { DriveAction, DriveUnavailable } from './drive.ts';
+import { DriveAction, DriveUnavailable, carIsHere } from './drive.ts';
 import type { ParkingSpot } from './car.ts';
 import type { CrossingGate } from './walker.ts';
 import { chooseAction } from './utility.ts';
@@ -415,6 +415,11 @@ export class CharacterAgent {
   private commuteLocation(request: ActionRequest, world: AgentWorld): string | null {
     if (world.carBroken) return null; // a breakdown means walking today (10.6)
     if (!world.car?.parked || !world.locations || !world.parking) return null;
+    // The car must be where Alex is (step F.4 rule 3): a car left at work is
+    // not a car he can take from home.
+    if (!carIsHere(world.car, world.parking, { x: this.bodyX, z: this.bodyZ }, world.locations)) {
+      return null;
+    }
     if (request.kind !== 'work' && request.kind !== 'buy') return null;
     if (!request.targetId) return null;
     const object = world.registry.get(request.targetId);

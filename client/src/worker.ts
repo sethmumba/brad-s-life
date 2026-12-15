@@ -9,6 +9,7 @@ import type { ActionRequest } from '../../sim/actions.ts';
 import { NEED_START } from '../../sim/needs.ts';
 import { createCrossingGate } from '../../sim/signals.ts';
 import { PlayerCar } from '../../sim/car.ts';
+import { carIsHere } from '../../sim/drive.ts';
 import { parkingSpots } from '../../sim/parking.ts';
 import { computeState } from '../../sim/state.ts';
 import type { ActionState, BrainExchange } from '../../sim/state.ts';
@@ -136,7 +137,10 @@ const triggerMind = new TriggerMind(mind);
 let deciding = false;
 let planning = false;
 const VIEW = { graph: world0.graph, registry: world0.registry, locations: world0.locations };
-const TARGET_WORLD = targetWorld(VIEW, NPC_DEFINITIONS.map((npc) => npc.id));
+const CAR_SPOTS = parkingSpots(world0.lanes);
+const TARGET_WORLD = targetWorld(VIEW, NPC_DEFINITIONS.map((npc) => npc.id), () =>
+  carIsHere(car, CAR_SPOTS, agent.position, world0.locations),
+);
 // Relationships with the named people (step 8.3): kept in memory, mirrored to
 // the store one game-hour at a time and restored when a life loads.
 const relationships = new RelationshipBook();
@@ -827,6 +831,7 @@ function step(): void {
         GAME_SECONDS_PER_TICK * clock.speed,
         clock.secondsOfDay,
         pedestrians.snapshot(pedestrianScratch),
+        car.pose().lane ?? null,
       );
       // The cars have moved: resolve everyone's personal space in one pass, so
       // no frame shows a pedestrian inside a car or another person (F.3).

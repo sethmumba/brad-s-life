@@ -3,6 +3,12 @@
 // body on the sidewalk. Same physics as the rule-based traffic — car following,
 // red lights, one car per junction — but the route comes from the action, not
 // the RNG. Headless and deterministic. No Three.js, no DOM.
+//
+// Step F.4: the car is a real owned object. It has an id and fuel, it starts
+// parked in its home bay, and it never moves on its own — only a `DriveAction`
+// (Alex inside) calls `advance`. Parking spots carry the bay size, the lane
+// node they join and the driver's door point, so the walk to the car ends at
+// the door, not the middle of the bonnet.
 
 import type { LaneEdge, LaneGraph, LaneJunction } from './lanes.ts';
 import { signalAtApproach } from './signals.ts';
@@ -12,9 +18,16 @@ import type { CarSnapshot } from './traffic.ts';
 /** Game seconds per physics slice, matching the traffic sim's 0.05 real seconds. */
 const STEP_GAME_SECONDS = 0.05 * 60;
 /** Metres per real second at 1× that the car may carry into a parking bay. */
-export const PARKING_SPEED = 4;
+export const PARKING_SPEED = 1.4; // 5 km/h
+
+/** Alex's car id, so saves and the HUD can name it. */
+export const ALEX_CAR_ID = 'car_alex';
+/** Full tank, in the sim's abstract units. */
+export const CAR_FUEL_FULL = 100;
 
 export interface PlayerCarView {
+  /** Always `car_alex`. */
+  id: string;
   x: number;
   z: number;
   heading: number;
@@ -22,16 +35,31 @@ export interface PlayerCarView {
   phase: 'parked' | 'driving';
   /** The bay the car is parked in, or null while driving. */
   bay: string | null;
+  /** Human word for the bay's place ("home", "work"), or null while driving. */
+  bayLabel: string | null;
+  fuel: number;
+  /** Lane edge and metres along it while driving, so traffic can queue behind. */
+  lane?: { from: string; to: string; t: number };
 }
 
 export interface ParkingSpot {
   id: string;
   /** Location the bay serves, so a `drive_to` can find it. */
   locationId: string;
+  /** Short human word for the HUD ("home", "work"). */
+  label: string;
   x: number;
   z: number;
   /** Heading the car faces while parked (radians, atan2(dx, dz)). */
   heading: number;
+  /** Bay footprint, metres (step F.4: 5.5 × 2.6). */
+  size: { length: number; width: number };
+  /** Lane node the bay joins, for the pull-out and parking legs. */
+  laneNode: string;
+  /** Points from the bay to the lane node (the exit path). */
+  exitPath: { x: number; z: number }[];
+  /** Standing spot 1.2 m beside the driver's door (step F.4). */
+  driverDoor: { x: number; z: number };
 }
 
 /** Junction id per turn-edge key, so a car can ask "may I enter?". */
@@ -51,6 +79,9 @@ function turnOwners(
 }
 
 export class PlayerCar {
+  readonly id = ALEX_CAR_ID;
+  fuel = CAR_FUEL_FULL;
+
   private readonly graph: LaneGraph;
   private readonly junctionById: Map<string, LaneJunction>;
   private readonly junctionOfTurn: Map<string, string>;
@@ -100,17 +131,27 @@ export class PlayerCar {
     return this.bayId;
   }
 
+  /** The standing spot beside the driver's door, or null while out. */
+  driverDoor(): { x: number; z: number } | null {
+    if (this.phase !== 'parked' || !this.bayId) return null;
+    const spot = this.spots.find((s) => s.id === this.bayId);
+    return spot ? { ...spot.driverDoor } : null;
+  }
+
   /** Position, heading and speed right now, whether driving or parked. */
   pose(): PlayerCarView {
     if (this.phase === 'parked' || !this.edge) {
       const spot = this.spotFor(this.bayId);
       return {
+        id: this.id,
         x: spot.x,
         z: spot.z,
         heading: spot.heading,
         speed: 0,
         phase: 'parked',
         bay: this.bayId,
+        bayLabel: spot.label,
+        fuel: this.fuel,
       };
     }
     const a = this.graph.getNode(this.edge.from);
@@ -119,21 +160,26 @@ export class PlayerCar {
     const dz = b.z - a.z;
     const length = this.edge.length || 1;
     return {
+      id: this.id,
       x: a.x + (dx * this.t) / length,
       z: a.z + (dz * this.t) / length,
       heading: Math.atan2(dx, dz),
       speed: this.speedValue,
       phase: 'driving',
       bay: null,
+      bayLabel: null,
+      fuel: this.fuel,
+      lane: { from: this.edge.from, to: this.edge.to, t: this.t },
     };
   }
 
   /**
    * Plan a route to a bay and start driving. Returns false when the bay is
-   * unknown or unreachable, leaving the car as it was.
+   * unknown, unreachable, or the tank is empty, leaving the car as it was.
    */
   driveToBay(bayId: string): boolean {
     if (this.phase !== 'parked') return false;
+    if (this.fuel <= 0) return false;
     const spot = this.spots.find((s) => s.id === bayId);
     const from = this.spots.find((s) => s.id === this.bayId);
     if (!spot || !from) return false;

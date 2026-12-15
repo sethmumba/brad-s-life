@@ -24,7 +24,7 @@ passes normally), `needs owner input`.
 | B12 | Debt never goes down | open | `B12: debt never goes down > pays debt without emptying the wallet below a safety buffer` |
 | B13 | People walk through each other | fixed (F.3) | `B13: people walk through each other > keeps pedestrians at least 0.45 m apart` |
 | B14 | Any room Alex is in has no roof | open | `B14: a room Alex is in has no ceiling > gives every room a ceiling plane` |
-| B15 | Driving starts from nowhere (the car appears out of nothing) | open | `B15: driving starts from nowhere > refuses a car trip while the car is somewhere else` |
+| B15 | Driving starts from nowhere (the car appears out of nothing) | fixed (F.4) | `B15: driving starts from nowhere > refuses a car trip while the car is somewhere else` |
 
 ## What each repro measures today (step F.1 findings)
 
@@ -57,9 +57,11 @@ Numbers from the shipped build, so a later fix can show the change:
 - **B13:** pedestrians overlapped to **0.00 m** centre to centre. After F.3 the
   minimum over a 24 h run is **0.60 m** (floor 0.45 m).
 - **B14:** home and office interiors have walls, floors and props — no ceiling.
-- **B15:** `drive_to` is accepted while the car is parked at another location;
-  the action falls back to a walk, and the car stays where it was, so the bug
-  today shows up as a trip the player asked to drive and Alex walked.
+- **B15:** was `drive_to` accepted while the car was parked at another
+  location (falling back to a walk while the car stayed put). Fixed in F.4:
+  the car is a real parked object with a driver door; `DriveAction` throws
+  `DriveUnavailable` and the validator/utility AI reject the trip whenever
+  `carIsHere` is false. The car only moves with Alex inside.
 
 ## Notes for the fix steps
 

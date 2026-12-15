@@ -255,7 +255,12 @@ export function createScenario(options: ScenarioOptions = {}): Scenario {
       dogContext.owner.moving = agent.current?.bodySnapshot?.moving ?? false;
       dog.tick(minutes, dogContext);
       traffic.setDensity(trafficTargetCount(clock.state));
-      traffic.tick(gameSeconds, clock.secondsOfDay, pedestrians.snapshot(scratchPeds));
+      traffic.tick(
+        gameSeconds,
+        clock.secondsOfDay,
+        pedestrians.snapshot(scratchPeds),
+        car.pose().lane ?? null,
+      );
       pedestrians.separate(
         {
           x: hero.x,

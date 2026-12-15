@@ -30,7 +30,8 @@ export type RejectReason =
   | 'overlap'
   | 'empty_plan'
   | 'plan_too_long'
-  | 'bad_note';
+  | 'bad_note'
+  | 'car_not_here';
 
 export interface Rejected {
   ok: false;
@@ -68,6 +69,12 @@ export interface TargetWorld {
   objectOffers: ReadonlyMap<string, readonly string[]>;
   /** Required when `kind === 'talk_to'`: known person ids. */
   people?: ReadonlySet<string>;
+  /**
+   * Optional live check for `drive_to` (step F.4 rule 3): true while the car is
+   * where the character can walk to it. Omitted means "always allowed", which
+   * keeps the old validator tests and non-car callers unchanged.
+   */
+  carAvailable?: () => boolean;
 }
 
 const MAX_PLAN_BLOCKS = 12;
@@ -192,6 +199,15 @@ function validateRequest(
         ok: false,
         reason: 'travel_target_not_node',
         message: `no graph node ${targetId}`,
+      };
+    }
+    // The car is only a car while it is where the character can use it
+    // (step F.4 rule 3): a `drive_to` with the car left elsewhere is refused.
+    if (typedKind === 'drive_to' && world.carAvailable && !world.carAvailable()) {
+      return {
+        ok: false,
+        reason: 'car_not_here',
+        message: 'the car is not here',
       };
     }
     return { ok: true, request: { kind: typedKind, targetId } };

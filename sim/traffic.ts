@@ -163,6 +163,8 @@ export class Traffic {
   private redEntries = 0;
   /** Bodies the cars yield to this tick (step F.3 rule 5). */
   private pedestrians: readonly PedestrianPoint[] = [];
+  /** Alex's car while it is on the road, so traffic queues behind it (F.4). */
+  private playerCar: { from: string; to: string; t: number } | null = null;
 
   constructor(
     graph: LaneGraph,
@@ -271,11 +273,15 @@ export class Traffic {
   /** Advance `gameSeconds` of game time. Deterministic for a given seed.
    * `secondsOfDay` (the sim clock) pins the signal phase to the real game time,
    * so the lights drawn in the client are the ones the cars obeyed.
-   * `pedestrians` are the bodies cars must yield to (step F.3 rule 5). */
+   * `pedestrians` are the bodies cars must yield to (step F.3 rule 5).
+   * `playerLane` is where Alex's own car sits on the lane graph while it is on
+   * the road (step F.4): traffic queues behind it instead of driving through
+   * it, which would pin both. */
   tick(
     gameSeconds: number,
     secondsOfDay?: number,
     pedestrians: readonly PedestrianPoint[] = [],
+    playerLane: { from: string; to: string; t: number } | null = null,
   ): void {
     if (!Number.isFinite(gameSeconds) || gameSeconds < 0) {
       throw new Error(`invalid traffic seconds: ${gameSeconds}`);
@@ -287,6 +293,7 @@ export class Traffic {
       this.secondsOfDay = ((secondsOfDay % 86400) + 86400) % 86400;
     }
     this.pedestrians = pedestrians;
+    this.playerCar = playerLane;
     // A headless tick can cover many game seconds (200 at 20×); stepping the
     // real-time physics in small slices keeps car-following stable.
     let remaining = gameSeconds;
@@ -362,14 +369,24 @@ export class Traffic {
         const car = list[i]!;
         const sameEdge = i + 1 < list.length ? list[i + 1]!.t : Infinity;
         let gap = sameEdge === Infinity ? Infinity : sameEdge - car.t;
+        // Alex's own car on this lane is a vehicle too (step F.4): queue behind
+        // it instead of driving through it, which would pin both cars.
+        const playerT = this.playerTOn(car.edge);
+        if (playerT !== null && playerT > car.t) {
+          gap = Math.min(gap, playerT - car.t);
+        }
         // Joining lane: its first car is the nearest, since every car on that
         // lane is across our own edge end.
         if (sameDirection(car.edge, car.next, this.graph)) {
           const joining = byEdge.get(car.next)?.[0];
           if (joining) gap = Math.min(gap, edge.length - car.t + joining.t);
+          const playerNext = this.playerTOn(car.next);
+          if (playerNext !== null) {
+            gap = Math.min(gap, edge.length - car.t + playerNext);
+          }
         }
         gapAhead.set(car.id, gap);
-        aheadSameEdge.set(car.id, sameEdge);
+        aheadSameEdge.set(car.id, Math.min(sameEdge, playerT !== null && playerT > car.t ? playerT : Infinity));
       }
     }
 
@@ -468,10 +485,20 @@ export class Traffic {
         // the landing spot is already taken, hold at the stop line instead of
         // clamping forward on top of the other car.
         const landing = Math.min(overshoot, next.length);
+        // Two cars can cross in one step and each think the lane was free. If
+        // the landing spot is already taken, hold at the stop line instead of
+        // clamping forward on top of the other car. A car already inside the
+        // junction box is committed and must clear it, so it only needs the
+        // physical car length (not the comfort gap), or it would sit in the box
+        // for ever and gridlock the map.
+        const insideTurn = car.edge.kind === 'turn' || car.edge.kind === 'uturn';
+        const landingNeed = insideTurn
+          ? CAR_LENGTH + 0.5
+          : Math.min(CAR_LENGTH + CAR_MIN_GAP, next.length * 0.5);
         let taken = false;
         for (const other of driving) {
           if (other === car || other.edge !== next) continue;
-          if (Math.abs(other.t - landing) < CAR_LENGTH + CAR_MIN_GAP) {
+          if (Math.abs(other.t - landing) < landingNeed) {
             taken = true;
             break;
           }
@@ -536,6 +563,14 @@ export class Traffic {
     return nearest;
   }
 
+  /** Metres along `edge` where Alex's car stands, or null when it is not there. */
+  private playerTOn(edge: LaneEdge): number | null {
+    const player = this.playerCar;
+    if (!player) return null;
+    if (player.from !== edge.from || player.to !== edge.to) return null;
+    return player.t;
+  }
+
   /** True when the car may enter its `next` edge. It needs room on that edge
    * (a turn edge is short but still only fits one car) and, past a turn edge,
    * on the lane beyond it, so the junction box is never entered without a way
@@ -549,13 +584,17 @@ export class Traffic {
   }
 
   private laneEntryFree(edge: LaneEdge, car: Car, need: number): boolean {
-    // Entry region clear, scaled to the lane: a 5.7 m turn edge can never hold
-    // a full car-and-gap, but a car already on it must still block the next.
-    const room = Math.min(need, edge.length * 0.5);
+    // Any car inside `need` of the entry blocks the join. On a short edge (a
+    // 4 m U-turn connector) `need` exceeds the whole edge, so any car on it
+    // blocks: two cars cannot both fit there without overlapping. Scaling the
+    // room to half the edge admitted a second car and then the hard-stop gap
+    // pinned both for ever.
     for (const other of this.driving()) {
       if (other === car || other.edge !== edge) continue;
-      if (other.t < room) return false;
+      if (other.t < need) return false;
     }
+    const playerT = this.playerTOn(edge);
+    if (playerT !== null && playerT < need) return false;
     return true;
   }
 

@@ -1132,6 +1132,9 @@ const renderCar = { x: 0, z: 0, heading: 0, speed: 0, phase: 'parked', bay: null
   speed: number;
   phase: 'parked' | 'driving';
   bay: string | null;
+  id: string;
+  bayLabel: string | null;
+  fuel: number;
 };
 
 function interpolatedPlayerCar(): typeof renderCar | undefined {
@@ -1152,6 +1155,9 @@ function interpolatedPlayerCar(): typeof renderCar | undefined {
   renderCar.speed = to.speed;
   renderCar.phase = to.phase;
   renderCar.bay = to.bay;
+  renderCar.id = to.id;
+  renderCar.bayLabel = to.bayLabel;
+  renderCar.fuel = to.fuel;
   return renderCar;
 }
 // -------------------------------------------

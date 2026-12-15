@@ -20,6 +20,7 @@ export interface WorldView {
 export function targetWorld(
   view: WorldView,
   people: Iterable<string> = [],
+  carAvailable?: () => boolean,
 ): TargetWorld {
   return {
     graphNodes: new Set(view.graph.nodes().map((node) => node.id)),
@@ -28,6 +29,7 @@ export function targetWorld(
     ),
     // Named people the sim knows (step 8.3), so `talk_to` can target them.
     people: new Set(people),
+    ...(carAvailable ? { carAvailable } : {}),
   };
 }
 

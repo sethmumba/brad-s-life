@@ -65,6 +65,11 @@ export function createHud(
   const walletLine = document.createElement('div');
   panel.appendChild(walletLine);
 
+  // Where Alex's car is (step F.4 rule 4): at home, at work, or driving.
+  const carLine = document.createElement('div');
+  carLine.className = 'hud-muted';
+  panel.appendChild(carLine);
+
   // Busy places nearby, as bare numbers when Alex is too far to see them (9.1).
   const crowdLine = document.createElement('div');
   crowdLine.className = 'hud-muted';
@@ -137,6 +142,12 @@ export function createHud(
       state.cash === undefined
         ? ''
         : `¤${Math.round(state.cash)} cash${state.debt ? ` · ¤${Math.round(state.debt)} debt` : ''}`;
+
+    // "Car: at home", "Car: at work", "Car: driving" (step F.4 rule 4).
+    const car = state.playerCar;
+    carLine.textContent = car
+      ? `Car: ${car.phase === 'driving' ? 'driving' : car.bayLabel ? `at ${car.bayLabel}` : 'parked'}`
+      : '';
 
     // "in Main Street Supermarket: 7" reads as counts; the bodies are the rest.
     const busy = state.crowd?.counts.filter((c) => c.count > 0) ?? [];

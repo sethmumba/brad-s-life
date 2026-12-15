@@ -7,103 +7,6 @@ what changed, how to run/verify it, known issues.
 
 Older entries: docs/progress-archive.md (do not read unless asked)
 
-## Fix — single-statement migrations for Turso
-
-**Goal:** `npm run db:migrate` against Turso failed with "Turso: SQL string
-contains more than one statement" because the migration runner sent each
-migration's multi-statement SQL through Hrana `execute`, which accepts one
-statement only. The local node:sqlite driver accepts the same string, so no test
-caught it.
-
-**Changed**
-
-- `server/store.ts` — `MIGRATIONS` is now an array of arrays of single
-  statements (no semicolon splitter needed), and `MIGRATION_TABLE` is exported
-  so both stores share the ledger DDL.
-- `server/turso-store.ts` — the private `pipeline` now sends raw Hrana
-  requests; `execute` sends one statement per request (reads, upserts);
-  `transaction` wraps batched writes and migrations in Hrana `batch` steps:
-  BEGIN, the statements, COMMIT gated on every step succeeding, ROLLBACK gated
-  on any error. The ledger INSERT rides in the same batch, so a failed
-  migration leaves neither schema nor ledger behind. Verified against the
-  Hrana 3 spec: "Issuing multiple statements separated by a semicolon is not
-  supported" for `execute`; `batch` is the documented atomic path.
-- `server/sqlite-store.ts` — runs the same per-statement arrays inside one
-  BEGIN/COMMIT per migration; ledger DDL imported from `store.ts`.
-- `scripts/db-migrate.mjs` — new `--dry-run` flag prints the target (URL host
-  only, never the token; or the SQLite file) and the statement count per
-  migration, and touches nothing.
-- `tests/turso-migrate.test.ts` (new) — a fake Turso HTTP server fails the test
-  if any `execute`/batch step SQL contains a second statement; also asserts the
-  BEGIN/COMMIT/ROLLBACK shape, the ledger write per migration, the
-  already-applied skip, and the failure path. The SQLite contract tests are
-  unchanged and still pass.
-
-**Store scan:** the only PRAGMAs are in the SQLite constructor (Turso has none
-and needs none). Every other Turso statement was already a single statement;
-batched inserts/upserts now go through one transaction. No local-file-only
-behaviour left in the Turso path.
-
-**Verify**
-
-- `npm test` → **87 files, 801 tests passed**. `npm run lint` → No issues found.
-- `npx tsc --noEmit` clean. `npm run build` clean (same >500 kB Three note),
-  ends with `scan:secrets: OK`.
-- `node scripts/db-migrate.mjs --dry-run` → local SQLite target, 5 migrations,
-  2/1/3/1/2 statements; with fake Turso env vars it prints only the host.
-- The real Turso migration was NOT run here (no credentials, and they must not
-  be requested): the owner runs `npm run db:migrate`.
-
-**Known issues:** none new.
-
-**Next:** none — this was a bug fix, not a numbered step.
-
-## Step F.1 — Scenario harness and bug-repro tests (UPGRADES.md)
-
-**What changed**
-
-- New `tests/helpers/scenario.ts`: a headless scenario builder that ticks the
-  world exactly like the sim worker — clock, `CharacterAgent`, NPCs,
-  pedestrians, dog, traffic, animals — with `startMinutes`, `startDayOfYear`,
-  `speed`, seeded ambient life, body placement, a queued goal and a weather pin.
-  It records a track per agent and returns a per-tick snapshot. `ambient: false`
-  skips pedestrians/dog/traffic/animals for money and graph tests.
-- Assertion helpers: `assertNoOverlap`, `assertNotInside` (against world
-  footprints and wall boxes), `assertContinuous` (speed limit + no teleport),
-  `assertTextClean` (no coordinates, node ids, snake_case ids, undefined/null).
-- New `tests/bugs.test.ts`: one repro test per bug B1–B15, each marked
-  `it.fails`, plus one harness self-test. All 16 repro tests currently fail as
-  expected; the self-test passes.
-- New `BUGS.md`: the bug table with status and test name, plus the measured
-  evidence each repro found on the shipped build.
-
-**How to run**
-
-- `npx vitest run tests/bugs.test.ts` — 1 passed, 16 expected fail.
-- `npm test` — the whole suite stays green.
-
-**Measured on the shipped build (evidence for later steps)**
-
-- B1 closest car–pedestrian centre: 0.04 m. B13 pedestrian–pedestrian: 0.00 m.
-- B2 Alex's centre inside a wall 25 times in one day.
-- B8 player car passes 0.13 m from traffic; heading snaps instead of curving.
-- B9 dog >30 m from Alex 42 % of a 7-day run (target 70 %), 930 ticks near the
-  office door.
-- B12 every debt payment empties cash to ¤0.
-- B3 lamp meshes hidden at noon. B7 8 distinct openers, max 4 lines.
-- B11 park, school and market have no roofs. B14 no ceilings in home/office.
-
-**Known issues / notes**
-
-- The school, airport and farmsteads publish no `footprint` in sim data, so the
-  footprint check cannot cover them until Phase 14 data. Recorded in `BUGS.md`.
-- The 7-day B9 run is the slowest test (~11 s); B12 runs 90 days with ambient
-  off (~2 s).
-
-**Next:** F.2 — solid world (colliders, wall/door pathfinding, `C` overlay).
-
----
-
 ## Step F.2 — Solid world: buildings, walls and furniture block movement
 
 **Goal:** build colliders from sim data only and make movement, pathfinding and
@@ -252,3 +155,74 @@ Alex, and cars yield to pedestrians instead of driving through them.
   feel; the existing traffic tests still pass and a car never overshoots.
 
 **Next:** F.4 — Alex's car as a real owned, parked, entered, exited object.
+
+## Step F.4 — Alex's car is a real owned, parked, entered, exited object
+
+**Goal:** the car is a real object with a home bay, it is walked to and entered,
+it is never invented at the destination, and the HUD says where it is.
+
+**What changed**
+
+- `sim/car.ts` — `ALEX_CAR_ID = 'car_alex'`, `CAR_FUEL_FULL = 100`,
+  `PARKING_SPEED = 1.4` (5 km/h). `PlayerCar` now carries `id`, `fuel`,
+  `driverDoor()` (the standing spot beside the driver's door when parked) and
+  `pose()` (id, bay, bayLabel, fuel, and `lane {from,to,t}` while driving, so the
+  traffic sim can queue behind it). `driveToBay` refuses an empty tank.
+- `sim/parking.ts` — every bay now carries `size {length: 5.5, width: 2.6}`,
+  `laneNode`, `exitPath` and `driverDoor` (1.2 m beside the driver's door).
+  Bays: `park_home` (home, −45, −7.5) and `park_office` (work, 15, −7.5).
+- `sim/drive.ts` — the `drive_to` trip is a lifecycle: `to_car` → `entering`
+  (1.5 s) → `starting` (2 s) → `drive` → `stopped` (1 s) → `exiting` (1 s) →
+  `to_target`. Alex walks to the car's `driverDoor` point, the body rides with
+  the car while it drives, then he walks from the car's door to the
+  destination entrance. `carIsHere` (car parked and either Alex within 15 m of
+  its door or the nearest location entrance being the bay's place) gates the
+  trip; the constructor throws `DriveUnavailable` when the car is elsewhere.
+- `sim/agent.ts` — `commuteLocation` also requires `carIsHere`, so the utility
+  AI never plans a car trip while the car is left at work.
+- `mind/validator.ts` / `mind/world-view.ts` — optional `carAvailable` check:
+  a `drive_to` reply is rejected with `car_not_here` when the car is elsewhere.
+  `client/src/worker.ts` wires it to the live car and Alex's body.
+- `client/src/hud.ts` — `Car: at home` / `Car: at work` / `Car: driving`.
+- `client/src/main.ts` — the interpolated car state carries id, bay label, fuel.
+- `sim/traffic.ts` — three pre-existing jam fixes, needed because the player car
+  has to reach its bay through rush hour:
+  1. the junction landing check now scales to short turn/Uturn edges instead of
+     demanding 7 m on a 4 m connector;
+  2. `laneEntryFree` no longer scales entry room to half the edge (a 4 m U-turn
+     admitted a second car, then the hard-stop gap pinned both for ever);
+  3. traffic treats Alex's car as a vehicle: `tick(..., playerLane)` queues cars
+     behind it on its lane and refuses to enter a lane it occupies, instead of
+     driving through it and pinning it.
+
+**How to run**
+
+- `npx vitest run tests/f4-car.test.ts` — 9 passed.
+- `npx vitest run tests/bugs.test.ts` — 17 passed (B15 flipped from expected
+  fail to a normal test).
+- `npm test` — 844 passed, 11 expected fail.
+- `npm run lint`, `npm run build` — clean (`scan:secrets` OK).
+- Screenshot: `docs/f4/driveway-entering.png` (dev server, 20× then 1×, paused
+  when the 09:00 drive starts: car in the home driveway, "Alex · driving" over
+  it, HUD `Car: driving`).
+
+**Measured**
+
+- A seeded weekday run drives 09:00 → parks at `park_office` (about 10:50 at
+  1× with rush-hour traffic; the trip cap is 180 game minutes).
+- Direct-drive probe at densities 10/40/46/54/60/66/70/78: the car reaches
+  `park_office` every time (49/65/99/89/112/116/127/181 game minutes).
+- Car track continuous at every tick (`assertContinuous`, 25 m/s cap).
+
+**Known issues / notes**
+
+- The car has fuel and a tank that can empty, but no refuelling yet; a run long
+  enough to burn 100 units would refuse drives and walk instead.
+- Traffic still has no lane-change or overtake: a stopped player car makes the
+  queue behind it wait. That is intended for F.4 (the queue is the correct
+  behaviour) and is a candidate for F.5.
+- The traffic fixes above change traffic behaviour at every density. Existing
+  traffic, signal and spacing tests pass unchanged; the F.1 B-tests are
+  unaffected.
+
+**Next:** F.5 — driving itself (route following, traffic rules, feel).

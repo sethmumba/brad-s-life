@@ -4683,3 +4683,101 @@ ideas for next versions; the commit is tagged `core-complete`.
 Phase 14 (the big city and visual upgrade) and Phase 15 (the desktop release) —
 lives in `upgrades.md` and is not started. Do not open `upgrades.md` until the
 owner says so.
+
+
+## Fix — single-statement migrations for Turso
+
+**Goal:** `npm run db:migrate` against Turso failed with "Turso: SQL string
+contains more than one statement" because the migration runner sent each
+migration's multi-statement SQL through Hrana `execute`, which accepts one
+statement only. The local node:sqlite driver accepts the same string, so no test
+caught it.
+
+**Changed**
+
+- `server/store.ts` — `MIGRATIONS` is now an array of arrays of single
+  statements (no semicolon splitter needed), and `MIGRATION_TABLE` is exported
+  so both stores share the ledger DDL.
+- `server/turso-store.ts` — the private `pipeline` now sends raw Hrana
+  requests; `execute` sends one statement per request (reads, upserts);
+  `transaction` wraps batched writes and migrations in Hrana `batch` steps:
+  BEGIN, the statements, COMMIT gated on every step succeeding, ROLLBACK gated
+  on any error. The ledger INSERT rides in the same batch, so a failed
+  migration leaves neither schema nor ledger behind. Verified against the
+  Hrana 3 spec: "Issuing multiple statements separated by a semicolon is not
+  supported" for `execute`; `batch` is the documented atomic path.
+- `server/sqlite-store.ts` — runs the same per-statement arrays inside one
+  BEGIN/COMMIT per migration; ledger DDL imported from `store.ts`.
+- `scripts/db-migrate.mjs` — new `--dry-run` flag prints the target (URL host
+  only, never the token; or the SQLite file) and the statement count per
+  migration, and touches nothing.
+- `tests/turso-migrate.test.ts` (new) — a fake Turso HTTP server fails the test
+  if any `execute`/batch step SQL contains a second statement; also asserts the
+  BEGIN/COMMIT/ROLLBACK shape, the ledger write per migration, the
+  already-applied skip, and the failure path. The SQLite contract tests are
+  unchanged and still pass.
+
+**Store scan:** the only PRAGMAs are in the SQLite constructor (Turso has none
+and needs none). Every other Turso statement was already a single statement;
+batched inserts/upserts now go through one transaction. No local-file-only
+behaviour left in the Turso path.
+
+**Verify**
+
+- `npm test` → **87 files, 801 tests passed**. `npm run lint` → No issues found.
+- `npx tsc --noEmit` clean. `npm run build` clean (same >500 kB Three note),
+  ends with `scan:secrets: OK`.
+- `node scripts/db-migrate.mjs --dry-run` → local SQLite target, 5 migrations,
+  2/1/3/1/2 statements; with fake Turso env vars it prints only the host.
+- The real Turso migration was NOT run here (no credentials, and they must not
+  be requested): the owner runs `npm run db:migrate`.
+
+**Known issues:** none new.
+
+**Next:** none — this was a bug fix, not a numbered step.
+
+## Step F.1 — Scenario harness and bug-repro tests (UPGRADES.md)
+
+**What changed**
+
+- New `tests/helpers/scenario.ts`: a headless scenario builder that ticks the
+  world exactly like the sim worker — clock, `CharacterAgent`, NPCs,
+  pedestrians, dog, traffic, animals — with `startMinutes`, `startDayOfYear`,
+  `speed`, seeded ambient life, body placement, a queued goal and a weather pin.
+  It records a track per agent and returns a per-tick snapshot. `ambient: false`
+  skips pedestrians/dog/traffic/animals for money and graph tests.
+- Assertion helpers: `assertNoOverlap`, `assertNotInside` (against world
+  footprints and wall boxes), `assertContinuous` (speed limit + no teleport),
+  `assertTextClean` (no coordinates, node ids, snake_case ids, undefined/null).
+- New `tests/bugs.test.ts`: one repro test per bug B1–B15, each marked
+  `it.fails`, plus one harness self-test. All 16 repro tests currently fail as
+  expected; the self-test passes.
+- New `BUGS.md`: the bug table with status and test name, plus the measured
+  evidence each repro found on the shipped build.
+
+**How to run**
+
+- `npx vitest run tests/bugs.test.ts` — 1 passed, 16 expected fail.
+- `npm test` — the whole suite stays green.
+
+**Measured on the shipped build (evidence for later steps)**
+
+- B1 closest car–pedestrian centre: 0.04 m. B13 pedestrian–pedestrian: 0.00 m.
+- B2 Alex's centre inside a wall 25 times in one day.
+- B8 player car passes 0.13 m from traffic; heading snaps instead of curving.
+- B9 dog >30 m from Alex 42 % of a 7-day run (target 70 %), 930 ticks near the
+  office door.
+- B12 every debt payment empties cash to ¤0.
+- B3 lamp meshes hidden at noon. B7 8 distinct openers, max 4 lines.
+- B11 park, school and market have no roofs. B14 no ceilings in home/office.
+
+**Known issues / notes**
+
+- The school, airport and farmsteads publish no `footprint` in sim data, so the
+  footprint check cannot cover them until Phase 14 data. Recorded in `BUGS.md`.
+- The 7-day B9 run is the slowest test (~11 s); B12 runs 90 days with ambient
+  off (~2 s).
+
+**Next:** F.2 — solid world (colliders, wall/door pathfinding, `C` overlay).
+
+---

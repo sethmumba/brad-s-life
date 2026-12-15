@@ -321,22 +321,30 @@ describe('B14: a room Alex is in has no ceiling', () => {
 });
 
 describe('B15: driving starts from nowhere', () => {
-  it.fails('refuses a car trip while the car is somewhere else', () => {
+  it('refuses a car trip while the car is somewhere else', () => {
     const scenario = createScenario({ startMinutes: 8 * 60, speed: 20 });
-    // Let Alex drive to work, then go home on foot, leaving the car at work.
-    scenario.run(120);
-    const parkedAfterWork = scenario.car.parkedIn;
-    expect(parkedAfterWork).toBe('park_office');
+    // Let Alex drive to work (the real morning drive, through traffic), then
+    // go home on foot, leaving the car at work. The drive takes a while in the
+    // rush hour, so run until the car is actually parked at the office.
+    let parkedAtOffice = false;
+    for (let i = 0; i < 40 && !parkedAtOffice; i += 1) {
+      scenario.run(10, (tick) => {
+        if (tick.car.phase === 'parked' && tick.car.bay === 'park_office') parkedAtOffice = true;
+      });
+    }
+    expect(parkedAtOffice).toBe(true);
     scenario.placeAt(scenario.world.home.footprint.door);
     const carBefore = scenario.car.pose();
+    const historyBefore = scenario.agent.history.length;
     scenario.give({ kind: 'drive_to', targetId: 'home_alex' });
     scenario.run(120);
-    const drove = scenario.agent.history.some(
-      (record, i) => i >= scenario.agent.history.length - 20 && record.kind === 'drive_to',
-    );
+    const newRecords = scenario.agent.history.slice(historyBefore);
+    const drove = newRecords.some((record) => record.kind === 'drive_to');
     const carAfter = scenario.car.pose();
-    // The car was left at the office: a trip from home may not invent it.
-    expect(drove && Math.hypot(carAfter.x - carBefore.x, carAfter.z - carBefore.z) > 5).toBe(false);
+    // The car was left at the office: a trip from home may not invent it, and
+    // no drive_to may start at all while the car is elsewhere.
+    expect(drove).toBe(false);
+    expect(Math.hypot(carAfter.x - carBefore.x, carAfter.z - carBefore.z)).toBeLessThan(0.001);
   });
 });
 
