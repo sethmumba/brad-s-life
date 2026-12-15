@@ -213,13 +213,6 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   node is on the street and the direct door leg is the shorter, more honest
   walk.
 
-
-
-
-
-
-
-
 ## Step 5.1
 
 - **Lanes are a second directed graph, not a flag on the walk graph** — cars
@@ -547,18 +540,18 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
 
 ## Step 8.3
 
-- **Relationships live in their own table** (elationships, keyed
+- **Relationships live in their own table** (`relationships`, keyed
   (life_id, npc_id)) rather than in the save JSON: an interaction is a small
   UPSERT, and a save never has to be rewritten just because a score moved.
 - **Notes are newline-joined, not comma-joined** (unlike a memory's people list):
   a note is a sentence and may contain commas, so a comma separator would split
   it. joinRelationshipNotes/splitLines are the two halves.
 - **Interaction scores come from the action log**, not the mind's request: a
-  	alk_to only counts once the sim actually started it, so a rejected or
+  `talk_to` only counts once the sim actually started it, so a rejected or
   never-run LLM decision can never change a score. This also makes a headless
   day score exactly like the live app.
 - **No new dependency** - the client, handler and both stores reuse the existing
-  Store/etch shape.
+  Store/fetch shape.
 
 ## Step 10.3
 - **Planes are a pure function of the clock** (`airportPlanesAt`) rather than a
@@ -599,6 +592,37 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   nothing.
 - **No new dependency.** The check reuses the existing CDP pattern; the calendar
   and market are plain TypeScript.
+
+## Step 11.2
+- **The cutaway is one point-in-footprint test, not a visibility graph.** A
+  building is "entered" when the character *or* the camera is inside the
+  footprint the sim already publishes (`client/src/cutaway.ts`). One test drives
+  the roof hide and the interior load, so the two can never disagree: the roof
+  disappears exactly when the interior appears.
+- **The roof is hidden by instance, not by making the building transparent.**
+  The roof mesh is an `InstancedMesh`; the cutaway sets the instance matrix of
+  the building Alex is under to a scale of zero. Sorting every transparent
+  building each frame would cost far more than moving one matrix, and it would
+  put the walls in the transparent pass with everything else.
+- **Interiors are data in `/sim`, drawn by the existing box builder.** The
+  interior's furniture is `HouseBox[]` from the sim, so the same
+  `createBuildingMesh` path draws a house interior and an office interior. The
+  renderer never invents furniture the sim does not know about.
+- **One warm point light per loaded interior, never per object.** An interior is
+  lit by a single light at its centre, switched off when it unloads. Real-time
+  lights are the expensive part of the forward renderer (CLAUDE.md §5).
+- **The indoor camera pulls in with a cheap segment test, not a mesh raycast.**
+  The camera casts against the building's wall and furniture *colliders* (a short
+  list of rectangles from the sim), so the test is a handful of segment/box
+  intersections per frame rather than a scene traversal. The result is damped
+  with an exponential blend so the camera does not jitter when it slides past a
+  doorway edge.
+- **Indoor and outdoor camera settings are blended, not switched.** One `indoorT`
+  value eases between 0 (outdoor) and 1 (indoor), driving the distance, the
+  pitch and the ceiling clamp together. Crossing a doorway therefore has no
+  jump, which a hard switch would produce on every threshold crossing.
+- **No new dependency.** The cutaway, the roof mesh and the camera colliders are
+  plain Three.js plus sim data.
 
 ## Step 11.3
 - **Vertex-animation textures (VAT), not a skinning shader or a model pack.**
@@ -788,3 +812,27 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   nothing next to the per-tick work — and a ring buffer would have made
   "the newest N records" much harder to read for every consumer.
 - **No new dependency.** Plain TypeScript arrays and integer counters.
+
+**Step 13.2 — documentation is written from the code, not from memory.**
+- **Every fact in the README is traceable to a file.** The controls, the env
+  vars, the API routes and the script list were read out of the source, not
+  remembered from the step list. A README that drifts from the code is worse
+  than no README, so the sections that can go stale (env vars, routes, scripts)
+  are written as tables that a reader can check against one directory each.
+- **The env table lists every variable the code actually reads**, including the
+  ones `CLAUDE.md` §7 does not mention (`LIFESIM_DB_FILE`, `LIFESIM_LIFE_ID`,
+  `API_PORT`, `LLM_THINKING`), because a new person setting up the app will
+  hit them. The secrets are marked as such and their values are never printed.
+- **Three control characters had eaten letters in this file** (`\r` in
+  "relationships", `\t` in "talk_to", `\f` in "fetch") — a word processor wrote
+  them as escapes. They are repaired here, and the file is now plain UTF-8 with
+  no control characters, so it reads correctly everywhere.
+- **`README.md` was UTF-16LE**, which made it read as a binary file to every
+  tool in the repo. It is now UTF-8, like every other document.
+- **The stale `BACKLOG.md` entries were removed rather than kept with a note.**
+  "Web Worker boundary (Step 1.7)" and "SQLite schema (Steps 7.1, 8.3)" were
+  both done months ago; a backlog that lists finished work is noise that hides
+  the real backlog. The entries that are still open moved up, and the ones
+  resolved inline (the material count) were dropped.
+- **No new dependency.** The README is Markdown; no docs site, no generator.
+

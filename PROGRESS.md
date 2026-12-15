@@ -226,3 +226,73 @@ still needs the owner's GPU. The two new checks take minutes and are not part
 of `npm test`.
 
 **Next:** Step 13.2 — documentation.
+
+## Step 13.2 — Documentation
+
+**Done**
+
+- `README.md` — rewritten from the code, not from the step list. It now covers:
+  what the project is, requirements, install, the two-process run (`dev:api` +
+  `dev`), the `.env` setup with **every** variable the code actually reads, the
+  test and lint commands, the full control list and the HUD buttons, the
+  architecture diagram (render / simulation / mind / server / api), the folder
+  layout, the five API routes, the storage model, every npm script, the
+  performance budget against `FINDINGS.md`, the project-document map, the git
+  workflow and the known issues.
+  - The old README still said "Phase 0 (project setup)" and "the sim, mind and
+    server layers are empty" — every line of it was stale.
+  - The env table includes the four variables `CLAUDE.md` §7 does not list:
+    `LIFESIM_DB_FILE`, `LIFESIM_LIFE_ID`, `API_PORT` and `LLM_THINKING`. A new
+    person setting the app up hits all four.
+  - The controls table was read out of the source (`hint.ts`, `camera.ts`,
+    `main.ts`, `inspector.ts`, `app-password.ts`, `town.ts`, `lanes.ts`,
+    `stats.ts`), not remembered. Every binding was verified to exist in code.
+  - The architecture diagram is ASCII, so it survives a plain-text reader.
+- `DECISIONS.md` — three control characters had eaten the letter after them in
+  the Step 8.3 entry (`\r` in "relationships", `\t` in "talk_to", `\f` in
+  "fetch"); all three are repaired and the file is now plain UTF-8 with no
+  control characters. The eight-line blank run before Step 5.1 is collapsed to
+  one. Two missing entries were added: **Step 11.2** (the cutaway, the roof
+  hide, the interior lighting and the indoor camera — a substantial step with
+  no record at all) and **Step 13.2** (this step).
+- `BACKLOG.md` — tidied. The "Later (already planned in `instruction.md`)"
+  section listed two items that were completed months ago (the Web Worker
+  boundary from Step 1.7 and the SQLite schema from Steps 7.1/8.3) and one that
+  said "Revisit in Phase 12" about a prompt shape that Step 6.6 had already
+  reworked. Those are gone; the still-open items moved up into "Deferred from
+  earlier steps". The two Step 12.5 entries were merged into one (they
+  described the same traffic cost), and the resolved material-count entry was
+  dropped.
+- `README.md` was **UTF-16LE**, which made every tool in the repo read it as a
+  binary file. It is now UTF-8, like every other document. `DECISIONS.md` and
+  `BACKLOG.md` were already UTF-8.
+
+**Verify**
+
+- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
+  `npm test` → **84 files, 786 tests passed** (unchanged — this step touches no
+  code). `npm run build` clean (same >500 kB Three note).
+- `npm run sim:headless` → one game day headless: woke, ate, worked, paid bills,
+  "Money is running low" — the world lives without a browser or an API server.
+- `node sim/fast-forward.ts --days 1` → same seed, same day on a repeat run:
+  yes.
+- Encoding check on all three documents: UTF-8, no BOM, **no control
+  characters** (README 18,283 bytes, DECISIONS 52,793, BACKLOG 3,113).
+- Every README claim about the code was spot-checked against the source: the
+  key bindings (`G` in `town.ts`, `L` in `lanes.ts`, `R`/`N`/`P` in `main.ts`,
+  `F`/`M`/`Home` in `camera.ts`, `F3` in `stats.ts`, `H` in `hint.ts`,
+  `Escape` in `inspector.ts` and `app-password.ts`), the tick rate
+  (`SimClock.advance` runs 6 whole ticks/s and the 16 ms worker poll only
+  feeds it real elapsed time), the API port (`API_PORT ?? 8787`), the store
+  choice (`storeFromEnv` → Turso when both vars are set, else SQLite), the five
+  migrations, and the env vars (read out of `server/`, `scripts/` and `api/`).
+
+**Known issues:** the README's fps row still cannot be filled in with a real
+number — every automated check runs headless Chrome with a software rasteriser,
+so "steady 60 fps at Low on a mid-range laptop" needs the owner's GPU. The
+README says so in the performance table rather than quoting the software-GL
+figure. `assets/models/` is still empty (all visuals are generated), so the
+asset pipeline remains a Phase 14 item; the README notes that a fresh clone
+runs with the full look.
+
+**Next:** Step 13.3 — build and package.
