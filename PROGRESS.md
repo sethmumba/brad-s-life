@@ -191,3 +191,47 @@ behaviour left in the Turso path.
 **Known issues:** none new.
 
 **Next:** none — this was a bug fix, not a numbered step.
+
+## Step F.1 — Scenario harness and bug-repro tests (UPGRADES.md)
+
+**What changed**
+
+- New `tests/helpers/scenario.ts`: a headless scenario builder that ticks the
+  world exactly like the sim worker — clock, `CharacterAgent`, NPCs,
+  pedestrians, dog, traffic, animals — with `startMinutes`, `startDayOfYear`,
+  `speed`, seeded ambient life, body placement, a queued goal and a weather pin.
+  It records a track per agent and returns a per-tick snapshot. `ambient: false`
+  skips pedestrians/dog/traffic/animals for money and graph tests.
+- Assertion helpers: `assertNoOverlap`, `assertNotInside` (against world
+  footprints and wall boxes), `assertContinuous` (speed limit + no teleport),
+  `assertTextClean` (no coordinates, node ids, snake_case ids, undefined/null).
+- New `tests/bugs.test.ts`: one repro test per bug B1–B15, each marked
+  `it.fails`, plus one harness self-test. All 16 repro tests currently fail as
+  expected; the self-test passes.
+- New `BUGS.md`: the bug table with status and test name, plus the measured
+  evidence each repro found on the shipped build.
+
+**How to run**
+
+- `npx vitest run tests/bugs.test.ts` — 1 passed, 16 expected fail.
+- `npm test` — the whole suite stays green.
+
+**Measured on the shipped build (evidence for later steps)**
+
+- B1 closest car–pedestrian centre: 0.04 m. B13 pedestrian–pedestrian: 0.00 m.
+- B2 Alex's centre inside a wall 25 times in one day.
+- B8 player car passes 0.13 m from traffic; heading snaps instead of curving.
+- B9 dog >30 m from Alex 42 % of a 7-day run (target 70 %), 930 ticks near the
+  office door.
+- B12 every debt payment empties cash to ¤0.
+- B3 lamp meshes hidden at noon. B7 8 distinct openers, max 4 lines.
+- B11 park, school and market have no roofs. B14 no ceilings in home/office.
+
+**Known issues / notes**
+
+- The school, airport and farmsteads publish no `footprint` in sim data, so the
+  footprint check cannot cover them until Phase 14 data. Recorded in `BUGS.md`.
+- The 7-day B9 run is the slowest test (~11 s); B12 runs 90 days with ambient
+  off (~2 s).
+
+**Next:** F.2 — solid world (colliders, wall/door pathfinding, `C` overlay).
