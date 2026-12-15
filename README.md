@@ -287,6 +287,9 @@ shows a "store offline" flag.
 | `npm run lint` | ESLint |
 | `npm run format` | Prettier write |
 | `npm run config:check` | Load `.env` and print the non-secret server config |
+| `npm run db:migrate` | Apply the store migrations to Turso (when `TURSO_*` is set) or the local SQLite file |
+| `npm run scan:secrets` | Fail if the built client bundle contains a secret or a secret's name |
+| `npm run smoke -- <url>` | Post-deploy check against a URL: 401 on a wrong password, an LLM reply, a memory round trip, a save round trip |
 | `npm run sim:headless` | Run one game day headless in Node, no browser |
 | `npm run sim:fast-forward` | Run seeded days headless (`--seed 1 --days 2 --save out.json`); prints a digest and checks the save round trip |
 | `npm run profile` | Sim tick, memory, render and LLM spend numbers for `FINDINGS.md` |
@@ -342,6 +345,117 @@ git switch dev
 git add -A
 git commit -m "step 13.2: documentation"
 ```
+
+## Deploy to Vercel (the owner does this)
+
+The repo is ready for Vercel's GitHub integration. **The owner deploys**; no
+build step here pushes, deploys or touches secrets. Every push to a branch makes
+a preview deployment, and merging `dev` into `main` publishes to production.
+
+### 1. Push `dev`, merge to `main`
+
+```bash
+git switch dev
+git push origin dev
+# open a PR on GitHub, or merge locally:
+git switch main
+git merge dev
+git push origin main
+```
+
+### 2. Import the repo in Vercel
+
+1. **Add New → Project**, pick the GitHub repo.
+2. **Framework Preset:** Vite.
+3. **Build Command:** `npm run build`
+4. **Output Directory:** `dist`
+5. **Install Command:** `npm install`
+6. **Node.js Version:** `24.x` (the server code uses `node:sqlite` and Node's
+   TypeScript type stripping).
+7. **Production Branch:** `main`.
+
+`vite.config.ts` sets `build.outDir: '../dist'`, so the build writes to the
+repo-root `dist/`, which is what the Output Directory above points at. The root
+`/api/*.ts` files are picked up as serverless functions automatically; the
+browser calls the same-origin `/api/*` paths, so no rewrites are needed. There
+is no `vercel.json`.
+
+### 3. Environment variables
+
+Set these in **Project → Settings → Environment Variables**. None may start with
+`VITE_` (Vite would ship those to the browser). Vercel keeps separate values for
+**Production** and **Preview**: set them in both, and use a **separate Turso
+database for Preview** so a test run never touches the real life.
+
+| Variable | Production | Preview | Notes |
+|---|---|---|---|
+| `LLM_BASE_URL` | yes | yes | e.g. `https://100milionseek.top/v1` |
+| `LLM_API_KEY` | yes | yes | **Secret.** Server only |
+| `LLM_MODEL` | yes | yes | e.g. `deepseek-v4.1-flash-free` |
+| `LLM_MAX_CONCURRENT` | yes | yes | default 4 (provider allows 5) |
+| `LLM_MAX_OUTPUT_TOKENS` | yes | yes | default 1500 |
+| `LLM_TIMEOUT_MS` | yes | yes | keep below the function timeout (see below) |
+| `LLM_RETRIES` | yes | yes | default 2 |
+| `LLM_CALL_BUDGET_PER_GAME_HOUR` | yes | yes | default 6 |
+| `LLM_DAILY_TOKEN_SOFT_LIMIT` | yes | yes | default 20000000 |
+| `TURSO_DATABASE_URL` | yes | yes | the libSQL URL; a different DB for Preview |
+| `TURSO_AUTH_TOKEN` | yes | yes | **Secret.** Turso auth token |
+| `APP_ACCESS_PASSWORD` | yes | yes | **Secret.** Required by every `/api/*` route |
+| `LIFESIM_LIFE_ID` | no | no | defaults to `main`; leave unset |
+
+`SMTP_*` and `NOTIFY_*` are **local development only** and are not needed on
+Vercel.
+
+**Function timeout:** Vercel Hobby truncates serverless functions at 60 s, Pro at
+300 s. Keep `LLM_TIMEOUT_MS` below that (the `.env.example` default of 60000 sits
+right at the Hobby limit, so set it to `20000` or lower for Hobby). The mind
+layer's client timeout fires first, so the fallback AI takes over without waiting
+for the function to be cut off.
+
+### 4. Create the Turso database and run the migrations
+
+1. Create a database at <https://turso.tech> (or with `turso db create`).
+2. Create an auth token (`turso db tokens create <db>`).
+3. Copy the database URL and token into your local `.env` **or** export them in
+   your shell, then run the migrations against it:
+
+```bash
+# .env approach: put the Turso vars in .env, then:
+npm run db:migrate
+
+# shell approach:
+export TURSO_DATABASE_URL='libsql://...'
+export TURSO_AUTH_TOKEN='...'
+npm run db:migrate
+```
+
+`npm run db:migrate` applies the same migrations the app runs on first request.
+It prints only the target (`Turso` or `local SQLite`), never a secret. Do this
+once per database (production and, if you made one, preview).
+
+### 5. Protect previews
+
+Turn on **Deployment Protection** (or **Password Protection**) for preview
+deployments in Vercel, and keep `APP_ACCESS_PASSWORD` for production. The app is
+private and single-user; every `/api/*` route already requires that password.
+
+### 6. Run the smoke test
+
+After the first deploy, with `APP_ACCESS_PASSWORD` set locally (and the LLM key
+set on the server):
+
+```bash
+npm run smoke -- https://your-app.vercel.app
+```
+
+It checks, in order: a wrong password answers `401`; the right password gets an
+LLM reply; a memory written through `/api/memories` reads back; a save posted to
+`/api/saves` loads. It writes only to a throwaway `smoke-<timestamp>` life id, so
+it never touches the real life. It never prints the password or the key.
+
+The build itself runs `npm run scan:secrets` (see `npm run build`), which fails
+if a secret value, a secret's variable name, or a secret-like token reaches the
+client bundle.
 
 ## Known issues
 

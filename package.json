@@ -7,7 +7,7 @@
     "dev": "vite",
     "dev:api": "node --env-file-if-exists=.env server/dev-server.ts",
     "start": "node --env-file-if-exists=.env server/start.ts",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/scan-secrets.mjs",
     "test": "vitest run",
     "lint": "eslint .",
     "format": "prettier --write .",
@@ -15,6 +15,9 @@
     "sim:fast-forward": "node sim/fast-forward.ts",
     "config:check": "node --env-file-if-exists=.env scripts/check-config.mjs",
     "progress:archive": "node scripts/archive-progress.mjs",
+    "db:migrate": "node --env-file-if-exists=.env scripts/db-migrate.mjs",
+    "scan:secrets": "node scripts/scan-secrets.mjs",
+    "smoke": "node --env-file-if-exists=.env scripts/smoke.mjs",
     "profile": "node --env-file-if-exists=.env scripts/profile.mjs",
     "check:stability": "node --expose-gc scripts/check-stability.mjs",
     "check:live-hour": "node scripts/check-live-hour.mjs"

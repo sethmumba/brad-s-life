@@ -1,60 +1,31 @@
 // Thin Vercel wrapper. Vercel runs every file in the root `/api` folder as a
 // serverless function, so this file only adapts the platform request to the
-// plain handler in `/server`. No logic here (instruction.md step 6.2).
+// plain handler in `/server`. No logic here (instruction.md step 6.2, 13.4).
 
-import type { IncomingMessage, ServerResponse } from 'node:http';
 import { handleLlmRequest } from '../server/llm-handler.ts';
 import type { ProxyRequest } from '../server/llm-handler.ts';
 import { configFromEnv } from '../server/proxy-config.ts';
-import { CostLog } from '../server/cost-log.ts';
-import { storeFromEnv } from '../server/turso-store.ts';
+import { firstHeaderValue, storeDeps, toHandlerRequest, toResponse } from '../server/vercel.ts';
 
-// The store is picked from env once per instance; migrate lazily.
-const store = storeFromEnv(process.env);
-let migrated: Promise<void> | null = null;
-const costLog = new CostLog(store);
-const lifeId = process.env.LIFESIM_LIFE_ID ?? 'main';
-
-export default async function handler(
-  req: IncomingMessage,
-  res: ServerResponse,
-): Promise<void> {
+export default async function handler(req: Request): Promise<Response> {
   const { config, ready, missing } = configFromEnv(process.env);
   if (!ready) {
-    res.statusCode = 503;
-    res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ error: 'server_not_configured', missing }));
-    return;
+    return toResponse({ status: 503, body: { error: 'server_not_configured', missing } });
   }
-  if (!migrated) migrated = store.migrate().catch(() => {});
-  const body = await readBody(req);
+  const deps = await storeDeps();
+  const request = await toHandlerRequest(req);
   const proxyRequest: ProxyRequest = {
-    method: req.method ?? 'POST',
-    headers: { ...req.headers } as Record<string, string | string[] | undefined>,
-    body,
-    ip: firstHeaderValue(req.headers['x-forwarded-for']) ?? req.socket.remoteAddress ?? 'unknown',
+    method: request.method,
+    headers: request.headers,
+    body: request.body ?? '',
+    ip: firstHeaderValue(request.headers['x-forwarded-for']) ?? 'unknown',
   };
   const result = await handleLlmRequest(proxyRequest, {
     config,
+    counters: deps.counters,
     onCall: (record) => {
-      void costLog.record(record, lifeId);
+      void deps.costLog.record(record, deps.defaultLifeId);
     },
   });
-  res.statusCode = result.status;
-  res.setHeader('content-type', 'application/json');
-  for (const [name, value] of Object.entries(result.headers ?? {})) res.setHeader(name, value);
-  res.end(JSON.stringify(result.body));
-}
-
-function firstHeaderValue(value: string | string[] | undefined): string | undefined {
-  const first = Array.isArray(value) ? value[0] : value;
-  return first?.split(',')[0]?.trim() || undefined;
-}
-
-async function readBody(req: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer));
-  }
-  return Buffer.concat(chunks).toString('utf8');
+  return toResponse(result);
 }

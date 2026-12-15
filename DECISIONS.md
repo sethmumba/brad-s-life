@@ -851,3 +851,43 @@ One line per non-obvious decision. Every added dependency gets a one-line reason
   traversal.** A `../` in the URL is refused (403) or falls back to
   `index.html`, never a file outside the build folder.
 - **No new dependency.** `node:http`, `node:fs` and `node:path` cover it.
+
+**Step 13.4 — one Vercel adapter, dashboard settings, and a secret scan in the build.**
+- **All five `/api/*` wrappers now share `server/vercel.ts`.** Before this step
+  each wrapper carried its own copy of the header-normalising, body-reading and
+  store-migration code (about 30 lines repeated five times). The shared adapter
+  converts the platform `Request` into the plain shape the handlers already take
+  and converts the result back, so the only per-route code left is the one call
+  to the real handler. Same code locally and on Vercel; no second copy of the
+  API.
+- **The store is built once per function instance and migrated lazily.** Vercel
+  reuses a warm instance, so re-opening the store per request would be waste;
+  the old wrappers already did this, the adapter keeps it. If the store cannot
+  open, an offline store answers every call with `StoreUnavailableError`, so the
+  handlers return `storeOffline` instead of the function crashing — the same
+  degraded path the browser already retries.
+- **No `vercel.json`.** The Vite root (`client/`) and `build.outDir`
+  (`../dist`) are already set, and Vercel detects the root `/api/*.ts` files as
+  functions with no rewrites (the browser calls same-origin `/api/*`). Every
+  remaining setting is a dashboard field the owner can see; a config file would
+  duplicate them invisibly.
+- **`scan:secrets` runs inside `npm run build`.** A secret reaches the browser
+  only if it is built into the bundle, so the scan runs on the exact output the
+  deploy ships. It checks three things: a secret's real value (when set on the
+  build machine), a secret's variable name (a `VITE_` prefix is how Vite would
+  ship one), and secret-like token prefixes (`sk-…`, JWT-shaped). It never prints
+  a value. A clean build is the proof that no secret is in the client.
+- **`db:migrate` uses the app's own `storeFromEnv`.** The same choice (Turso when
+  both vars are set, else SQLite) and the same `MIGRATIONS` array run from the
+  owner's shell, so the production tables are created by the same code that
+  would create them on first request — no separate SQL to drift.
+- **`smoke` writes only to a throwaway life id** (`smoke-<timestamp>`) and reads
+  it back, so a post-deploy check never touches the real life. It refuses to run
+  without `APP_ACCESS_PASSWORD` and never prints the password or the key.
+- **`tsconfig` now includes `api/`.** The wrappers were never type-checked as
+  part of `npm run build` before; adding the folder makes a broken wrapper fail
+  the build instead of the deploy.
+- **`.vercel/` is git-ignored.** The Vercel CLI writes it; the repo must not
+  carry it, and the owner does not use the CLI here anyway.
+- **No new dependency.** `Request`/`Response` are built into Node 24 and Vercel's
+  runtime; the scan is `node:fs`, the smoke test is `fetch`.

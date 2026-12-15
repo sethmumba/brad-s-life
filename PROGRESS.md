@@ -7,112 +7,6 @@ what changed, how to run/verify it, known issues.
 
 Older entries: docs/progress-archive.md (do not read unless asked)
 
-## Step 13.1 — Long-run stability test
-
-**Done**
-
-- `sim/action-log.ts` (new) — `ActionLog`, the bounded action log. It keeps
-  only the newest **1000** records (`MAX_HISTORY`, about fifty game days) and
-  carries two **absolute** counters: `count` (how many records have ever been
-  added) and `oldestIndex` (the absolute index of the oldest record it still
-  holds). The absolute counters are the whole trick: a bounded log breaks any
-  consumer that tracks "how far have I read?" by array index, because the
-  window slides. `since(seen)` hands a consumer exactly the records it has not
-  seen and, if the consumer fell further behind than the window, says so
-  (`from`) so it can carry on from the oldest record it has.
-- `sim/agent.ts` — `agent.history` is now a getter over `agent.log` (the same
-  array the log keeps, read-only). `toSave` carries `historyBase` and
-  `historyTotal`; `restore` puts the counters back with the records, so a
-  save and load mid-game does not replay what a consumer already saw.
-- `sim/memory-events.ts` — the `MemoryWatcher` counts in absolute terms, so a
-  trimmed record is never replayed and a new one is never missed. A watcher
-  that falls out of the window starts again at the oldest record the log
-  holds, the same rule the log's own `since()` uses.
-- `sim/relationships-book.ts` — `observeHistory` takes the log's absolute
-  base and uses the same rule; a `talk_to` that fell out of the window is
-  gone for good, which is the right trade (a chat older than the window
-  would warm a relationship long after it made sense).
-- `client/src/life-log.ts` — the panel counts in absolute terms too, so a
-  trimmed log does not make it reprint old lines every tick.
-- `sim/state.ts`, `client/src/worker.ts` — `SimState` carries `historyBase`
-  and `historyTotal` so the client can count in absolute terms.
-- `sim/save.ts` — the counters are validated (whole numbers, not behind the
-  records they carry). A save from before the counters existed still loads:
-  absent means zero, and its records are its whole life.
-- `scripts/check-stability.mjs` (new) — the 90-day headless run: no crashes,
-  no stuck actions, bounded memory, valid saves, all in the worker's tick
-  order. `npm run check:stability -- [days]`.
-- `scripts/check-live-hour.mjs` (new) — the one-hour live session in headless
-  Chrome at 1×: heap, DOM node count, console errors, action log, draw calls.
-  `npm run check:live-hour -- [minutes]`.
-- `tests/action-log.test.ts` (new, 10 tests) and `tests/stability.test.ts`
-  (new, 6 tests): the log's window, its absolute counters, and a 60-day run
-  that must stay bounded, keep its save valid and never leave the character
-  stuck. Plus new cases in `tests/memory-events.test.ts`,
-  `tests/relationships.test.ts` and `tests/save.test.ts` for the trimmed-log
-  behaviour.
-
-**The bug this step found.** The 90-day headless run already passed before
-this step, so the work was finding what the existing checks did *not* look at.
-The action log grew for ever (19 records a day) and, because the sim posts the
-whole history to the client every tick, it grew three things at once:
-
-| | day 15 | day 90 | limit |
-|---|---|---|---|
-| log records | 284 | 1713 | 5000 (day 263) |
-| save bytes | 42 KB | 270 KB | 128 KB (day ~125) |
-| per-tick clone | 0.41 ms | 2.87 ms | — |
-
-Past those limits a long game **silently stopped being saveable**: the server
-rejects a save over 128 KB and `normaliseSave` rejects one over 5000 history
-records. The 12 NPCs' own logs had the same problem (6603 records by day 30).
-
-After the fix the numbers plateau: the log holds 1000, the save sits at
-**54 KB**, and the per-tick clone stops growing with the game.
-
-**Verify**
-
-- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
-  `npm test` → **84 files, 786 tests passed** (new `tests/action-log.test.ts`
-  10 and `tests/stability.test.ts` 6).
-- `npm run build` clean (same >500 kB Three note).
-- `node --expose-gc scripts/check-stability.mjs 90` → **CHECK OK**: 38880 ticks
-  with **no crashes**; **no stuck actions** (the longest were a night's sleep
-  at 483 game min and a commute queued behind traffic at 223); the character
-  took 1857 actions; the heap goes 11.0 → 12.7 → 13.2 MB and grows only
-  **0.13 MB** in the last third; the log peaked at 1000; every day's save was
-  valid and peaked at **54.4 KB** of the 128 KB limit; cash ended at ¤2881.
-  (The tick avg reads 3.7 ms on an idle box and 28 ms with the live-session
-  Chrome running beside it — machine load, not a regression.)
-- `node scripts/check-live-hour.mjs 60` → **CHECK OK**: an hour of real time at
-  1× — **1866 game minutes**, a whole game day — with **no console errors**;
-  8673 ticks; the JS heap oscillated between 19.4 and 22.8 MB with **no trend**
-  (the last third moved −1.20 MB); the DOM held at **123 nodes** (peak 133,
-  ceiling 140 — the dialogue bubble adds and removes its lines, so the bound is
-  a ceiling, not a flat line); the action log stayed bounded; **50 draw calls**
-  of the ~300 budget.
-- Re-ran the earlier checks unchanged and passing: `check-quality` (CHECK OK),
-  `check-atlas` (CHECK OK, 55 calls), `check-chunks` (CHECK OK), `check-npcs`
-  (12 bodies, 51 calls), `check-traffic` (PASS: rush 78 cars vs 14:00 46
-  cars), plus `npm test` and `npm run build`.
-- `node sim/fast-forward.ts --days 90` → the same seed gives the same 90 days:
-  yes (and the debt is paid down to ¤0 by then).
-- An old-format save (written before the counters existed) still loads and
-  resumes unchanged.
-
-**Known issues:** the log's window is 1000 records (~50 game days), so a
-`talk_to` older than that is lost to the relationship book — fine now, noted
-in `BACKLOG.md`. The traffic fast-forward cost is still ~90% of the 20× tick
-(3.8 ms a tick at 20×, ~1.1 ms at the 1× shipping speed); step 12.5's attempt
-to cap the integration slices deadlocked the junction gates, so the real fix is
-a traffic model that does not need fixed slices. The live session was checked
-in headless Chrome with software GL, so the fps figures in `FINDINGS.md` are
-software-rasteriser numbers: "steady 60 fps at Low on a mid-range laptop"
-still needs the owner's GPU. The two new checks take minutes and are not part
-of `npm test`.
-
-**Next:** Step 13.2 — documentation.
-
 ## Step 13.2 — Documentation
 
 **Done**
@@ -231,3 +125,91 @@ PORT=3000 npm start
 That is by design; the shared code is the handlers and the router.
 
 **Next:** Step 13.4 — prepare for Vercel.
+
+## Step 13.4 — Prepare for Vercel
+
+**Goal:** the owner can import the repo in Vercel from GitHub and deploy without
+code changes, and nothing secret can reach the browser.
+
+**Changed**
+
+- `server/vercel.ts` (new) — the one adapter every `/api/*` wrapper uses:
+  platform `Request` → the plain request shape the handlers already take,
+  handler result → `Response`, plus the per-instance store (built once, migrated
+  lazily). A store that cannot open becomes an **offline store** that throws
+  `StoreUnavailableError`, so a missing database degrades to `storeOffline`
+  instead of crashing the function.
+- `api/llm.ts`, `api/memories.ts`, `api/relationships.ts`, `api/saves.ts`,
+  `api/cost-log.ts` — rewritten as thin wrappers over that adapter (the ~150
+  lines of duplicated header/body/store code in the five files are gone). They
+  still call the exact same handlers the local dev and production servers do.
+- `scripts/db-migrate.mjs` (new) — `npm run db:migrate`: runs the app's own
+  `storeFromEnv` + `MIGRATIONS`, so it migrates Turso when `TURSO_*` is set in
+  the shell or `.env`, else the local SQLite file. Prints the target only.
+- `scripts/scan-secrets.mjs` (new) — `npm run scan:secrets`: scans `dist/` (or a
+  given folder) for the real value of any secret set on the machine, for any
+  secret's variable name (`LLM_API_KEY`, `TURSO_AUTH_TOKEN`,
+  `APP_ACCESS_PASSWORD`, `SMTP_PASS`, and their `VITE_` forms), and for
+  secret-like token prefixes (`sk-…`, JWT-shaped). Fails the build on a hit and
+  never prints a value. **`npm run build` now runs it** after `vite build`.
+- `scripts/smoke.mjs` (new) — `npm run smoke -- <url>`: wrong password → 401,
+  right password → an LLM reply, a memory written and read back, a save written
+  and loaded. Uses a throwaway `smoke-<timestamp>` life id, needs
+  `APP_ACCESS_PASSWORD`, prints neither the password nor the key.
+- `package.json` — `db:migrate`, `scan:secrets`, `smoke` scripts; `build` runs
+  the secret scan.
+- `tsconfig.json` — `api/` is now type-checked by the build (it was not before).
+- `.gitignore` — `.vercel/` added (`.env*`, `assets/raw` were already ignored;
+  `assets/models/` is not ignored).
+- `tests/vercel-api.test.ts` (new, 7 tests) — the adapter's request/response
+  mapping, the first-forwarded-address helper, the offline-store fallback, and
+  the real `/api/memories` and `/api/saves` wrappers answering against a temp
+  SQLite store exactly like the local server.
+- `README.md` — new **Deploy to Vercel** section: push/merge steps, the exact
+  dashboard settings (Framework preset Vite, Build `npm run build`, Output
+  Directory `dist`, Node 24.x, Production Branch `main`), the full env-var table
+  with Production vs Preview and the separate-Preview-Turso recommendation, the
+  function-timeout note, the Turso + `db:migrate` setup, preview protection, and
+  the smoke test. Three new rows in the Scripts table.
+- `DECISIONS.md` — Step 13.4 entry.
+
+**No `vercel.json`:** not needed. The Vite root and `build.outDir` are already
+set, and the root `/api/*.ts` files are detected as functions automatically.
+
+**Run it (owner)**
+
+```bash
+git switch dev && git push origin dev      # push dev, open a PR / merge to main
+# in Vercel: Add New → Project → import the repo
+#   Framework Preset: Vite | Build: npm run build | Output: dist | Node 24.x
+#   Production Branch: main | set the env vars (see README), Turso DB + npm run db:migrate
+npm run smoke -- https://your-app.vercel.app
+```
+
+**Verify**
+
+- `npx tsc --noEmit` clean. `npm run lint` → No issues found.
+  `npm test` → **86 files, 797 tests passed** (was 85/790; +7 in
+  `tests/vercel-api.test.ts`).
+- `npm run build` clean (same >500 kB Three note) and ends with
+  `scan:secrets: OK — no secret or secret name in dist/`.
+- `npm run scan:secrets` was checked both ways on a scratch folder: a planted
+  `sk-…` value **fails** the scan (exit 1, names the file, not the value); a
+  clean file passes (exit 0).
+- `db:migrate` ran twice against a temp SQLite file: both said
+  `migrations applied on local SQLite`, exit 0 (idempotent).
+- End-to-end against the **production server** (`server/start.ts` on :8798 with
+  `.env`): `npm run smoke -- http://localhost:8798` → all four checks pass
+  (401 on a wrong password, a real LLM reply, memory round trip, save round
+  trip). Server stopped afterwards. This ran the real provider once.
+- No `assets/raw` reference anywhere in `client/`, `sim/`, `server/`; the build
+  loads nothing from it.
+
+**Known issues:** the smoke test needs the real LLM to answer, so a provider
+outage fails check 2 even when the deployment is fine. `LLM_TIMEOUT_MS` in
+`.env.example` is `60000`, which sits exactly at the Vercel Hobby 60 s function
+limit — the README tells the owner to lower it for Hobby. The deployed smoke run
+is the owner's step; it was verified here against the same handlers via the
+production server, but not against a real Vercel URL.
+
+**Next:** Step 13.5 — core build report.

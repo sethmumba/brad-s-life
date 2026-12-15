@@ -2,42 +2,14 @@
 // local dev server uses; the store is chosen from env (Turso in production).
 
 import { handleMemoriesRequest } from '../server/memories.ts';
-import { storeFromEnv } from '../server/turso-store.ts';
-
-const store = storeFromEnv(process.env);
-let migrated: Promise<void> | null = null;
+import { storeDeps, toHandlerRequest, toResponse } from '../server/vercel.ts';
 
 export default async function handler(req: Request): Promise<Response> {
-  if (!migrated) migrated = store.migrate().catch(() => {});
-  const url = new URL(req.url);
-  const query: Record<string, string | undefined> = {};
-  url.searchParams.forEach((value, key) => {
-    query[key] = value;
+  const deps = await storeDeps();
+  const result = await handleMemoriesRequest(await toHandlerRequest(req), {
+    store: deps.store,
+    appPassword: deps.appPassword,
+    defaultLifeId: deps.defaultLifeId,
   });
-  const body = req.method === 'POST' ? await req.text() : undefined;
-  const result = await handleMemoriesRequest(
-    {
-      method: req.method,
-      headers: normalize(req.headers),
-      query,
-      ...(body === undefined ? {} : { body }),
-    },
-    {
-      store,
-      appPassword: process.env.APP_ACCESS_PASSWORD ?? '',
-      defaultLifeId: process.env.LIFESIM_LIFE_ID ?? 'main',
-    },
-  );
-  return new Response(JSON.stringify(result.body), {
-    status: result.status,
-    headers: { 'content-type': 'application/json', ...(result.headers ?? {}) },
-  });
-}
-
-function normalize(headers: Headers): Record<string, string> {
-  const out: Record<string, string> = {};
-  headers.forEach((value, key) => {
-    out[key] = value;
-  });
-  return out;
+  return toResponse(result);
 }
