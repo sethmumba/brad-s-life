@@ -1,6 +1,6 @@
 # CLAUDE.md — Rules for building "LifeSim"
 
-You are building a 3D, AI-driven life simulation that revolves around ONE main character living a believable life in a full world (people, animals, farms, school, airport, roads, cars). Read this file at the start of every session. Then read `world.md` (what we are building) and `instruction.md` (the step list). When the owner points you to it, follow `upgrades.md` (bug fixes, the big city and visual upgrade, the desktop release) and read only the sections of `city.md` that a step names.
+You are building a 3D, AI-driven life simulation that revolves around ONE main character living a believable life in a full world (people, animals, farms, school, airport, roads, cars). Read this file at the start of every session. Then read `WORLD.md` (what we are building) and `INSTRUCTION.md` (the step list). When the owner points you to it, follow `UPGRADES.md` (bug fixes, the big city and visual upgrade, the desktop release) and read only the sections of `CITY.md` that a step names.
 
 ## 1. The one rule everything depends on
 
