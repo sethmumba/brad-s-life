@@ -24,9 +24,14 @@ export const CAR_LENGTH = 4;
 export const CAR_MIN_GAP = 3;
 /** m/s² in real seconds; game time scales like every other speed. */
 export const CAR_ACCEL = 6;
-export const CAR_DECEL = 10;
+/** Braking, m/s²: gentle enough that a car always stops short of a person. */
+export const CAR_DECEL = 4.5;
 /** Gap at which a car already runs at its lane's speed limit. */
 export const CAR_LOOKAHEAD = 22;
+/** A pedestrian this far from a car's path makes it yield (step F.3 rule 5). */
+export const PEDESTRIAN_YIELD_METRES = 1.5;
+/** How far ahead a car looks for a pedestrian in its path. */
+export const PEDESTRIAN_LOOKAHEAD = 14;
 /** Game seconds per signal/physics slice: 0.05 real s at 1× keeps it stable. */
 const SIGNAL_STEP_GAME_SECONDS = 0.05 * 60;
 
@@ -53,6 +58,12 @@ export interface CarSnapshot {
   from: string;
   to: string;
   t: number;
+}
+
+/** A body a car must not run over (step F.3 rule 5). */
+export interface PedestrianPoint {
+  x: number;
+  z: number;
 }
 
 interface Car {
@@ -150,6 +161,8 @@ export class Traffic {
   /** Self-check counters: junction entries made on green, and (must stay 0) on red. */
   private greenEntries = 0;
   private redEntries = 0;
+  /** Bodies the cars yield to this tick (step F.3 rule 5). */
+  private pedestrians: readonly PedestrianPoint[] = [];
 
   constructor(
     graph: LaneGraph,
@@ -257,8 +270,13 @@ export class Traffic {
 
   /** Advance `gameSeconds` of game time. Deterministic for a given seed.
    * `secondsOfDay` (the sim clock) pins the signal phase to the real game time,
-   * so the lights drawn in the client are the ones the cars obeyed. */
-  tick(gameSeconds: number, secondsOfDay?: number): void {
+   * so the lights drawn in the client are the ones the cars obeyed.
+   * `pedestrians` are the bodies cars must yield to (step F.3 rule 5). */
+  tick(
+    gameSeconds: number,
+    secondsOfDay?: number,
+    pedestrians: readonly PedestrianPoint[] = [],
+  ): void {
     if (!Number.isFinite(gameSeconds) || gameSeconds < 0) {
       throw new Error(`invalid traffic seconds: ${gameSeconds}`);
     }
@@ -268,6 +286,7 @@ export class Traffic {
       }
       this.secondsOfDay = ((secondsOfDay % 86400) + 86400) % 86400;
     }
+    this.pedestrians = pedestrians;
     // A headless tick can cover many game seconds (200 at 20×); stepping the
     // real-time physics in small slices keeps car-following stable.
     let remaining = gameSeconds;
@@ -374,6 +393,13 @@ export class Traffic {
       const red =
         junction !== undefined &&
         signalAtApproach(junction, car.edge.to, secondsOfDay) === 'red';
+      // A body ahead in the lane makes the car brake to a stop short of it
+      // (step F.3 rule 5). Half the car's length plus a 1.5 m ring, so a
+      // pedestrian is never inside the bumper.
+      const pedAhead = this.pedestrianAhead(car);
+      if (pedAhead !== null) {
+        target = Math.min(target, Math.sqrt(2 * CAR_DECEL * Math.max(0, pedAhead)));
+      }
       // A car on a turn edge is already committed: never stop it in the box.
       const insideBox = car.edge.kind === 'turn' || car.edge.kind === 'uturn';
       const blocked = !insideBox && car.next.kind === 'turn' && boxBlocked(car.next);
@@ -401,6 +427,12 @@ export class Traffic {
       // cross its stop line into a queue that would block the junction box.
       if (red || !this.freeToEnter(car)) {
         maxT = Math.min(maxT, car.edge.length - 0.05);
+      }
+      // Never roll past a pedestrian's clearance ring either. Stopping is a clamp,
+      // never a backwards jump, so a body that appears close cannot reverse a car.
+      if (pedAhead !== null && pedAhead < 0.2) {
+        maxT = Math.min(maxT, car.t);
+        car.speed = 0;
       }
       if (car.t > maxT) {
         car.t = Math.max(0, maxT);
@@ -473,6 +505,35 @@ export class Traffic {
         }
       }
     }
+  }
+
+  /**
+   * Metres from the car's centre to the nearest pedestrian in its path, minus
+   * the car's half length and the pedestrian ring; null when the road ahead is
+   * clear. A body standing on the lane line inside the lookahead counts.
+   */
+  private pedestrianAhead(car: Car): number | null {
+    if (this.pedestrians.length === 0) return null;
+    const a = this.graph.getNode(car.edge.from);
+    const b = this.graph.getNode(car.edge.to);
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const length = car.edge.length || 1;
+    const ux = dx / length;
+    const uz = dz / length;
+    let nearest: number | null = null;
+    for (const ped of this.pedestrians) {
+      const px = ped.x - a.x;
+      const pz = ped.z - a.z;
+      const along = px * ux + pz * uz;
+      if (along <= car.t - CAR_LENGTH) continue; // already behind the car
+      if (along > car.t + PEDESTRIAN_LOOKAHEAD) continue; // too far to matter
+      const lateral = Math.abs(px * uz - pz * ux);
+      if (lateral > PEDESTRIAN_YIELD_METRES) continue; // off the lane
+      const gap = along - car.t - CAR_LENGTH * 0.5 - PEDESTRIAN_YIELD_METRES;
+      if (nearest === null || gap < nearest) nearest = gap;
+    }
+    return nearest;
   }
 
   /** True when the car may enter its `next` edge. It needs room on that edge

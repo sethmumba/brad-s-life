@@ -135,7 +135,13 @@ export function createScenario(options: ScenarioOptions = {}): Scenario {
   const start = options.body ?? { x: -45, z: -13 };
   let agent = new CharacterAgent({ ...NEED_START, ...options.needs }, start);
   const npcs = createNpcs(world, clock.state);
-  const pedestrians = new PedestrianCrowd(world.graph, options.seed ?? 0x9ed2, undefined, world.solids);
+  const pedestrians = new PedestrianCrowd(
+    world.graph,
+    options.seed ?? 0x9ed2,
+    undefined,
+    world.solids,
+    createCrossingGate(world.graph, world.lanes.junctions, () => clock.secondsOfDay),
+  );
   const animals = new Animals(options.seed ?? 0xa419);
   const bowl = dogBowlPosition(world.home.footprint.door);
   const dog = new Dog(bowl, createRng((options.seed ?? 0xd09) >>> 0));
@@ -233,13 +239,32 @@ export function createScenario(options: ScenarioOptions = {}): Scenario {
     for (const npc of npcs) npc.tick(minutes, clock.state);
     const hero = agent.position;
     if (ambient) {
-      pedestrians.tick(gameSeconds, hero, clock.state, weatherFor());
+      pedestrians.tick(
+        gameSeconds,
+        {
+          x: hero.x,
+          z: hero.z,
+          heading: agent.current?.bodySnapshot?.heading ?? 0,
+          moving: agent.current?.bodySnapshot?.moving ?? false,
+        },
+        clock.state,
+        weatherFor(),
+      );
       dogContext.owner.x = hero.x;
       dogContext.owner.z = hero.z;
       dogContext.owner.moving = agent.current?.bodySnapshot?.moving ?? false;
       dog.tick(minutes, dogContext);
       traffic.setDensity(trafficTargetCount(clock.state));
-      traffic.tick(gameSeconds, clock.secondsOfDay);
+      traffic.tick(gameSeconds, clock.secondsOfDay, pedestrians.snapshot(scratchPeds));
+      pedestrians.separate(
+        {
+          x: hero.x,
+          z: hero.z,
+          heading: agent.current?.bodySnapshot?.heading ?? 0,
+          moving: agent.current?.bodySnapshot?.moving ?? false,
+        },
+        traffic.snapshots(),
+      );
       animals.tick(gameSeconds, clock.state, hero, traffic.snapshots());
     }
     ticks += 1;

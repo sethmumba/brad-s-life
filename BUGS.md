@@ -10,8 +10,8 @@ passes normally), `needs owner input`.
 
 | ID | Bug | Status | Test |
 |---|---|---|---|
-| B1 | "Car ignored": cars ignore pedestrians, and Alex ignores his own car | open | `B1: cars ignore pedestrians > keeps every car at least 1.5 m from every pedestrian` |
-| B2 | Alex and others pass through buildings and people | fixed (F.2) — buildings part; people part is F.3 | `B2: Alex and others pass through buildings > never puts a body centre inside a wall`; `… > never puts a body centre inside a building footprint` |
+| B1 | "Car ignored": cars ignore pedestrians, and Alex ignores his own car | fixed (F.3) — cars yield to people; the car half is F.4/F.6 | `B1: cars ignore pedestrians > keeps every car at least 1.5 m from every pedestrian` |
+| B2 | Alex and others pass through buildings and people | fixed (F.2 buildings, F.3 people) | `B2: Alex and others pass through buildings > never puts a body centre inside a wall`; `… > never puts a body centre inside a building footprint` |
 | B3 | Streetlights only appear at night | open | `B3: streetlights only appear at night > keeps lamp geometry visible at noon` |
 | B4 | Alex sleeps on the floor | open | `B4: Alex sleeps on the floor > lies on the mattress at bed height while sleeping` |
 | B5 | The shower is not realistic | open | `B5: the shower is not realistic > gives the bathroom a cubicle, a toilet and a sink` |
@@ -22,7 +22,7 @@ passes normally), `needs owner input`.
 | B10 | Actions say "walking to" and show coordinates | open | `B10: actions show coordinates and machine ids > never shows a coordinate or a raw id to the player` |
 | B11 | Roofs are inconsistent | open | `B11: roofs are inconsistent > gives every building a roof of its own` |
 | B12 | Debt never goes down | open | `B12: debt never goes down > pays debt without emptying the wallet below a safety buffer` |
-| B13 | People walk through each other | open | `B13: people walk through each other > keeps pedestrians at least 0.45 m apart` |
+| B13 | People walk through each other | fixed (F.3) | `B13: people walk through each other > keeps pedestrians at least 0.45 m apart` |
 | B14 | Any room Alex is in has no roof | open | `B14: a room Alex is in has no ceiling > gives every room a ceiling plane` |
 | B15 | Driving starts from nowhere (the car appears out of nothing) | open | `B15: driving starts from nowhere > refuses a car trip while the car is somewhere else` |
 
@@ -30,11 +30,11 @@ passes normally), `needs owner input`.
 
 Numbers from the shipped build, so a later fix can show the change:
 
-- **B1:** over one day, the closest car-to-pedestrian centre distance is
-  **0.04 m** (target: 1.5 m).
-- **B2:** Alex's centre is inside a wall box **25 times a day** — mostly while
-  driving past the house and office rows and while walking through the office
-  front wall; footprint entries are the same story.
+- **B1:** over one day on the old build the closest car-to-pedestrian centre
+  distance was **0.04 m**. After F.3 it is **1.55 m** (target 1.5 m).
+- **B2:** Alex's centre was inside a wall box **25 times a day** before F.2;
+  F.2 fixed the buildings and F.3 the people. Now zero wall overlaps, and two
+  pedestrians never come closer than **0.6 m** (floor 0.45 m).
 - **B3:** the street-lamp post and head meshes are `visible = false` at 12:00
   and only become visible after dusk.
 - **B4:** while `sleep` runs, the body stays at `y = 0` at the object's approach
@@ -54,7 +54,8 @@ Numbers from the shipped build, so a later fix can show the change:
 - **B11:** the park, the school grounds and the market have no roof boxes.
 - **B12:** debt is repaid, but the wallet is emptied to **¤0** on every payment
   (no safety buffer), and rent then pushes it back into debt.
-- **B13:** pedestrians overlap to **0.00 m** centre to centre.
+- **B13:** pedestrians overlapped to **0.00 m** centre to centre. After F.3 the
+  minimum over a 24 h run is **0.60 m** (floor 0.45 m).
 - **B14:** home and office interiors have walls, floors and props — no ceiling.
 - **B15:** `drive_to` is accepted while the car is parked at another location;
   the action falls back to a walk, and the car stays where it was, so the bug

@@ -183,3 +183,72 @@ the brain obey them, so no body centre ever ends a tick inside a wall.
 - B2's "people pass through each other" half is F.3, not this step.
 
 **Next:** F.3 — people and vehicles do not pass through each other.
+
+## Step F.3 — People and vehicles do not pass through each other
+
+**Goal:** bodies keep personal space, never overlap, walk around each other and
+Alex, and cars yield to pedestrians instead of driving through them.
+
+**What changed**
+
+- New `sim/spacing.ts` (headless, no Three.js/DOM): `resolveSpacing` runs a soft
+  right-hand sidestep pass (a walker steps right when someone is ahead of it, so
+  head-on meetings pass instead of grinding) and then hard passes that split any
+  remaining overlap along the line of centres, inside a 4 m spatial hash.
+  Fixed bodies (Alex standing, someone using an object, a parked car) never
+  move, so a walker goes around them. `escapeCars` frees a point pinched between
+  two cars with the nearest small clear sideways move (the two straight pushes
+  would cancel). Constants: `PERSON_SPACE` 0.6 m, `PERSON_SPACE_FLOOR` 0.45 m,
+  `CONVERSATION_SPACE` 0.8 m, `CAR_SPACE_RADIUS` 1.25 m (so a 0.3 m person keeps
+  ~1.55 m from a car centre).
+- `sim/walker.ts`: `heading` and `nextSegment` getters; `nudge(dx, dz)` moves the
+  body sideways through `slideMove`, so avoiding a person never pushes a body
+  into a wall and never touches the route.
+- `sim/pedestrians.ts`: `PedestrianCrowd` now takes the crossing gate; `tick`
+  accepts a `FocusBody` (Alex) and the live cars. A walker waits at a kerb while
+  a car is on its zebra; a blocked walker waits 5 s, then repaths (a second
+  repath is logged as a warning); after cars move, `separate(focus, cars)`
+  resolves everyone in one pass — people apart, Alex walked around, every body
+  clear of a car's ring — so a car can never jam two people back together.
+- `sim/traffic.ts`: `CAR_DECEL` is now **4.5 m/s²** (was 10, so cars stop short of
+  people and other cars). `tick` takes the pedestrian positions; a car brakes to
+  a stop short of any body in its lane within a 14 m lookahead, and never rolls
+  past the 1.5 m ring.
+- `tests/helpers/scenario.ts`, `client/src/worker.ts`: wire Alex and the cars
+  into `PedestrianCrowd`, then call `separate` after the traffic tick.
+- New `tests/f3-spacing.test.ts` (13 tests): the spacing algorithm (300 bodies
+  in a small square, fixed bodies, no teleport), the car escape, a crowd stress
+  run at the cap, determinism, a six-hour run with traffic (cars ≥1.5 m from
+  people, people ≥0.45 m apart, people clear of Alex), track continuity, a car
+  stopping for a body in its lane, and the 4.5 m/s² deceleration contract.
+- `tests/bugs.test.ts`: B1 and B13 flipped from `it.fails` to normal tests. B2's
+  people half is covered by B13.
+
+**How to run**
+
+- `npx vitest run tests/f3-spacing.test.ts` — 13 passed.
+- `npx vitest run tests/bugs.test.ts` — 5 passed, 12 expected fail.
+- `npm test` — 834 passed, 12 expected fail.
+- `npm run lint`, `npm run build` — clean.
+
+**Measured (24 h seeded headless run, speed 1, 8 640 ticks)**
+
+- Closest car-to-pedestrian centre distance: **1.55 m** (target 1.5 m).
+- Closest two pedestrians: **0.60 m** (floor 0.45 m).
+- Sim tick: p50 **0.57 ms**, p99 **1.90 ms**, average **0.73 ms** (budget 5 ms).
+- Draw calls: unchanged. F.3 adds no rendering; the `C` collider overlay from
+  F.2 is unchanged.
+
+**Known issues / notes**
+
+- The conversation-partner exemption (0.8 m) is in `spacing.ts`
+  (`CONVERSATION_SPACE`) but not yet wired: pedestrians do not talk to each
+  other yet, and Alex's `talk_to` partners are named NPCs whose bodies are not
+  in the crowd pool. When NPC bodies join the crowd, pass their ids as exempt.
+- The far-field lane offset (±0.5 m by id) from rule 1 is not needed yet: the
+  pool despawns at 75 m, so every simulated body is close enough for the full
+  pass. Phase 14's city-scale population (Step 14.10) will want it.
+- `sim/traffic.ts`'s deceleration change from 10 to 4.5 m/s² affects queue
+  feel; the existing traffic tests still pass and a car never overshoots.
+
+**Next:** F.4 — Alex's car as a real owned, parked, entered, exited object.

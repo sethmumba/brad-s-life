@@ -6,6 +6,11 @@
 // vanishing behind him. The mix follows the clock: commuters at rush hour,
 // shoppers and prams at midday, almost nobody at 03:00.
 //
+// Step F.3: bodies keep personal space. People sidestep to their right when
+// they meet head-on, never overlap, walk around Alex and anyone standing still,
+// and are pushed clear of cars. A blocked walker reroutes instead of pushing
+// through, and never teleports.
+//
 // A pedestrian is a Walker plus a role — no LLM, no pathfinding memory, no
 // Three.js. One seeded RNG makes every spawn and reroute reproducible.
 
@@ -17,6 +22,10 @@ import type { WeatherState } from './weather.ts';
 import { createRng } from './rng.ts';
 import type { Rng } from './rng.ts';
 import { Walker, walkTo } from './walker.ts';
+import type { CrossingGate } from './walker.ts';
+import { CAR_SPACE_RADIUS, escapeCars, resolveSpacing } from './spacing.ts';
+import type { SpacingBody } from './spacing.ts';
+import type { CarSnapshot } from './traffic.ts';
 
 export type PedestrianRole = 'commuter' | 'shopper' | 'schoolchild' | 'stroller';
 
@@ -48,6 +57,12 @@ export const PEDESTRIAN_SPAWN_NEAR = 25;
 export const PEDESTRIAN_SPAWN_FAR = 60;
 /** A pedestrian further than this from Alex is removed and forgotten. */
 export const PEDESTRIAN_DESPAWN_METRES = 75;
+/** Blocked this long, a walker holds; after a moment more it reroutes (rule 3). */
+export const DEADLOCK_WAIT_SECONDS = 5;
+/** Blocked this long in total, the route is rebuilt from scratch and logged. */
+export const DEADLOCK_RESET_SECONDS = 20;
+/** A crossing is not entered while a car is this close to it (rule 5). */
+const CROSSING_CAR_METRES = 12;
 
 /** Stride multiplier per role: children hurry, prams dawdle. */
 const ROLE_SPEED: Record<PedestrianRole, number> = {
@@ -99,6 +114,18 @@ interface Pedestrian {
   walker: Walker;
   speed: number;
   colour: number;
+  /** Game seconds this body has been stuck on a solid (rule 3). */
+  blockedSeconds: number;
+  /** Repaths since it was last clear; two is a logged warning. */
+  repaths: number;
+}
+
+/** What the crowd may know about Alex: he is a body to walk around. */
+export interface FocusBody {
+  x: number;
+  z: number;
+  heading?: number;
+  moving?: boolean;
 }
 
 /**
@@ -112,6 +139,8 @@ export class PedestrianCrowd {
   private readonly max: number;
   /** Optional solids, so a wandering pedestrian never walks through a house. */
   private readonly world: CollisionWorld | undefined;
+  /** Optional crossing gate, so a walk waits at a red pedestrian light. */
+  private readonly gate: CrossingGate | undefined;
   private readonly people: Pedestrian[] = [];
   private nextId = 1;
 
@@ -120,11 +149,13 @@ export class PedestrianCrowd {
     seed = 0x9ed2,
     max = MAX_PEDESTRIANS_VISIBLE,
     world?: CollisionWorld,
+    gate?: CrossingGate,
   ) {
     this.graph = graph;
     this.rng = createRng(seed);
     this.max = max;
     this.world = world;
+    this.gate = gate;
   }
 
   get count(): number {
@@ -139,18 +170,19 @@ export class PedestrianCrowd {
   /**
    * One sim tick. `gameSeconds` is game time passed this tick (already scaled
    * by the clock speed); `focus` is Alex, who decides who is near enough to
-   * simulate and draw.
+   * simulate and draw, and who is walked around like any standing body. `cars`
+   * lets a walker wait at a kerb and keeps every body clear of traffic (rule 5).
    */
   tick(
     gameSeconds: number,
-    focus: { x: number; z: number },
+    focus: FocusBody,
     clock: ClockState,
     weather?: WeatherState,
+    cars: readonly CarSnapshot[] = [],
   ): void {
     if (gameSeconds > 0) {
       for (let i = this.people.length - 1; i >= 0; i -= 1) {
         const ped = this.people[i]!;
-        ped.walker.advanceGameSeconds(gameSeconds * ped.speed);
         const snap = ped.walker.snapshot;
         if (
           Math.hypot(snap.x - focus.x, snap.z - focus.z) >
@@ -159,11 +191,76 @@ export class PedestrianCrowd {
           this.people.splice(i, 1);
           continue;
         }
-        // Arrived: pick another node and keep walking, so nobody stands still.
+        if (ped.walker.blocked) {
+          ped.blockedSeconds += gameSeconds;
+          // Rule 3: wait up to 5 s, then repath around. Never push through,
+          // never teleport. A body that has to repath twice without ever
+          // getting clear is a real warning, and it rebuilds from scratch.
+          if (ped.blockedSeconds >= DEADLOCK_WAIT_SECONDS) {
+            ped.repaths += 1;
+            if (ped.repaths >= 2 && this.world) {
+              this.note(`pedestrian ${ped.id} blocked ${Math.round(ped.blockedSeconds)} s, rerouted`);
+            }
+            this.reroute(ped);
+            ped.blockedSeconds = 0;
+          }
+          continue;
+        }
+        ped.blockedSeconds = 0;
+        ped.repaths = 0;
+        // Wait at a kerb while a car is crossing our zebra (rule 5).
+        if (this.crossingBusy(ped, cars)) continue;
+        ped.walker.advanceGameSeconds(gameSeconds * ped.speed);
         if (!ped.walker.moving) this.reroute(ped);
       }
     }
     this.spawnUpTo(focus, clock, weather);
+  }
+
+  /**
+   * After the cars have moved, resolve everyone's personal space in one pass:
+   * people apart, Alex walked around, and every body clear of a car's 1.5 m
+   * ring (rule 5). Doing it here, once, after the cars settle means a car can
+   * never jam two people back together. `focus` is Alex; he is fixed.
+   */
+  separate(focus: FocusBody, cars: readonly CarSnapshot[]): void {
+    if (this.people.length === 0) return;
+    // Cars join as fixed bodies of radius 1.2 m, so a 0.3 m person keeps 1.5 m
+    // clear in the same pass that keeps people apart. Two rounds: a nudge
+    // resolved against a wall can land short, so the second round pushes the
+    // other body of that pair instead (rule 2: never inside a wall, never two
+    // bodies inside each other).
+    for (let round = 0; round < 2; round += 1) {
+      const bodies: SpacingBody[] = [{ x: focus.x, z: focus.z, fixed: true }];
+      for (const ped of this.people) {
+        const s = ped.walker.snapshot;
+        bodies.push({ x: s.x, z: s.z, heading: s.heading });
+      }
+      for (const car of cars) bodies.push({ x: car.x, z: car.z, r: CAR_SPACE_RADIUS, fixed: true });
+      // A body pinched between two cars is freed by a small sideways escape
+      // first, because a straight push from each car would cancel out (rule 5).
+      // Then the pass resolves people apart and bodies clear of cars, so the
+      // final positions satisfy both constraints at once.
+      for (let i = 1; i <= this.people.length; i += 1) {
+        const body = bodies[i]!;
+        const escape = escapeCars(body.x, body.z, cars);
+        if (escape) {
+          body.x = escape.x;
+          body.z = escape.z;
+        }
+      }
+      resolveSpacing(bodies, 4);
+      let moved = false;
+      for (let i = 0; i < this.people.length; i += 1) {
+        const ped = this.people[i]!;
+        const body = bodies[i + 1]!;
+        const s = ped.walker.snapshot;
+        if (body.x === s.x && body.z === s.z) continue;
+        ped.walker.nudge(body.x - s.x, body.z - s.z);
+        moved = true;
+      }
+      if (!moved) break;
+    }
   }
 
   /** Fill the renderer's array; reuses it so a per-tick call allocates no array. */
@@ -185,8 +282,21 @@ export class PedestrianCrowd {
     return out;
   }
 
+  /** True while a car is close to the zebra this walker is about to enter. */
+  private crossingBusy(ped: Pedestrian, cars: readonly CarSnapshot[]): boolean {
+    if (cars.length === 0) return false;
+    const next = ped.walker.nextSegment;
+    if (!next) return false;
+    const midX = (next.from.x + next.to.x) / 2;
+    const midZ = (next.from.z + next.to.z) / 2;
+    for (const car of cars) {
+      if (Math.hypot(car.x - midX, car.z - midZ) < CROSSING_CAR_METRES) return true;
+    }
+    return false;
+  }
+
   private spawnUpTo(
-    focus: { x: number; z: number },
+    focus: FocusBody,
     clock: ClockState,
     weather?: WeatherState,
   ): void {
@@ -211,6 +321,8 @@ export class PedestrianCrowd {
       walker,
       speed: ROLE_SPEED[role],
       colour: Math.floor(this.rng() * 6) % 6,
+      blockedSeconds: 0,
+      repaths: 0,
     });
     this.nextId += 1;
   }
@@ -230,7 +342,7 @@ export class PedestrianCrowd {
     });
     if (options.length === 0) return null;
     const dest = options[Math.floor(this.rng() * options.length)]!;
-    return walkTo(this.graph, x, z, dest.id, undefined, this.world);
+    return walkTo(this.graph, x, z, dest.id, this.gate, this.world);
   }
 
   private pickRole(clock: ClockState): PedestrianRole {
@@ -243,5 +355,10 @@ export class PedestrianCrowd {
       if (r <= 0) return role;
     }
     return 'commuter';
+  }
+
+  private note(text: string): void {
+    if (!this.world || this.world.notes.length >= 40) return;
+    if (!this.world.notes.includes(text)) this.world.notes.push(text);
   }
 }

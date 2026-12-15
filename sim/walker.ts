@@ -171,6 +171,41 @@ export class Walker {
     return this.holdingValue;
   }
 
+  /** Facing, for a spacing pass that sidesteps to the right (step F.3). */
+  get heading(): number {
+    return this.headingValue;
+  }
+
+  /** The segment being walked right now (for a kerb check), or null at the end. */
+  get nextSegment(): { from: Point; to: Point; kind: string | undefined } | null {
+    if (this.index >= this.points.length) return null;
+    const to = this.points[this.index]!;
+    return {
+      from: { x: this.px, z: this.pz },
+      to,
+      kind: this.edgeKinds[this.index],
+    };
+  }
+
+  /**
+   * Shift the body sideways to keep personal space (step F.3 rule 1). The move
+   * is resolved against the solid world, so avoiding a person never pushes the
+   * body into a wall; the route itself is untouched.
+   */
+  nudge(dx: number, dz: number): void {
+    if (dx === 0 && dz === 0) return;
+    const wantX = this.px + dx;
+    const wantZ = this.pz + dz;
+    if (!this.world) {
+      this.px = wantX;
+      this.pz = wantZ;
+      return;
+    }
+    const moved = slideMove(this.world, this.px, this.pz, wantX, wantZ);
+    this.px = moved.x;
+    this.pz = moved.z;
+  }
+
   /**
    * True when a solid has stopped the body for a few ticks (step F.2 rule 4).
    * The agent then drops the target instead of walking into a wall forever.

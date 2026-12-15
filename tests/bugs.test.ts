@@ -108,7 +108,7 @@ function runOneDay(): {
 const day = runOneDay();
 
 describe('B1: cars ignore pedestrians', () => {
-  it.fails('keeps every car at least 1.5 m from every pedestrian', () => {
+  it('keeps every car at least 1.5 m from every pedestrian', () => {
     expect(day.minCarPed).toBeGreaterThanOrEqual(1.5);
   });
 });
@@ -303,7 +303,7 @@ describe('B12: debt never goes down', () => {
 });
 
 describe('B13: people walk through each other', () => {
-  it.fails('keeps pedestrians at least 0.45 m apart', () => {
+  it('keeps pedestrians at least 0.45 m apart', () => {
     const violations = day.pedOverlaps.filter((line) => {
       const match = line.match(/are (\d+\.\d+) m apart/);
       return match ? Number(match[1]) < 0.45 : true;

@@ -795,10 +795,17 @@ function step(): void {
       // Each named person lives their own day on the same clock (step 8.2).
       for (const npc of npcs) npc.tick(gameMinutes, clock.state);
       // Unnamed pedestrians walk the graph near Alex (step 9.2). Weather thins
-      // the street (step 9.5).
+      // the street (step 9.5). Alex's own body is a fixed obstacle: people walk
+      // around him (step F.3 rule 4).
       {
         const pos = agent.position;
-        pedestrians.tick(GAME_SECONDS_PER_TICK * clock.speed, pos, clock.state, weather());
+        const moving = agent.current?.bodySnapshot?.moving ?? false;
+        pedestrians.tick(
+          GAME_SECONDS_PER_TICK * clock.speed,
+          { x: pos.x, z: pos.z, heading: body.heading, moving },
+          clock.state,
+          weather(),
+        );
       }
       // Biscuit follows Alex when he walks, eats from his bowl, and goes out
       // when he has been cooped up too long (step 8.7).
@@ -812,9 +819,21 @@ function step(): void {
       // Traffic keeps its own seeded random route; it is pure visual flavour.
       // Its signals follow the sim clock, so what the client draws is what the
       // cars obeyed. Density follows the clock too (step 9.3): rush hour fills
-      // the lanes, mid-afternoon runs clear.
+      // the lanes, mid-afternoon runs clear. Cars yield to the pedestrians
+      // (step F.3 rule 5), so the bodies this tick walks around are the ones the
+      // cars stop for.
       traffic.setDensity(trafficTargetCount(clock.state));
-      traffic.tick(GAME_SECONDS_PER_TICK * clock.speed, clock.secondsOfDay);
+      traffic.tick(
+        GAME_SECONDS_PER_TICK * clock.speed,
+        clock.secondsOfDay,
+        pedestrians.snapshot(pedestrianScratch),
+      );
+      // The cars have moved: resolve everyone's personal space in one pass, so
+      // no frame shows a pedestrian inside a car or another person (F.3).
+      pedestrians.separate(
+        { x: agent.position.x, z: agent.position.z, heading: body.heading },
+        traffic.snapshots(),
+      );
       // Birds, ducks, cats and deer graze, wander, sleep and flee (step 9.4).
       // Ticked after traffic so a fleeing animal this tick reacts to this tick's
       // car positions, not last tick's.
