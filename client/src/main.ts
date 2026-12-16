@@ -1228,7 +1228,13 @@ renderer.setAnimationLoop((nowMs) => {
   // Cars: interpolated from the sim snapshots, drawn as instanced boxes.
   const cars = interpolatedCars();
   fleet.update(cars.cars, cars.count);
-  playerCar.update(interpolatedPlayerCar());
+  const carState = interpolatedPlayerCar();
+  playerCar.update(carState);
+  // F.5 rule 6: while Alex is in the car, the follow camera tracks the car and
+  // returns to the walking settings when he gets out.
+  const driving = carState?.phase === 'driving' && carState.speed > 0.1;
+  rig.setFollowTarget(driving ? playerCar.group : character.group);
+  rig.setDriving(driving);
   npcMeshes.smooth(dt);
   dogMesh.smooth(dt);
   pedestrianMesh.smooth(dt);

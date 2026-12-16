@@ -249,7 +249,7 @@ export class PedestrianCrowd {
           body.z = escape.z;
         }
       }
-      resolveSpacing(bodies, 4);
+      resolveSpacing(bodies, 8);
       let moved = false;
       for (let i = 0; i < this.people.length; i += 1) {
         const ped = this.people[i]!;

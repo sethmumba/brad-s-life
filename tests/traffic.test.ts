@@ -85,25 +85,24 @@ describe('traffic', () => {
   });
 
   it('keeps every car moving: each one covers ground over the run', () => {
-    // Track each car's position blocks apart, since queueing at a junction can
-    // leave a car slow for a while. Coarse sampling at 3.3 s steps.
-    const first = new Map<number, CarSnapshot>();
-    let last = new Map<number, CarSnapshot>();
+    // Sample every 2 game-seconds: a car at the 13 m/s lane limit then moves at
+    // most 26 m a step, so the <50 m guard below only drops a real spawn
+    // teleport, never ordinary driving (a coarse 200 s sample would drop almost
+    // every step and measure the loop, not the car).
+    const traffic = new Traffic(network.graph, network.junctions, 2);
+    const last = new Map<number, CarSnapshot>();
     const travelled = new Map<number, number>();
-    run(2, 20 * 60, (cars) => {
-      const now = new Map(cars.map((c) => [c.id, c]));
-      for (const [id, car] of now) {
-        const before = last.get(id) ?? first.get(id);
-        if (!first.has(id)) first.set(id, car);
+    for (let i = 0; i < (20 * 60) / 2; i += 1) {
+      traffic.tick(2);
+      for (const car of traffic.snapshots()) {
+        const before = last.get(car.id);
         if (before) {
-          // A wrap through a junction teleports abruptly; count only sane steps
-          // as travel, which is enough to prove the car is not parked.
           const d = distance(before, car);
-          if (d < 50) travelled.set(id, (travelled.get(id) ?? 0) + d);
+          if (d < 50) travelled.set(car.id, (travelled.get(car.id) ?? 0) + d);
         }
+        last.set(car.id, car);
       }
-      last = now;
-    });
+    }
     for (let id = 0; id < CAR_COUNT; id += 1) {
       expect(travelled.get(id) ?? 0).toBeGreaterThan(60);
     }

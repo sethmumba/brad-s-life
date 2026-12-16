@@ -10,6 +10,17 @@ export interface CameraRig {
   setMode(next: CameraMode): void;
   update(dtSeconds: number): void;
   /**
+   * Follow a different object (UPGRADES.md F.5 rule 6: while Alex drives, the
+   * camera tracks the car). Passing the character's group restores the normal
+   * follow.
+   */
+  setFollowTarget(next: THREE.Object3D): void;
+  /**
+   * Driving follow: a closer, lower orbit behind the car (F.5 rule 6), instead
+   * of the walking settings. `false` returns to walking.
+   */
+  setDriving(driving: boolean): void;
+  /**
    * Indoor follow (step 11.2): while inside a building the follow camera pulls
    * in, steepens and stays under the ceiling; walls pull it toward Alex.
    */
@@ -60,6 +71,12 @@ const INDOOR_DIST = 3.6;
 const INDOOR_PITCH = 0.62;
 const INDOOR_BLEND_DAMP = 4;
 const INDOOR_CEILING_MARGIN = 0.45;
+
+// Driving follow (F.5 rule 6): behind the car and a little up, close enough to
+// read the road. The blend is fast so entering the car does not lag.
+const DRIVING_DIST = 9;
+const DRIVING_PITCH = 0.36;
+const DRIVING_BLEND_DAMP = 6;
 
 /** A building's floor-to-ceiling height for the indoor camera clamp. */
 export const INDOOR_CEILING = 2.5;
@@ -151,6 +168,11 @@ export function createCameraRig(
   domElement: HTMLElement,
 ): CameraRig {
   let mode: CameraMode = 'follow';
+  // The object the follow camera looks at. Alex on foot, the car while driving.
+  let followTarget: THREE.Object3D = target;
+  // 0 = walking follow, 1 = driving follow; eased so the switch does not snap.
+  let drivingT = 0;
+  let drivingTarget = 0;
 
   // Follow: damped yaw/pitch/distance, current and target values. They survive a
   // trip through another mode, so returning to follow restores the old orbit.
@@ -451,10 +473,16 @@ export function createCameraRig(
       // Blend the indoor follow in/out: pull closer, look down more, so the
       // whole room stays in frame when Alex is at the fridge or the desk.
       indoorT += (indoorTarget - indoorT) * (1 - Math.exp(-INDOOR_BLEND_DAMP * dt));
-      const indoorDist = dist + (Math.min(dist, INDOOR_DIST) - dist) * indoorT;
-      const indoorPitchNow = pitch + (Math.max(pitch, INDOOR_PITCH) - pitch) * indoorT;
+      // Driving follow (F.5 rule 6): track the car behind and a little up.
+      drivingT += (drivingTarget - drivingT) * (1 - Math.exp(-DRIVING_BLEND_DAMP * dt));
+      const drivingDist = dist + (DRIVING_DIST - dist) * drivingT;
+      const drivingPitch = pitch + (DRIVING_PITCH - pitch) * drivingT;
+      const indoorDist =
+        drivingDist + (Math.min(drivingDist, INDOOR_DIST) - drivingDist) * indoorT;
+      const indoorPitchNow =
+        drivingPitch + (Math.max(drivingPitch, INDOOR_PITCH) - drivingPitch) * indoorT;
 
-      eye.copy(target.position);
+      eye.copy(followTarget.position);
       eye.y += EYE_HEIGHT;
       offset.set(
         Math.sin(yaw) * Math.cos(indoorPitchNow),
@@ -545,6 +573,12 @@ export function createCameraRig(
     },
     setMode,
     update,
+    setFollowTarget(next: THREE.Object3D) {
+      followTarget = next;
+    },
+    setDriving(driving: boolean) {
+      drivingTarget = driving ? 1 : 0;
+    },
     setIndoor(indoor: boolean, bounds: IndoorBounds | null = null) {
       indoorTarget = indoor ? 1 : 0;
       indoorBounds = indoor ? bounds : null;

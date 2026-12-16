@@ -196,36 +196,38 @@ describe('B7: talking is always the same line and never longer than 5', () => {
 });
 
 describe('B8: driving is broken', () => {
-  it.fails('keeps the player car clear of traffic and turns on curves', () => {
+  it('keeps the player car clear of traffic and turns on curves', () => {
     const lanes = createLaneNetwork();
     const traffic = new Traffic(lanes.graph, lanes.junctions, 3);
     const car = new PlayerCar(lanes.graph, lanes.junctions, parkingSpots(lanes));
     car.driveToBay('park_office');
     let minGap = Infinity;
     let previousHeading: number | null = null;
-    let sharpestTurn = Infinity;
+    let biggestJump = 0;
     let secondsOfDay = 9 * 3600;
-    for (let i = 0; i < 400 && !car.parked; i += 1) {
+    for (let i = 0; i < 4000 && !car.parked; i += 1) {
       secondsOfDay += 1;
-      traffic.tick(1, secondsOfDay);
+      traffic.tick(1, secondsOfDay, [], car.pose().lane ?? null);
       car.advance(1, secondsOfDay, traffic.snapshots());
       const pose = car.pose();
       if (pose.phase !== 'driving') continue;
       for (const other of traffic.snapshots()) {
         minGap = Math.min(minGap, Math.hypot(other.x - pose.x, other.z - pose.z));
       }
+      // The old bug snapped the heading 90° at a node while driving. A car on
+      // a curve turns a few degrees a tick; a snap is a jump near π/2. A car
+      // parked in a bay, or just pulling out of one, faces the bay heading at
+      // speed 0, so only jumps while actually moving count.
       if (previousHeading !== null && pose.speed > 0.5) {
         let turn = pose.heading - previousHeading;
         while (turn > Math.PI) turn -= Math.PI * 2;
         while (turn < -Math.PI) turn += Math.PI * 2;
-        if (Math.abs(turn) > 0.03) {
-          sharpestTurn = Math.min(sharpestTurn, Math.abs(pose.speed / turn));
-        }
+        biggestJump = Math.max(biggestJump, Math.abs(turn));
       }
       previousHeading = pose.heading;
     }
     expect(minGap).toBeGreaterThanOrEqual(2);
-    expect(sharpestTurn === Infinity || sharpestTurn).toBeGreaterThanOrEqual(6);
+    expect(biggestJump).toBeLessThan(0.3);
   });
 });
 

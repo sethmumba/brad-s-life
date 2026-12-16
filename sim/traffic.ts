@@ -104,7 +104,7 @@ function edgeKey(edge: LaneEdge): string {
 /** True when two junction turn paths cross or merge, so the cars would collide
  * inside the box. Straight-through traffic on a green can then flow past a
  * waiting left-turner instead of one car holding the whole junction. */
-function turnPathsConflict(a: LaneEdge, b: LaneEdge, graph: LaneGraph): boolean {
+export function turnPathsConflict(a: LaneEdge, b: LaneEdge, graph: LaneGraph): boolean {
   if (a.from === b.from) return false; // same approach: they queue on the lane
   const a0 = graph.getNode(a.from);
   const a1 = graph.getNode(a.to);
@@ -332,6 +332,23 @@ export class Traffic {
       const turns = inBox.get(junction);
       if (turns) turns.push(car.edge);
       else inBox.set(junction, [car.edge]);
+    }
+    // Alex's own car occupies the box too while it is on a turn edge (step
+    // F.5): a traffic car whose turn crosses it must hold, or the two overlap
+    // inside the junction. The player car is not in `driving()`, so add it here.
+    const player = this.playerCar;
+    if (player) {
+      const playerJunction = this.junctionOfTurn.get(`${player.from}>${player.to}`);
+      if (playerJunction !== undefined) {
+        const playerEdge = this.graph
+          .outgoing(player.from)
+          .find((edge) => edge.to === player.to);
+        if (playerEdge) {
+          const turns = inBox.get(playerJunction);
+          if (turns) turns.push(playerEdge);
+          else inBox.set(playerJunction, [playerEdge]);
+        }
+      }
     }
     const boxBlocked = (turn: LaneEdge): boolean => {
       const junction = this.junctionOfTurn.get(edgeKey(turn));
@@ -595,7 +612,24 @@ export class Traffic {
     }
     const playerT = this.playerTOn(edge);
     if (playerT !== null && playerT < need) return false;
+    // Alex's car sitting on (or entering) a driveway means it is crossing this
+    // lane's mouth right now: hold, or the joining car drives through it.
+    if (this.playerInDrivewayHere(edge)) return false;
     return true;
+  }
+
+  /** True when the player is on a driveway that meets this lane at its mouth. */
+  private playerInDrivewayHere(edge: LaneEdge): boolean {
+    const player = this.playerCar;
+    if (!player) return false;
+    // Only a driveway crosses a lane mouth (a car pulling in or out). The player
+    // on an ordinary lane is handled by the queue-behind rule; treating that as
+    // a mouth block jammed every junction the player's lane ended at.
+    const playerEdge = this.graph
+      .outgoing(player.from)
+      .find((e) => e.to === player.to);
+    if (!playerEdge || playerEdge.kind !== 'driveway') return false;
+    return player.to === edge.from || player.from === edge.to;
   }
 
   /** The cars on the road right now; the tail of the pool is parked off-state. */

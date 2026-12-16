@@ -76,10 +76,10 @@ describe('pedestrian crossing gate', () => {
     const main = network.junctions[0]!;
     for (let s = 0; s < CYCLE_SECONDS; s += 1) {
       if (crossingIsOpen(main, false, s)) {
-        expect(signalAtApproach(main, '6,-2', s)).toBe('red');
+        expect(signalAtApproach(main, '8,-2', s)).toBe('red');
       }
       if (crossingIsOpen(main, true, s)) {
-        expect(signalAtApproach(main, '2,6', s)).toBe('red');
+        expect(signalAtApproach(main, '2,8', s)).toBe('red');
       }
     }
   });

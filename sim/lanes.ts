@@ -174,11 +174,13 @@ const JUNCTIONS: JunctionSpec[] = [
     minZ: -J_BOX,
     maxZ: J_BOX,
     order: ['main', 'cross'],
+    // Arms sit 8 m from the centre (F.5 rule 2): a 90° turn then has a chord of
+    // 8.49 m, so its circular-arc radius is 6 m, the tightest the spec allows.
     arms: [
-      { approach: [-6, 2], exit: [-6, -2], axis: 'main', speed: LANE_SPEED_MAIN },
-      { approach: [6, -2], exit: [6, 2], axis: 'main', speed: LANE_SPEED_MAIN },
-      { approach: [-2, -6], exit: [2, -6], axis: 'cross', speed: LANE_SPEED_CROSS },
-      { approach: [2, 6], exit: [-2, 6], axis: 'cross', speed: LANE_SPEED_CROSS },
+      { approach: [-8, 2], exit: [-8, -2], axis: 'main', speed: LANE_SPEED_MAIN },
+      { approach: [8, -2], exit: [8, 2], axis: 'main', speed: LANE_SPEED_MAIN },
+      { approach: [-2, -8], exit: [2, -8], axis: 'cross', speed: LANE_SPEED_CROSS },
+      { approach: [2, 8], exit: [-2, 8], axis: 'cross', speed: LANE_SPEED_CROSS },
     ],
   },
   {
@@ -189,43 +191,45 @@ const JUNCTIONS: JunctionSpec[] = [
     maxZ: -36,
     order: ['cross', 'side'],
     arms: [
-      { approach: [-2, -46], exit: [2, -46], axis: 'cross', speed: LANE_SPEED_CROSS },
-      { approach: [2, -34], exit: [-2, -34], axis: 'cross', speed: LANE_SPEED_CROSS },
-      { approach: [6, -42], exit: [6, -38], axis: 'side', speed: LANE_SPEED_SIDE },
+      { approach: [-2, -48], exit: [2, -48], axis: 'cross', speed: LANE_SPEED_CROSS },
+      { approach: [2, -32], exit: [-2, -32], axis: 'cross', speed: LANE_SPEED_CROSS },
+      { approach: [8, -42], exit: [8, -38], axis: 'side', speed: LANE_SPEED_SIDE },
     ],
   },
 ];
 
-/** Lane runs between junctions and the map edges, as [from, to, speed]. */
+/** Lane runs between junctions and the map edges, as [from, to, speed]. The
+ * map-edge ends sit 2 m inside the drawn road so a map-edge U-turn loop (radius
+ * = half the 4 m lane separation) stays on tarmac and clear of the buildings. */
 const LANES: ReadonlyArray<readonly [Point, Point, number]> = [
   // Main street, eastbound on the south lane and westbound on the north lane.
-  [[-80, 2], [-6, 2], LANE_SPEED_MAIN],
-  [[6, 2], [80, 2], LANE_SPEED_MAIN],
+  [[-78, 2], [-8, 2], LANE_SPEED_MAIN],
+  [[8, 2], [78, 2], LANE_SPEED_MAIN],
   // Westbound north lane, split where the office and home driveways join it
   // (step 5.4), so a car can turn into a bay at a real node.
-  [[80, -2], [15, -2], LANE_SPEED_MAIN],
-  [[15, -2], [6, -2], LANE_SPEED_MAIN],
-  [[-6, -2], [-45, -2], LANE_SPEED_MAIN],
-  [[-45, -2], [-80, -2], LANE_SPEED_MAIN],
+  [[78, -2], [15, -2], LANE_SPEED_MAIN],
+  [[15, -2], [8, -2], LANE_SPEED_MAIN],
+  [[-8, -2], [-45, -2], LANE_SPEED_MAIN],
+  [[-45, -2], [-78, -2], LANE_SPEED_MAIN],
   // Cross street: southbound on the west lane, northbound on the east lane.
-  [[-2, -60], [-2, -46], LANE_SPEED_CROSS],
-  [[-2, -34], [-2, -6], LANE_SPEED_CROSS],
-  [[-2, 6], [-2, 60], LANE_SPEED_CROSS],
-  [[2, 60], [2, 6], LANE_SPEED_CROSS],
-  [[2, -6], [2, -34], LANE_SPEED_CROSS],
-  [[2, -46], [2, -60], LANE_SPEED_CROSS],
+  [[-2, -58], [-2, -48], LANE_SPEED_CROSS],
+  [[-2, -32], [-2, -8], LANE_SPEED_CROSS],
+  [[-2, 8], [-2, 58], LANE_SPEED_CROSS],
+  [[2, 58], [2, 8], LANE_SPEED_CROSS],
+  [[2, -8], [2, -32], LANE_SPEED_CROSS],
+  [[2, -48], [2, -58], LANE_SPEED_CROSS],
   // Side street: eastbound south lane, westbound north lane.
-  [[6, -38], [80, -38], LANE_SPEED_SIDE],
-  [[80, -42], [6, -42], LANE_SPEED_SIDE],
+  [[8, -38], [78, -38], LANE_SPEED_SIDE],
+  [[78, -42], [8, -42], LANE_SPEED_SIDE],
 ];
 
 /** Map-edge loops: the opposite lane ends at the same edge, so nothing dead-ends. */
 const UTURNS: ReadonlyArray<readonly [Point, Point]> = [
-  [[-80, -2], [-80, 2]],
-  [[80, 2], [80, -2]],
-  [[2, -60], [-2, -60]],
-  [[-2, 60], [2, 60]],
-  [[80, -38], [80, -42]],
+  [[-78, -2], [-78, 2]],
+  [[78, 2], [78, -2]],
+  [[2, -58], [-2, -58]],
+  [[-2, 58], [2, 58]],
+  [[78, -38], [78, -42]],
 ];
 
 /**
